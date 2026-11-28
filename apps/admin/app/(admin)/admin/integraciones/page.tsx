@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Plug, ShieldCheck, KeyRound } from "lucide-react";
+import { Plug, ShieldCheck, KeyRound, CheckCircle2, RefreshCw, Copy } from "lucide-react";
 import api from "@/lib/api";
 import AiKeyCard from "@/components/AiKeyCard";
 import {
@@ -15,9 +15,12 @@ function safeParseConfig(raw: unknown): Record<string, string> {
   try { return JSON.parse(raw as string); } catch { return {}; }
 }
 
-// Etiquetas y ayudas amigables por campo (sobre todo para WhatsApp / Meta).
+// Etiquetas y ayudas amigables por campo (sobre todo para WhatsApp / Meta y Mercado Pago).
 // `secret:false` muestra el valor (input de texto) en vez de ocultarlo.
 const FIELD_META: Record<string, { label: string; hint?: string; placeholder?: string; secret?: boolean }> = {
+  accessToken:   { label: "Access Token (APP_USR-...)", hint: "Token de producción o pruebas de tu aplicación en Mercado Pago Developers." },
+  publicKey:     { label: "Public Key (APP_USR-...)", secret: false, hint: "Llave pública de tu aplicación de Mercado Pago." },
+  webhookSecret: { label: "Webhook Secret", hint: "Clave secreta de Webhooks en Mercado Pago Developers (evento: Pagos)." },
   provider:      { label: "Proveedor", secret: false, hint: "Whapi es lo más rápido de activar. Meta es la API oficial (WhatsApp Cloud API)." },
   token:         { label: "Token de acceso", hint: "Whapi: el token del canal. Meta: el token permanente del Usuario del sistema." },
   phoneNumberId: { label: "Phone number ID", secret: false, placeholder: "Solo Meta — ej. 123456789012345", hint: "Solo Meta: lo ves en la app de Meta → WhatsApp → API Setup." },
@@ -28,16 +31,52 @@ const FIELD_META: Record<string, { label: string; hint?: string; placeholder?: s
 
 type IntegrationType = { label: string; icon?: string; fields: string[] };
 type ConfigForm = { enabled: boolean; mode: string; config: Record<string, string> };
+type MpStatus = {
+  configured: boolean;
+  enabled: boolean;
+  mode?: string;
+  connected: boolean;
+  error?: string;
+  webhookUrl?: string;
+  account?: {
+    collectorId: string;
+    accountName: string | null;
+    accountEmail: string | null;
+    accountNickname: string | null;
+    siteId?: string;
+  };
+};
 
 export default function IntegrationsPage() {
   const [integrations, setIntegrations] = useState<Array<{ type: string; enabled?: boolean; mode?: string; config?: unknown }>>([]);
   const [types, setTypes] = useState<Record<string, IntegrationType>>({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState<string | null>(null);
+  const [mpStatus, setMpStatus] = useState<MpStatus | null>(null);
+  const [testingMp, setTestingMp] = useState(false);
   const toast = useToast();
 
   // Estados locales para los formularios
   const [configForms, setConfigForms] = useState<Record<string, ConfigForm>>({});
+
+  const checkMpStatus = async (showToast = false) => {
+    setTestingMp(true);
+    try {
+      const { data } = await api.get<MpStatus>("/api/integrations/mercadopago/status");
+      setMpStatus(data);
+      if (showToast) {
+        if (data.connected) {
+          toast.success(`Conectado con Mercado Pago: ${data.account?.accountName || data.account?.accountEmail || data.account?.collectorId}`);
+        } else {
+          toast.error(data.error || "No se pudo verificar la cuenta de Mercado Pago.");
+        }
+      }
+    } catch {
+      if (showToast) toast.error("No se pudo verificar la conexión con Mercado Pago.");
+    } finally {
+      setTestingMp(false);
+    }
+  };
 
   const fetchData = async () => {
     try {
@@ -56,6 +95,7 @@ export default function IntegrationsPage() {
         };
       });
       setConfigForms(forms);
+      void checkMpStatus(false);
     } catch (error) {
       console.error("Error al cargar integraciones:", error);
     } finally {
@@ -68,7 +108,6 @@ export default function IntegrationsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // integrations se conserva para paridad con la carga original.
   void integrations;
 
   const handleSave = async (type: string) => {
@@ -136,6 +175,63 @@ export default function IntegrationsPage() {
                       label={`Activar ${typeInfo.label}`}
                     />
                   </div>
+
+                  {key === "MERCADOPAGO" && mpStatus?.connected && mpStatus.account && (
+                    <div
+                      className="mt-4 rounded-ds-md p-3 text-xs"
+                      style={{
+                        background: "var(--ok-soft, rgba(16,185,129,0.1))",
+                        border: "1px solid var(--ok, #10b981)",
+                      }}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 font-bold" style={{ color: "var(--ok)" }}>
+                          <CheckCircle2 size={14} /> Cuenta Mercado Pago verificada en vivo
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void checkMpStatus(true)}
+                          disabled={testingMp}
+                          className="inline-flex items-center gap-1 text-[11px] font-bold underline"
+                        >
+                          <RefreshCw size={11} className={testingMp ? "animate-spin" : ""} />
+                          {testingMp ? "Verificando…" : "Probar API"}
+                        </button>
+                      </div>
+                      <div className="mt-1.5 space-y-0.5 text-[11px] text-tx">
+                        <div>
+                          <b>Titular:</b> {mpStatus.account.accountName || mpStatus.account.accountNickname}
+                        </div>
+                        {mpStatus.account.accountEmail && (
+                          <div>
+                            <b>Correo:</b> {mpStatus.account.accountEmail}
+                          </div>
+                        )}
+                        <div>
+                          <b>Collector ID:</b> <span className="font-mono">{mpStatus.account.collectorId}</span>
+                          {" · "}
+                          <b>Capacidades:</b> Checkout Online, WhatsApp Link, SPEI CLABE & Terminal Point
+                        </div>
+                      </div>
+                      {mpStatus.webhookUrl && (
+                        <div className="mt-2 flex items-center justify-between gap-2 rounded bg-black/20 px-2.5 py-1.5">
+                          <span className="truncate font-mono text-[10px] text-tx-mut">
+                            Webhook: {mpStatus.webhookUrl}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(mpStatus.webhookUrl || "");
+                              toast.success("URL de Webhook copiada al portapapeles");
+                            }}
+                            className="inline-flex shrink-0 items-center gap-1 text-[10px] font-bold text-primary"
+                          >
+                            <Copy size={11} /> Copiar
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   <div className="mt-5 flex flex-1 flex-col">
                     <Field label="Modo de operación">

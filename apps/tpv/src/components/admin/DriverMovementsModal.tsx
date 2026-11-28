@@ -163,6 +163,77 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
   // Set de pedidos cuya verificación de transferencia está en vuelo (evita
   // doble tap mientras responde el backend).
   const [verifyingIds, setVerifyingIds] = useState<Set<string>>(new Set());
+  const [mpMovements, setMpMovements] = useState<Array<{
+    id: string;
+    amount: number;
+    channel: string;
+    dateApproved: string | null;
+    speiTrackingKey: string | null;
+    cardLastFour: string | null;
+    authorizationCode: string | null;
+    referenceText: string;
+    alreadyVerifiedOrder: { orderId: string; orderNumber: string } | null;
+    suggestedOrder: { orderId: string; orderNumber: string; customerName: string | null; orderTotal: number } | null;
+  }>>([]);
+  const [mpOpen, setMpOpen] = useState(false);
+  const [mpLoading, setMpLoading] = useState(false);
+  const [mpAutoVerifying, setMpAutoVerifying] = useState(false);
+
+  async function fetchMpMovements() {
+    if (!driver) return;
+    setMpLoading(true);
+    try {
+      const { data } = await api.get(`/api/driver-cash/mercadopago/movements?driverId=${driver.id}&limit=25`);
+      setMpMovements(Array.isArray(data?.movements) ? data.movements : []);
+      setMpOpen(true);
+    } catch (e: unknown) {
+      const err = e as { response?: { data?: { error?: string } } };
+      alert(err?.response?.data?.error || "No se pudo consultar Mercado Pago.");
+    } finally {
+      setMpLoading(false);
+    }
+  }
+
+  async function autoVerifyWithMp() {
+    if (!driver || mpAutoVerifying) return;
+    setMpAutoVerifying(true);
+    try {
+      const { data } = await api.post("/api/driver-cash/mercadopago/auto-verify", {
+        driverId: driver.id,
+      });
+      await fetchOrders();
+      if (mpOpen) await fetchMpMovements();
+      const count = Number(data?.verifiedCount || 0);
+      alert(
+        count > 0
+          ? `✓ Se verificaron automáticamente ${count} pedido(s) contra tu cuenta de Mercado Pago.`
+          : "No se encontraron coincidencias nuevas en Mercado Pago para las transferencias pendientes."
+      );
+    } catch (e: unknown) {
+      const err = e as { response?: { data?: { error?: string } } };
+      alert(err?.response?.data?.error || "No se pudo auto-verificar con Mercado Pago.");
+    } finally {
+      setMpAutoVerifying(false);
+    }
+  }
+
+  async function verifyOrderWithMpReference(orderId: string, referenceText: string) {
+    if (!driver) return;
+    setVerifyingIds((p) => new Set(p).add(orderId));
+    try {
+      await api.patch(`/api/driver-cash/${driver.id}/orders/${orderId}/verify-transfer`, {
+        verified: true,
+        reference: referenceText,
+      });
+      await fetchOrders();
+      await fetchMpMovements();
+    } catch (e: unknown) {
+      const err = e as { response?: { data?: { error?: string } } };
+      alert(err?.response?.data?.error || "No se pudo aplicar la referencia de Mercado Pago.");
+    } finally {
+      setVerifyingIds((p) => { const n = new Set(p); n.delete(orderId); return n; });
+    }
+  }
 
   // Verificar / desverificar el cobro por transferencia de un pedido. El admin
   // confirma contra su banco que el SPEI llegó. Optimista: actualiza la fila al
@@ -810,18 +881,116 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
               {/* Aviso: transferencias del turno aún sin verificar contra el banco */}
               {!!ordersSummary?.unverifiedTransferCount && (
                 <div
-                  className="flex items-center gap-2 p-3 rounded-2xl border"
+                  className="p-3 rounded-2xl border space-y-2"
                   style={{ background: "color-mix(in srgb, var(--warning) 10%, transparent)", borderColor: "color-mix(in srgb, var(--warning) 25%, transparent)" }}
                 >
-                  <span className="text-base">⚠️</span>
-                  <div className="text-[11px] font-bold leading-tight" style={{ color: "var(--warning)" }}>
-                    {ordersSummary.unverifiedTransferCount} transferencia
-                    {ordersSummary.unverifiedTransferCount === 1 ? "" : "s"} sin verificar
-                    {" · "}${(ordersSummary.unverifiedTransferTotal || 0).toFixed(0)}
-                    <div className="text-[10px] font-medium opacity-70 mt-0.5">
-                      Confírmalas contra tu banco y palomea cada una abajo.
+                  <div className="flex items-center gap-2">
+                    <span className="text-base">⚠️</span>
+                    <div className="text-[11px] font-bold leading-tight" style={{ color: "var(--warning)" }}>
+                      {ordersSummary.unverifiedTransferCount} transferencia
+                      {ordersSummary.unverifiedTransferCount === 1 ? "" : "s"} sin verificar
+                      {" · "}${(ordersSummary.unverifiedTransferTotal || 0).toFixed(0)}
+                      <div className="text-[10px] font-medium opacity-70 mt-0.5">
+                        Confírmalas automático contra tu cuenta de Mercado Pago o palomea abajo.
+                      </div>
                     </div>
                   </div>
+                  {canCut && (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => void autoVerifyWithMp()}
+                        disabled={mpAutoVerifying}
+                        className="text-[11px] font-bold px-3 py-1.5 rounded-xl border border-sky-400/40 bg-sky-500/20 text-sky-200 hover:bg-sky-500/30 active:scale-95 transition-transform disabled:opacity-50"
+                      >
+                        {mpAutoVerifying ? "Buscando en MP…" : "⚡ Auto-verificar con Mercado Pago"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => (mpOpen ? setMpOpen(false) : void fetchMpMovements())}
+                        disabled={mpLoading}
+                        className="text-[11px] font-bold px-3 py-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg)] text-white/80 hover:text-white active:scale-95 transition-transform disabled:opacity-50"
+                      >
+                        {mpLoading ? "Cargando MP…" : mpOpen ? "Ocultar movimientos MP" : "💳 Ver SPEI / Point en Mercado Pago"}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {!ordersSummary?.unverifiedTransferCount && canCut && (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => (mpOpen ? setMpOpen(false) : void fetchMpMovements())}
+                    disabled={mpLoading}
+                    className="text-[11px] font-bold px-3 py-1.5 rounded-xl border border-sky-400/30 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20 active:scale-95 transition-transform disabled:opacity-50"
+                  >
+                    {mpLoading ? "Consultando MP…" : mpOpen ? "Ocultar movimientos MP" : "💳 Ver SPEI / Point recibidos en Mercado Pago"}
+                  </button>
+                </div>
+              )}
+
+              {mpOpen && (
+                <div className="rounded-2xl bg-[var(--surf2)] border border-sky-500/30 p-4 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs font-bold uppercase tracking-widest text-sky-300">
+                      💳 Últimos cobros en Mercado Pago (SPEI / Point)
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => void fetchMpMovements()}
+                      disabled={mpLoading}
+                      className="text-[10px] font-bold underline text-sky-300 disabled:opacity-50"
+                    >
+                      {mpLoading ? "..." : "Actualizar"}
+                    </button>
+                  </div>
+                  {mpMovements.length === 0 ? (
+                    <p className="text-xs text-[var(--text-secondary)]">Sin movimientos recientes en Mercado Pago.</p>
+                  ) : (
+                    <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
+                      {mpMovements.map((m) => (
+                        <div
+                          key={m.id}
+                          className="rounded-xl border border-[var(--border)] bg-[var(--bg)] p-2.5 text-xs flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-bold text-white flex items-center gap-1.5">
+                              <span>{m.channel === "SPEI" ? "🏦 SPEI" : m.channel === "POINT" ? "💳 Point" : "🌐 Online"}</span>
+                              <span className="text-emerald-400">${m.amount.toFixed(2)}</span>
+                              {m.dateApproved && (
+                                <span className="text-[10px] font-normal text-[var(--text-secondary)]">
+                                  · {new Date(m.dateApproved).toLocaleTimeString("es-MX", { timeZone: "America/Mexico_City", hour: "2-digit", minute: "2-digit" })}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[10px] font-mono text-[var(--text-secondary)] truncate">
+                              {m.referenceText}
+                            </div>
+                          </div>
+                          <div className="shrink-0 text-right">
+                            {m.alreadyVerifiedOrder ? (
+                              <span className="text-[10px] font-bold text-emerald-400">
+                                ✓ En #{m.alreadyVerifiedOrder.orderNumber}
+                              </span>
+                            ) : m.suggestedOrder ? (
+                              <button
+                                type="button"
+                                onClick={() => void verifyOrderWithMpReference(m.suggestedOrder!.orderId, m.referenceText)}
+                                disabled={verifyingIds.has(m.suggestedOrder.orderId)}
+                                className="text-[10px] font-bold px-2.5 py-1 rounded-lg border border-emerald-400/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
+                              >
+                                Verificar #{m.suggestedOrder.orderNumber} ✓
+                              </button>
+                            ) : (
+                              <span className="text-[10px] text-[var(--text-secondary)]">Disponible</span>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
 

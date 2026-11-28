@@ -209,6 +209,48 @@ const PaymentModal: React.FC<PaymentModalProps> = ({
   const isMixed = method === "MIXED";
   const [showDiscount, setShowDiscount] = useState(false);
   const [discountSaving, setDiscountSaving] = useState(false);
+  const [mpCheckoutUrl, setMpCheckoutUrl] = useState<string | null>(null);
+  const [mpLoading, setMpLoading] = useState(false);
+  const [mpSyncing, setMpSyncing] = useState(false);
+  const [mpMessage, setMpMessage] = useState<string | null>(null);
+
+  async function handleGenerateMpLink() {
+    if (!orderId || mpLoading) return;
+    setMpLoading(true);
+    setMpMessage(null);
+    try {
+      const { data } = await api.post(`/api/orders/${orderId}/mercadopago-link`);
+      if (data?.checkoutUrl) {
+        setMpCheckoutUrl(data.checkoutUrl);
+      }
+    } catch (e: unknown) {
+      const err = e as { response?: { data?: { error?: string } } };
+      setMpMessage(err?.response?.data?.error || "No se pudo generar el link de Mercado Pago.");
+    } finally {
+      setMpLoading(false);
+    }
+  }
+
+  async function handleSyncMpPayment() {
+    if (!orderId || mpSyncing) return;
+    setMpSyncing(true);
+    setMpMessage(null);
+    try {
+      const { data } = await api.post(`/api/orders/${orderId}/mercadopago-sync`);
+      if (data?.paid) {
+        setMpMessage(`✓ Pago aprobado en Mercado Pago (${data.payment?.referenceText || "confirmado"}).`);
+        if (onFinish) onFinish();
+        else onClose();
+      } else {
+        setMpMessage("Aún no aparece un pago aprobado en Mercado Pago para esta orden.");
+      }
+    } catch (e: unknown) {
+      const err = e as { response?: { data?: { error?: string } } };
+      setMpMessage(err?.response?.data?.error || "No se pudo consultar Mercado Pago.");
+    } finally {
+      setMpSyncing(false);
+    }
+  }
 
   // BUG-24: asignación de repartidor inline cuando es DELIVERY.
   // Cargamos la lista de repartidores activos cuando el modal abre con
@@ -894,6 +936,72 @@ const PaymentModal: React.FC<PaymentModalProps> = ({
                         </button>
                       );
                     })}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {orderId && (method === "TRANSFER" || method === "CARD") && (
+              <section className="mb-6 rounded-3xl bg-sky-500/10 border border-sky-400/25 p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-sky-300">
+                      💳 Cobro digital · Mercado Pago
+                    </h3>
+                    <p className="text-xs text-white/60 mt-0.5">
+                      Genera un QR / Link de cobro para que el cliente pague con tarjeta, saldo MP o SPEI.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleGenerateMpLink()}
+                      disabled={mpLoading}
+                      className="min-h-[42px] px-4 rounded-xl bg-sky-500/20 border border-sky-400/40 text-sky-200 text-[10px] font-bold uppercase tracking-widest active:scale-95 transition-transform disabled:opacity-50"
+                    >
+                      {mpLoading ? "Generando…" : mpCheckoutUrl ? "Regenerar QR / Link" : "📲 Generar QR / Link MP"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleSyncMpPayment()}
+                      disabled={mpSyncing}
+                      className="min-h-[42px] px-4 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[10px] font-bold uppercase tracking-widest active:scale-95 transition-transform disabled:opacity-50"
+                    >
+                      {mpSyncing ? "Consultando…" : "🔄 Verificar si ya pagó"}
+                    </button>
+                  </div>
+                </div>
+                {mpMessage && (
+                  <p className="text-xs font-bold text-amber-300">{mpMessage}</p>
+                )}
+                {mpCheckoutUrl && (
+                  <div className="flex flex-col sm:flex-row items-center gap-4 pt-2 border-t border-sky-400/20">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={`https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent(mpCheckoutUrl)}`}
+                      alt="QR Mercado Pago"
+                      className="w-36 h-36 rounded-2xl bg-white p-2 shrink-0"
+                    />
+                    <div className="min-w-0 flex-1 space-y-2 text-center sm:text-left">
+                      <p className="text-xs font-bold text-white">
+                        Escanea con la cámara o app de Mercado Pago · ${grandTotal.toFixed(2)}
+                      </p>
+                      <p className="text-[11px] font-mono text-white/50 truncate">
+                        {mpCheckoutUrl}
+                      </p>
+                      <div className="flex flex-wrap gap-2 justify-center sm:justify-start">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(mpCheckoutUrl);
+                            setMpMessage("✓ Link de cobro copiado al portapapeles.");
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-white/10 border border-white/15 text-[10px] font-bold uppercase tracking-wider text-white"
+                        >
+                          📋 Copiar link
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 )}
               </section>

@@ -2389,6 +2389,202 @@ router.put('/:id/payment', authenticate, requireTenantAccess, requireRole('CASHI
   }
 });
 
+// ── POST /:id/mercadopago-link — Generar link / QR de cobro Mercado Pago (TPV / Repartidor)
+router.post(
+  '/:id/mercadopago-link',
+  authenticate,
+  requireTenantAccess,
+  requireRole('CASHIER', 'MANAGER', 'ADMIN', 'OWNER', 'SUPER_ADMIN', 'DELIVERY'),
+  async (req, res) => {
+    try {
+      const restaurantId = req.user?.restaurantId || req.restaurantId;
+      const { resolveProviderForRestaurant } = require('../lib/payment-providers');
+
+      const order = await prisma.order.findFirst({
+        where: { id: req.params.id, restaurantId },
+        include: {
+          items: {
+            select: {
+              menuItemId: true,
+              name: true,
+              quantity: true,
+              price: true,
+              weightKg: true,
+              subtotal: true,
+            },
+          },
+          restaurant: { select: { slug: true } },
+        },
+      });
+      if (!order) return res.status(404).json({ error: 'Orden no encontrada' });
+      if (order.paymentStatus === 'PAID') {
+        return res.status(409).json({ error: 'La orden ya está pagada' });
+      }
+      if (order.status === 'CANCELLED') {
+        return res.status(409).json({ error: 'La orden está cancelada' });
+      }
+
+      const resolved = await resolveProviderForRestaurant(restaurantId, 'MERCADOPAGO');
+      if (!resolved) {
+        return res.status(409).json({
+          error: 'Mercado Pago no está activo en Admin → Integraciones.',
+          code: 'MP_NOT_CONFIGURED',
+        });
+      }
+
+      const items = order.items.map((oi) => ({
+        id: oi.menuItemId || 'item',
+        title: oi.name,
+        quantity: oi.quantity,
+        unitPrice: oi.weightKg != null ? Number(oi.subtotal) : Number(oi.price),
+      }));
+      if (Number(order.deliveryFee || 0) > 0) {
+        items.push({ id: 'envio', title: 'Envío', quantity: 1, unitPrice: Number(order.deliveryFee) });
+      }
+      if (Number(order.tip || 0) > 0) {
+        items.push({ id: 'propina', title: 'Propina', quantity: 1, unitPrice: Number(order.tip) });
+      }
+      if (Number(order.discount || 0) > 0) {
+        items.push({ id: 'descuento', title: 'Descuento', quantity: 1, unitPrice: -Number(order.discount) });
+      }
+      if (Number(order.promoDiscount || 0) > 0) {
+        items.push({ id: 'promo', title: 'Promoción', quantity: 1, unitPrice: -Number(order.promoDiscount) });
+      }
+
+      const slug = order.restaurant?.slug;
+      const backUrl = slug ? `https://${slug}.mrtpvrest.com/` : (process.env.FRONTEND_URL || 'https://mrtpvrest.com');
+      const notificationUrl = `${process.env.BACKEND_URL || 'https://api.mrtpvrest.com'}/api/store/webhook/mercadopago`;
+
+      const result = await resolved.provider.createCheckout({
+        order,
+        items: items.length ? items : [{ id: order.id, title: `Orden #${order.orderNumber}`, quantity: 1, unitPrice: Number(order.total) }],
+        backUrl,
+        notificationUrl,
+        currency: 'MXN',
+      });
+
+      await prisma.order.update({
+        where: { id: order.id },
+        data: {
+          paymentProvider: 'MERCADOPAGO',
+          paymentProviderRef: result.providerRef,
+        },
+      });
+
+      res.json({
+        checkoutUrl: result.checkoutUrl,
+        preferenceId: result.providerRef,
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        total: Number(order.total),
+      });
+    } catch (e) {
+      console.error('[orders] POST /:id/mercadopago-link error:', e.message);
+      res.status(e.status || 500).json({ error: e.message || 'No se pudo generar el link de Mercado Pago' });
+    }
+  },
+);
+
+// ── POST /:id/mercadopago-sync — Consultar en Mercado Pago si la orden ya fue pagada
+router.post(
+  '/:id/mercadopago-sync',
+  authenticate,
+  requireTenantAccess,
+  requireRole('CASHIER', 'MANAGER', 'ADMIN', 'OWNER', 'SUPER_ADMIN', 'DELIVERY'),
+  async (req, res) => {
+    try {
+      const restaurantId = req.user?.restaurantId || req.restaurantId;
+      const { getRestaurantMercadoPagoConfig, normalizeMpPayment } = require('../lib/mercadopago-reconciliation');
+
+      const order = await prisma.order.findFirst({
+        where: { id: req.params.id, restaurantId },
+      });
+      if (!order) return res.status(404).json({ error: 'Orden no encontrada' });
+      if (order.paymentStatus === 'PAID') {
+        return res.json({ paid: true, alreadyPaid: true, order });
+      }
+
+      const { accessToken } = await getRestaurantMercadoPagoConfig(prisma, restaurantId);
+      const searchUrl = `https://api.mercadopago.com/v1/payments/search?external_reference=${encodeURIComponent(order.id)}&sort=date_created&criteria=desc&limit=10`;
+      const mpRes = await fetch(searchUrl, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      if (!mpRes.ok) {
+        return res.status(502).json({ error: 'No se pudo consultar Mercado Pago' });
+      }
+      const mpBody = await mpRes.json();
+      const results = Array.isArray(mpBody?.results) ? mpBody.results : [];
+      const approvedRaw = results.find((p) => p.status === 'approved');
+      if (!approvedRaw) {
+        return res.json({
+          paid: false,
+          pendingStatus: results[0]?.status || null,
+        });
+      }
+
+      const norm = normalizeMpPayment(approvedRaw);
+      const resolvedMethod = norm.channel === 'SPEI' ? 'TRANSFER' : 'CARD';
+      const now = norm.dateApproved ? new Date(norm.dateApproved) : new Date();
+
+      const updatedOrder = await prisma.$transaction(async (tx) => {
+        const cobroShiftId = await openShiftIdForCobro(tx, order.locationId);
+        const isTransfer = resolvedMethod === 'TRANSFER';
+        const paid = await tx.order.update({
+          where: { id: order.id },
+          data: {
+            paymentMethod: resolvedMethod,
+            paymentStatus: 'PAID',
+            paymentProvider: 'MERCADOPAGO',
+            paymentProviderId: norm.id,
+            paymentProviderStatus: norm.status,
+            paidAt: now,
+            cashCollected: false,
+            ...(req.body?.keepStatus ? {} : { status: 'DELIVERED' }),
+            ...(cobroShiftId ? { shiftId: cobroShiftId } : {}),
+            ...(isTransfer
+              ? {
+                  transferVerified: true,
+                  transferVerifiedAt: new Date(),
+                  transferVerifiedBy: req.user?.name || 'Mercado Pago API',
+                  transferVerificationReference: norm.referenceText,
+                }
+              : {
+                  cardVerified: true,
+                  cardVerifiedAt: new Date(),
+                  cardVerifiedBy: req.user?.name || 'Mercado Pago API',
+                  cardVerificationReference: norm.referenceText,
+                }),
+          },
+        });
+        await consumePaidOrder(tx, paid.id, restaurantId, { confirmedExternalPayment: true });
+        return paid;
+      }, { timeout: 30000 });
+
+      await releaseTableIfDineIn(updatedOrder.id);
+
+      const io = req.app.get('io');
+      if (io) {
+        io.to(`restaurant:${updatedOrder.restaurantId}:location:${updatedOrder.locationId}:admins`).emit('order:updated', updatedOrder);
+        io.to(`restaurant:${updatedOrder.restaurantId}`).emit('order:paid', {
+          orderId: updatedOrder.id,
+          orderNumber: updatedOrder.orderNumber,
+          total: updatedOrder.total,
+          paymentMethod: updatedOrder.paymentMethod,
+          source: 'MERCADOPAGO',
+        });
+      }
+
+      res.json({
+        paid: true,
+        payment: norm,
+        order: updatedOrder,
+      });
+    } catch (e) {
+      res.status(e.status || 500).json({ error: e.message, code: e.code });
+    }
+  },
+);
+
 // ── POST /:id/charge-to-employee — Cobrar una orden "a cuenta de empleado".
 // La orden se cierra (PAID/DELIVERED) SIN entrar a caja (cashCollected=false) y
 // genera un EmployeeCharge CONSUMPTION pendiente que se descontará de la raya

@@ -4,10 +4,224 @@ const { authenticate, requireAdmin, requireTenantAccess, requireRole, hasValidOv
 const { localDayRange } = require('../utils/dayRange');
 const { cashTransaction, cutDriverCash } = require('../lib/driver-cash-settlement');
 const { digitalPaymentEntries, verifyOrderPayment, requiredReason, controlError } = require('../lib/cash-control');
+const {
+  getRestaurantMercadoPagoConfig,
+  fetchMercadoPagoMovements,
+  extractUsedMpIdsFromOrders,
+  matchMercadoPagoMovements,
+} = require('../lib/mercadopago-reconciliation');
+const { consumePaidOrder } = require('../services/order-inventory.service');
 const audit = require('../lib/audit-logger');
 const multer = require('multer');
 const cloudinary = require('cloudinary').v2;
 const router = express.Router();
+
+// ── GET /api/driver-cash/mercadopago/movements ──────────────────────────────
+// Consulta en tiempo real los cobros recibidos en la cuenta de Mercado Pago
+// conectada del restaurante (Transferencias SPEI a CLABE, cobros con Terminal
+// Point y pagos en línea) y sugiere coincidencias automáticas contra pedidos
+// TRANSFER / CARD pendientes de verificar.
+router.get('/mercadopago/movements', authenticate, requireTenantAccess, requireDriverCashManager, async (req, res) => {
+  try {
+    const restaurantId = req.restaurantId || req.user?.restaurantId;
+    const { accessToken, mode, config } = await getRestaurantMercadoPagoConfig(prisma, restaurantId);
+    const movements = await fetchMercadoPagoMovements(accessToken, {
+      limit: Number(req.query.limit) || 40,
+    });
+
+    const driverId = req.query.driverId ? String(req.query.driverId) : null;
+    const shiftId = req.query.shiftId ? String(req.query.shiftId) : null;
+    const since72h = new Date(Date.now() - 72 * 60 * 60 * 1000);
+
+    // Leemos todos los pedidos recientes del restaurante para saber qué IDs de
+    // Mercado Pago ya se usaron en cualquier verificación previa.
+    const recentOrders = await prisma.order.findMany({
+      where: {
+        restaurantId,
+        createdAt: { gte: since72h },
+        status: { not: 'CANCELLED' },
+      },
+      select: {
+        id: true,
+        orderNumber: true,
+        customerName: true,
+        ticketName: true,
+        total: true,
+        status: true,
+        paymentMethod: true,
+        paymentStatus: true,
+        paymentProvider: true,
+        paymentProviderId: true,
+        deliveryDriverId: true,
+        shiftId: true,
+        paidAt: true,
+        createdAt: true,
+        transferVerified: true,
+        transferVerificationReference: true,
+        cardVerified: true,
+        cardVerificationReference: true,
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 400,
+    });
+
+    const usedMpIds = extractUsedMpIdsFromOrders(recentOrders);
+
+    let candidateOrders = recentOrders.filter((o) =>
+      (['TRANSFER', 'SPEI', 'OXXO'].includes(o.paymentMethod) && !o.transferVerified) ||
+      (['CARD', 'CARD_PRESENT'].includes(o.paymentMethod) && !o.cardVerified)
+    );
+    if (driverId) {
+      candidateOrders = candidateOrders.filter((o) => o.deliveryDriverId === driverId);
+    }
+    if (shiftId) {
+      candidateOrders = candidateOrders.filter((o) => o.shiftId === shiftId);
+    }
+
+    const { movements: enriched, matches } = matchMercadoPagoMovements({
+      movements,
+      candidateOrders,
+      usedMpIds,
+    });
+
+    res.json({
+      account: {
+        collectorId: config.collectorId || null,
+        accountName: config.accountName || null,
+        accountEmail: config.accountEmail || null,
+        mode,
+      },
+      movements: enriched,
+      matches,
+      count: enriched.length,
+      matchedCount: matches.length,
+    });
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message, code: e.code });
+  }
+});
+
+// ── POST /api/driver-cash/mercadopago/auto-verify ───────────────────────────
+// Cruza y verifica automáticamente los pedidos TRANSFER y CARD sin verificar
+// contra los cobros aprobados en la cuenta de Mercado Pago del restaurante.
+router.post('/mercadopago/auto-verify', authenticate, requireTenantAccess, requireDriverCashManager, async (req, res) => {
+  try {
+    const restaurantId = req.restaurantId || req.user?.restaurantId;
+    const { accessToken } = await getRestaurantMercadoPagoConfig(prisma, restaurantId);
+    const movements = await fetchMercadoPagoMovements(accessToken, {
+      limit: Number(req.body?.limit) || 50,
+    });
+
+    const driverId = req.body?.driverId ? String(req.body.driverId) : null;
+    const shiftId = req.body?.shiftId ? String(req.body.shiftId) : null;
+    const filterOrderIds = Array.isArray(req.body?.orderIds) && req.body.orderIds.length
+      ? new Set(req.body.orderIds.map(String))
+      : null;
+    const since72h = new Date(Date.now() - 72 * 60 * 60 * 1000);
+
+    const recentOrders = await prisma.order.findMany({
+      where: {
+        restaurantId,
+        createdAt: { gte: since72h },
+        status: { not: 'CANCELLED' },
+      },
+      include: { payments: true },
+      orderBy: { createdAt: 'desc' },
+      take: 400,
+    });
+
+    const usedMpIds = extractUsedMpIdsFromOrders(recentOrders);
+
+    let candidateOrders = recentOrders.filter((o) =>
+      (['TRANSFER', 'SPEI', 'OXXO'].includes(o.paymentMethod) && !o.transferVerified) ||
+      (['CARD', 'CARD_PRESENT'].includes(o.paymentMethod) && !o.cardVerified)
+    );
+    if (driverId) {
+      candidateOrders = candidateOrders.filter((o) => o.deliveryDriverId === driverId);
+    }
+    if (shiftId) {
+      candidateOrders = candidateOrders.filter((o) => o.shiftId === shiftId);
+    }
+    if (filterOrderIds) {
+      candidateOrders = candidateOrders.filter((o) => filterOrderIds.has(o.id));
+    }
+
+    const { matches } = matchMercadoPagoMovements({
+      movements,
+      candidateOrders,
+      usedMpIds,
+    });
+
+    const verifiedOrders = [];
+    for (const match of matches) {
+      try {
+        const updated = await cashTransaction(prisma, async (tx) => {
+          let order = await tx.order.findFirst({
+            where: { id: match.orderId, restaurantId },
+            include: { payments: true },
+          });
+          if (!order) return null;
+
+          // Si era una transferencia pendiente de confirmar cobro (paymentStatus != PAID),
+          // al existir el SPEI aprobado en Mercado Pago la marcamos pagada primero.
+          if (order.paymentStatus !== 'PAID') {
+            const openShift = await tx.cashShift.findFirst({
+              where: { locationId: order.locationId, isOpen: true },
+              orderBy: { openedAt: 'desc' },
+              select: { id: true },
+            });
+            const paidAt = match.movement.dateApproved ? new Date(match.movement.dateApproved) : new Date();
+            await tx.order.update({
+              where: { id: order.id },
+              data: {
+                paymentStatus: 'PAID',
+                paidAt,
+                cashCollected: false,
+                ...(openShift ? { shiftId: openShift.id } : {}),
+              },
+            });
+            await consumePaidOrder(tx, order.id, restaurantId);
+            order = await tx.order.findFirst({
+              where: { id: match.orderId, restaurantId },
+              include: { payments: true },
+            });
+          }
+
+          return verifyOrderPayment(
+            tx,
+            order,
+            {
+              method: match.method,
+              verified: true,
+              reference: match.movement.referenceText,
+            },
+            req,
+          );
+        });
+        if (updated) {
+          verifiedOrders.push({
+            orderId: match.orderId,
+            orderNumber: match.orderNumber,
+            method: match.method,
+            amount: match.orderTotal,
+            mpPaymentId: match.movement.id,
+            mpAmount: match.movement.amount,
+            reference: match.movement.referenceText,
+          });
+        }
+      } catch (innerErr) {
+        console.warn('[mp:auto-verify] skip order', match.orderNumber, innerErr.message);
+      }
+    }
+
+    res.json({
+      verifiedCount: verifiedOrders.length,
+      verifiedOrders,
+    });
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message, code: e.code });
+  }
+});
 
 router.get('/payments', authenticate, requireTenantAccess, requireDriverCashManager, async (req, res) => {
   try {

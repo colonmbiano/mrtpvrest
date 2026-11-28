@@ -21,6 +21,7 @@ export default function ShiftControlPanel({ shiftId, onChange }: Props) {
   const [references, setReferences] = useState<Record<string, string>>({});
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
+  const [mpNotice, setMpNotice] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const load = useCallback(async () => {
@@ -54,6 +55,26 @@ export default function ShiftControlPanel({ shiftId, onChange }: Props) {
     finally { setBusy(null); }
   }
 
+  async function autoVerifyMercadoPago() {
+    setBusy("mp-auto");
+    setError("");
+    setMpNotice("");
+    try {
+      const { data } = await api.post("/api/driver-cash/mercadopago/auto-verify", { shiftId });
+      const count = Number(data?.verifiedCount || 0);
+      setMpNotice(
+        count > 0
+          ? `✓ Se verificaron automáticamente ${count} cobro(s) contra Mercado Pago.`
+          : "No se encontraron coincidencias nuevas en Mercado Pago para los pendientes actuales."
+      );
+      await load();
+    } catch (e: unknown) {
+      setError((e as { response?: { data?: { error?: string } } }).response?.data?.error || "No se pudo consultar Mercado Pago.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function assign(orderId: string, employeeId: string) {
     if (!employeeId) return;
     setBusy(orderId);
@@ -68,6 +89,7 @@ export default function ShiftControlPanel({ shiftId, onChange }: Props) {
     <div className="flex items-center justify-between gap-2"><h3 className="font-bold">Revisión del cierre</h3>
       <button type="button" disabled={loading || busy !== null} onClick={() => void load()} className="text-sm underline disabled:opacity-50">Actualizar</button></div>
     {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
+    {mpNotice && <p className="text-xs font-bold text-emerald-400">{mpNotice}</p>}
     {loading && <p role="status" className="text-sm">Revisando pendientes…</p>}
     {review?.driverReceipts.map((d) => <div key={d.driverId} className="space-y-2 rounded-xl border border-[var(--border)] p-3">
       <p className="text-sm font-bold">{d.name} · esperado ${d.expectedCash.toFixed(2)}</p>
@@ -85,6 +107,19 @@ export default function ShiftControlPanel({ shiftId, onChange }: Props) {
     </div>)}
     {review && review.driverReceipts.length === 0 && <p className="text-sm">Repartidores: sin entregas de efectivo pendientes de corte.</p>}
     {review?.warnings.map((w) => <p key={w.code} className="text-sm text-amber-400">{w.label}: {w.count}{w.amount != null ? ` · $${w.amount.toFixed(2)}` : ""}</p>)}
+    {!!review?.unverifiedPayments.length && (
+      <div className="flex items-center justify-between gap-2 rounded-xl border border-sky-500/30 bg-sky-500/10 p-3">
+        <span className="text-xs font-bold text-sky-300">💳 ¿Tus transferencias SPEI o cobros Point caen en Mercado Pago?</span>
+        <button
+          type="button"
+          disabled={busy !== null}
+          onClick={() => void autoVerifyMercadoPago()}
+          className="shrink-0 rounded-lg border border-sky-400/40 bg-sky-500/20 px-3 py-1.5 text-xs font-bold text-sky-200 hover:bg-sky-500/30 disabled:opacity-50"
+        >
+          {busy === "mp-auto" ? "Verificando…" : "⚡ Auto-conciliar con Mercado Pago"}
+        </button>
+      </div>
+    )}
     {review?.unverifiedPayments.map((p) => {
       const key = `${p.id}:${p.method}`;
       return <div key={key} className="space-y-2 rounded-xl border border-[var(--border)] p-3">

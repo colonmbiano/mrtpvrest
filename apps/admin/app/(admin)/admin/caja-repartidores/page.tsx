@@ -35,6 +35,42 @@ export default function CajaRepartidoresPage() {
   const [floatPurpose, setFloatPurpose] = useState<"CAMBIO" | "COMPRAS">("CAMBIO");
   const [floatBusy, setFloatBusy] = useState(false);
   const [selectedPayout, setSelectedPayout] = useState<any>(null);
+  const [mpMovements, setMpMovements] = useState<any[]>([]);
+  const [mpOpen, setMpOpen] = useState(false);
+  const [mpLoading, setMpLoading] = useState(false);
+  const [mpAutoBusy, setMpAutoBusy] = useState(false);
+
+  async function fetchMpMovements() {
+    setMpLoading(true);
+    try {
+      const { data } = await api.get("/api/driver-cash/mercadopago/movements?limit=30");
+      setMpMovements(Array.isArray(data?.movements) ? data.movements : []);
+      setMpOpen(true);
+    } catch (err: any) {
+      toast.error(err.response?.data?.error || "No se pudo consultar Mercado Pago");
+    } finally {
+      setMpLoading(false);
+    }
+  }
+
+  async function doMpAutoVerify() {
+    setMpAutoBusy(true);
+    try {
+      const { data } = await api.post("/api/driver-cash/mercadopago/auto-verify", {});
+      const count = Number(data?.verifiedCount || 0);
+      if (count > 0) {
+        toast.success(`Se verificaron automáticamente ${count} pedido(s) contra Mercado Pago`);
+      } else {
+        toast.success("Sin coincidencias nuevas pendientes en Mercado Pago");
+      }
+      await fetchAll();
+      if (mpOpen) await fetchMpMovements();
+    } catch (err: any) {
+      toast.error(err.response?.data?.error || "No se pudo auto-verificar con Mercado Pago");
+    } finally {
+      setMpAutoBusy(false);
+    }
+  }
 
   async function fetchAll() {
     setLoading(true);
@@ -174,16 +210,70 @@ export default function CajaRepartidoresPage() {
       <PageHeader
         eyebrow="Caja & Turnos"
         title="Caja Repartidores"
-        subtitle="Control de efectivo en tiempo real"
+        subtitle="Control de efectivo en tiempo real y conciliación Mercado Pago"
         actions={
-          <Button variant="secondary" icon={RotateCw} onClick={fetchAll}>Actualizar</Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="secondary" disabled={mpAutoBusy} onClick={doMpAutoVerify}>
+              {mpAutoBusy ? "Verificando MP…" : "⚡ Auto-conciliar MP"}
+            </Button>
+            <Button variant="secondary" disabled={mpLoading} onClick={() => (mpOpen ? setMpOpen(false) : void fetchMpMovements())}>
+              {mpLoading ? "Consultando…" : mpOpen ? "Ocultar SPEI / Point MP" : "💳 Ver cobros Mercado Pago"}
+            </Button>
+            <Button variant="secondary" icon={RotateCw} onClick={fetchAll}>Actualizar</Button>
+          </div>
         }
       />
 
       {/* mobile actions */}
-      <div className="mb-4 md:hidden">
+      <div className="mb-4 flex flex-col gap-2 md:hidden">
+        <Button variant="secondary" full disabled={mpAutoBusy} onClick={doMpAutoVerify}>
+          {mpAutoBusy ? "Verificando MP…" : "⚡ Auto-conciliar con Mercado Pago"}
+        </Button>
+        <Button variant="secondary" full disabled={mpLoading} onClick={() => (mpOpen ? setMpOpen(false) : void fetchMpMovements())}>
+          {mpLoading ? "Consultando…" : mpOpen ? "Ocultar SPEI / Point MP" : "💳 Ver cobros Mercado Pago"}
+        </Button>
         <Button variant="secondary" full icon={RotateCw} onClick={fetchAll}>Actualizar</Button>
       </div>
+
+      {mpOpen && (
+        <Card className="mb-6 overflow-hidden">
+          <div className="flex items-center justify-between px-5 py-3 font-display font-bold text-tx-hi" style={{ borderBottom: "1px solid var(--bd-1)", background: "var(--surf-2)" }}>
+            <span>💳 Cobros en tiempo real — Mercado Pago (SPEI CLABE & Terminal Point)</span>
+            <button type="button" onClick={() => setMpOpen(false)} aria-label="Cerrar" className="grid h-8 w-8 place-items-center rounded-ds-md text-tx-mut">
+              <X size={15} />
+            </button>
+          </div>
+          {mpMovements.length === 0 ? (
+            <div className="py-6 text-center text-sm text-tx-mut">Sin movimientos recientes en Mercado Pago.</div>
+          ) : (
+            <div className="max-h-80 overflow-y-auto">
+              {mpMovements.map((m: any) => (
+                <div key={m.id} className="flex items-center justify-between gap-3 px-5 py-3" style={{ borderBottom: "1px solid var(--bd-1)" }}>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 text-sm font-bold text-tx">
+                      <span>{m.channel === "SPEI" ? "🏦 Transferencia SPEI" : m.channel === "POINT" ? "💳 Terminal Point" : "🌐 Checkout Online"}</span>
+                      <span style={{ color: "var(--ok)" }}>${Number(m.amount || 0).toFixed(2)}</span>
+                    </div>
+                    <div className="truncate font-mono text-[11px] text-tx-mut">
+                      {m.referenceText}
+                      {m.dateApproved ? ` · ${new Date(m.dateApproved).toLocaleString("es-MX", { timeZone: "America/Mexico_City", dateStyle: "short", timeStyle: "short" })}` : ""}
+                    </div>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    {m.alreadyVerifiedOrder ? (
+                      <Pill tone="ok">✓ Verificado en #{m.alreadyVerifiedOrder.orderNumber}</Pill>
+                    ) : m.suggestedOrder ? (
+                      <Pill tone="warn">⚡ Coincide con #{m.suggestedOrder.orderNumber}</Pill>
+                    ) : (
+                      <Pill tone="neutral">{m.status === "approved" ? "Acreditado en MP" : m.status}</Pill>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+      )}
 
       {/* solicitudes de cierre de turno (repartidor → admin) */}
       {requests.length > 0 && (
