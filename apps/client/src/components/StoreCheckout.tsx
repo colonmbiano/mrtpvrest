@@ -16,6 +16,7 @@ import { computeDeliveryPreview, type DeliveryConfig } from '../lib/delivery';
 import { MapLocationPicker } from './MapLocationPicker';
 import { useMoney } from './StoreLocaleContext';
 import { generateWhatsAppOrderMessage } from '../lib/waOrderMessage';
+import { saveRecentOrder } from '../lib/recentOrders';
 
 const API = getApiUrl();
 // fmt viene de useMoney() (moneda/locale del tenant).
@@ -374,6 +375,17 @@ export default function StoreCheckout({
         return;
       }
       setV1Tracking({ orderId: order.orderId, orderNumber: order.orderNumber, trackingToken: order.trackingToken, fulfillment: order.fulfillment, pickupPin: order.pickupPin, deliveryPin: order.deliveryPin, checkoutUrl: order.checkoutUrl });
+      // Persistimos el folio/código para que sobreviva a recargar o reabrir la
+      // tienda: sin esto el código solo vivía en el estado de React.
+      if (order.orderNumber) {
+        saveRecentOrder(slug, {
+          orderId: order.orderId,
+          orderNumber: String(order.orderNumber),
+          deliveryPin: order.deliveryPin ?? order.pickupPin ?? null,
+          trackingToken: order.trackingToken ?? null,
+          fulfillment: order.fulfillment ?? null,
+        });
+      }
     } catch {
       setError('Error de red al enviar el pedido.');
     } finally { setIsSubmitting(false); }
@@ -434,6 +446,18 @@ export default function StoreCheckout({
 
       // Pedido aceptado: guardamos (o borramos) los datos del cliente.
       persistProfile();
+      // Persistimos el folio + código de entrega en el dispositivo para que
+      // sobrevivan a recargar/reabrir la tienda (antes solo vivían en el estado
+      // de React → se perdían al reentrar; el backend no re-expone el PIN).
+      if (data?.id && data?.orderNumber != null) {
+        saveRecentOrder(slug, {
+          orderId: String(data.id),
+          orderNumber: String(data.orderNumber),
+          deliveryPin: typeof data.deliveryPin === 'string' ? data.deliveryPin : null,
+          status: data.status ?? null,
+          fulfillment: data.orderType ?? orderType,
+        });
+      }
 
       // Pago en línea: crear checkout en la pasarela y redirigir.
       if (paymentMethod === 'ONLINE') {
