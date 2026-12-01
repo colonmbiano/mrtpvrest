@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { normalizeBarcode, parseCatalog, createCatalog } = require('../src/lib/retail-universal-catalog');
+const { normalizeBarcode, parseCatalog, searchCatalog, createCatalog } = require('../src/lib/retail-universal-catalog');
 const row = { codigo: '7501055300075', nombre: 'Coca-Cola', marca: 'Coca-Cola', contenido: '355 ml', categoria: 'Bebidas', fuente: 'off' };
 test('EAN/UPC: conserva ceros y verifica dígito de control', () => {
   assert.equal(normalizeBarcode('7501055300075'), '7501055300075');
@@ -36,4 +36,26 @@ test('Dos consultas concurrentes comparten descarga y usan última copia ante fa
   time += 86400001;
   const stale = await catalog.lookup(row.codigo);
   assert.equal(stale.status,'found'); assert.equal(stale.stale,true); assert.equal(calls,2);
+});
+
+test('Búsqueda por nombre, marca y presentación sin distinguir acentos', () => {
+  const index = parseCatalog(JSON.stringify({...row, nombre: 'Café molido', marca:'Marca México', contenido:'355 ml'}));
+  assert.equal(searchCatalog(index, 'cafe mexico 355')[0].barcode, row.codigo);
+  assert.equal(searchCatalog(index, 'inexistente').length, 0);
+  assert.equal(searchCatalog(index, 'a').length, 0);
+});
+test('Snapshot completo sin inventario privado', async () => {
+  const rows = [];
+  for(let i=0;i<1000;i++) {
+    const body = '7508888' + String(i).padStart(5,'0');
+    const sum = [...body].reverse().reduce((s,n,j)=>s+Number(n)*(j%2===0?3:1),0);
+    rows.push({...row,codigo:body + ((10-sum%10)%10),price:99,stock:8,restaurantId:'privado'});
+  }
+  const catalog = createCatalog({localPath:'',fetcher:async()=>new Response(rows.map(x=>JSON.stringify(x)).join('\n'))});
+  const snapshot = await catalog.snapshot();
+  assert.equal(snapshot.count,1000);
+  assert.equal(snapshot.products.length,1000);
+  assert.equal(snapshot.products[0].restaurantId,undefined);
+  assert.equal(snapshot.products[0].stock,undefined);
+  assert.equal((await catalog.search('coca')).products.length,30);
 });
