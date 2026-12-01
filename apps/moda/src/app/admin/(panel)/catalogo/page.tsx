@@ -52,6 +52,11 @@ const emptyProduct = {
 export default function CatalogoPage() {
   const [activeLocationId, setActiveLocationId] = useState(() => (typeof window !== "undefined" ? localStorage.getItem("moda-admin-locationId") || "" : ""));
   const [giro, setGiroState] = useState<Giro>(DEFAULT_GIRO);
+  useEffect(() => {
+    const tenantId = localStorage.getItem("moda-admin-restaurantId");
+    const cached = tenantId ? localStorage.getItem("moda-admin-giro:" + tenantId) : null;
+    if (isGiro(cached)) setGiroState(cached);
+  }, []);
   const [locations, setLocations] = useState<Location[]>([]);
   const [products, setProducts] = useState<RetailProduct[]>([]);
   const [stock, setStock] = useState<StockRow[]>([]);
@@ -99,7 +104,7 @@ export default function CatalogoPage() {
       setLocations(locs);
       // El giro llega con el catálogo (Fase 1). Un backend anterior a la
       // migración no lo manda ⇒ se queda en ROPA, que es el comportamiento previo.
-      if (isGiro(cat.data.giro)) { setGiroState(cat.data.giro); cacheGiro(cat.data.giro); }
+      if (isGiro(cat.data.giro)) { setGiroState(cat.data.giro); cacheGiro(cat.data.giro); const tenantId = localStorage.getItem("moda-admin-restaurantId"); if (tenantId) localStorage.setItem("moda-admin-giro:" + tenantId, cat.data.giro); }
       setProducts(cat.data.products || []);
       setStock(Array.isArray(stk.data) ? stk.data : []);
       if (!activeLocationId && locs[0]?.id) { localStorage.setItem("moda-admin-locationId", locs[0].id); setActiveLocationId(locs[0].id); }
@@ -165,6 +170,7 @@ export default function CatalogoPage() {
     if (!scanned || universalBusy) return;
     setUniversalBusy(true); setUniversal(null); setUniversalMessage(""); setUniversalHits([]);
     try {
+      if (typeof navigator !== "undefined" && !navigator.onLine) throw { response: { status: 0 } };
       const r = await api.get<{ status: string; stale?: boolean; product?: UniversalProduct }>(
         `/api/retail/v1/catalog/universal/${encodeURIComponent(scanned)}`);
       if (!r.data.product) { setUniversalMessage("No encontrado. Puedes capturarlo manualmente."); return; }
@@ -184,6 +190,7 @@ export default function CatalogoPage() {
     if (q.length < 2 || universalBusy) return;
     setUniversalBusy(true); setUniversalHits([]); setUniversalMessage("");
     try {
+      if (typeof navigator !== "undefined" && !navigator.onLine) throw { response: { status: 0 } };
       const { data } = await api.get<{ products: UniversalProduct[]; stale?: boolean }>("/api/retail/v1/catalog/universal/search?q=" + encodeURIComponent(q));
       setHitsOffline(false); setHitsStale(!!data.stale); setUniversalHits(data.products);
       setUniversalMessage(data.products.length ? "Selecciona un producto." : "Sin resultados.");
