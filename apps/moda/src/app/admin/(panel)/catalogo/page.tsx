@@ -68,6 +68,8 @@ export default function CatalogoPage() {
   const [universalMessage, setUniversalMessage] = useState("");
   const [universalQuery, setUniversalQuery] = useState("");
   const [universalHits, setUniversalHits] = useState<UniversalProduct[]>([]);
+  const [hitsOffline, setHitsOffline] = useState(false);
+  const [hitsStale, setHitsStale] = useState(false);
   const [localInfo, setLocalInfo] = useState<{ count: number; loadedAt: string } | null>(null);
   useEffect(() => { readUniversal().then(snapshot => {
     if (snapshot) setLocalInfo({ count: snapshot.count, loadedAt: snapshot.loadedAt });
@@ -137,7 +139,7 @@ export default function CatalogoPage() {
     if (allSkus.some(s => s.barcode === p.barcode || s.barcode === alias || s.sku === p.barcode)) {
       setUniversalMessage("Este producto ya existe en tu negocio."); return;
     }
-    setForm(prev => ({ ...emptyProduct, barcode: p.barcode, sku: p.barcode, name: p.name, category: p.category, brand: p.brand, size: giro === "ABARROTES" ? p.content : "", price: prev.price, cost: prev.cost }));
+    setForm({ ...emptyProduct, barcode: p.barcode, sku: p.barcode, name: p.name, category: p.category, brand: p.brand, size: giro === "ABARROTES" ? p.content : "" });
     setUniversal({ barcode: p.barcode, content: p.content, stale });
     setUniversalHits([]);
     setUniversalMessage(offline ? "Encontrado en copia local. Para guardar el alta se requiere conexión al servidor." : "Producto encontrado. Verifica los datos y captura costo y precio.");
@@ -182,15 +184,15 @@ export default function CatalogoPage() {
     if (q.length < 2 || universalBusy) return;
     setUniversalBusy(true); setUniversalHits([]); setUniversalMessage("");
     try {
-      const { data } = await api.get<{ products: UniversalProduct[] }>("/api/retail/v1/catalog/universal/search?q=" + encodeURIComponent(q));
-      setUniversalHits(data.products);
+      const { data } = await api.get<{ products: UniversalProduct[]; stale?: boolean }>("/api/retail/v1/catalog/universal/search?q=" + encodeURIComponent(q));
+      setHitsOffline(false); setHitsStale(!!data.stale); setUniversalHits(data.products);
       setUniversalMessage(data.products.length ? "Selecciona un producto." : "Sin resultados.");
     } catch (err) {
       if (!canUseOffline(err)) { setUniversalMessage(errMsg(err)); return; }
       try {
         const snapshot = await readUniversal();
         const hits = snapshot ? searchUniversal(snapshot, q) : [];
-        setUniversalHits(hits);
+        setHitsOffline(true); setHitsStale(true); setUniversalHits(hits);
         setUniversalMessage(snapshot ? "Resultados de copia local; el alta requiere conexión." : "Sin conexión y sin catálogo local.");
       } catch { setUniversalMessage("No se pudo leer la copia local."); }
     } finally { setUniversalBusy(false); }
@@ -205,7 +207,9 @@ export default function CatalogoPage() {
         if (!form.price.trim() || !form.cost.trim()) throw new Error("Captura el costo y el precio de venta");
         await api.post("/api/retail/v1/catalog/universal/import", {
           barcode: form.barcode, name: form.name, category: form.category, brand: form.brand,
-          description: universal.content, price: Number(form.price), cost: Number(form.cost), locationId: activeLocationId || undefined,
+          description: form.size || universal.content, size: form.size, color: form.color, style: form.style, material: form.material,
+          unitsPerPackage: form.unitsPerPackage ? Number(form.unitsPerPackage) : undefined, binLocation: form.binLocation, supplierRef: form.supplierRef,
+          price: Number(form.price), cost: Number(form.cost), locationId: activeLocationId || undefined,
         });
         setModal(null); setForm({ ...emptyProduct }); setUniversal(null); setUniversalMessage(""); await load(); return;
       }
@@ -410,7 +414,7 @@ export default function CatalogoPage() {
                 <input aria-label="Buscar por nombre o marca" className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={universalQuery} maxLength={100} disabled={universalBusy} onChange={e => setUniversalQuery(e.target.value)} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); void lookupUniversalName(); } }} placeholder="Nombre, marca o presentación" />
                 <button type="button" disabled={universalBusy || universalQuery.trim().length < 2} onClick={lookupUniversalName} className="text-sm font-semibold disabled:opacity-50">Buscar</button>
               </div>
-              {universalHits.length > 0 && <div className="max-h-48 overflow-y-auto space-y-1">{universalHits.map(p => <button key={p.barcode} type="button" disabled={universalBusy} onClick={() => applyUniversal(p, false)} className="block w-full rounded border p-2 text-left text-xs" style={{ borderColor: "var(--bd-1)" }}>{p.name} · {p.brand} · {p.content} · {p.barcode}</button>)}</div>}
+              {universalHits.length > 0 && <div className="max-h-48 overflow-y-auto space-y-1">{universalHits.map(p => <button key={p.barcode} type="button" disabled={universalBusy} onClick={() => applyUniversal(p, hitsStale, hitsOffline)} className="block w-full rounded border p-2 text-left text-xs" style={{ borderColor: "var(--bd-1)" }}>{p.name} · {p.brand} · {p.content} · {p.barcode}</button>)}</div>}
               <button type="button" disabled={universalBusy || saving} onClick={downloadUniversal} className="text-xs font-semibold underline disabled:opacity-50">{localInfo ? "Actualizar copia offline" : "Descargar catálogo para consultas offline"}</button>
               {localInfo && <p className="text-xs">{localInfo.count.toLocaleString("es-MX")} referencias guardadas · {new Date(localInfo.loadedAt).toLocaleDateString("es-MX")}</p>}
               {universalMessage && <p role="status" className="text-xs">{universalMessage}</p>}
