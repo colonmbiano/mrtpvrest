@@ -62,6 +62,9 @@ export default function CatalogoPage() {
   const [modal, setModal] = useState<null | "product" | "edit" | "transfer" | "count" | "tiers">(null);
   const [form, setForm] = useState({ ...emptyProduct });
   const [mode, setMode] = useState<"new" | "existing">("new");
+  const [universalBusy, setUniversalBusy] = useState(false);
+  const [universal, setUniversal] = useState<{ barcode: string; content: string; stale: boolean } | null>(null);
+  const [universalMessage, setUniversalMessage] = useState("");
   const [existingId, setExistingId] = useState("");
   const [editSku, setEditSku] = useState<RetailSku | null>(null);
   const [editForm, setEditForm] = useState({ price: "", cost: "", barcode: "", isActive: true });
@@ -122,9 +125,35 @@ export default function CatalogoPage() {
 
   const allSkus = useMemo(() => products.flatMap((p) => p.skus.map((s) => ({ ...s, product: p }))), [products]);
 
-  async function createProductAndSku(e: FormEvent) {
-    e.preventDefault(); setSaving(true);
+  async function lookupUniversal() {
+    const scanned = form.barcode.trim();
+    if (!scanned || universalBusy) return;
+    setUniversalBusy(true); setUniversal(null); setUniversalMessage("");
     try {
+      const r = await api.get<{ status: string; stale?: boolean; product?: { barcode: string; name: string; brand: string; category: string; content: string } }>(
+        `/api/retail/v1/catalog/universal/${encodeURIComponent(scanned)}`);
+      const p = r.data.product;
+      if (!p) { setUniversalMessage("No encontrado. Puedes capturarlo manualmente."); return; }
+      setForm(prev => ({ ...prev, barcode: p.barcode, sku: p.barcode, name: p.name, category: p.category, brand: p.brand, unitOfMeasure: "PZA", price: "", cost: "" }));
+      setUniversal({ barcode: p.barcode, content: p.content, stale: !!r.data.stale });
+      setUniversalMessage("Producto encontrado. Verifica los datos y captura costo y precio.");
+    } catch (err) { setUniversalMessage(errMsg(err)); }
+    finally { setUniversalBusy(false); }
+  }
+
+  async function createProductAndSku(e: FormEvent) {
+    e.preventDefault();
+    if (universalBusy) return;
+    setSaving(true);
+    try {
+      if (mode === "new" && universal && form.barcode === universal.barcode) {
+        if (!form.price.trim() || !form.cost.trim()) throw new Error("Captura el costo y el precio de venta");
+        await api.post("/api/retail/v1/catalog/universal/import", {
+          barcode: form.barcode, name: form.name, category: form.category, brand: form.brand,
+          description: universal.content, price: Number(form.price), cost: Number(form.cost), locationId: activeLocationId || undefined,
+        });
+        setModal(null); setForm({ ...emptyProduct }); setUniversal(null); setUniversalMessage(""); await load(); return;
+      }
       let productId = existingId;
       if (mode === "new") {
         const r = await api.post<RetailProduct>("/api/retail/v1/catalog/products", { name: form.name, category: form.category || undefined, brand: form.brand || undefined });
@@ -219,7 +248,7 @@ export default function CatalogoPage() {
         <span className="inline-flex h-10 items-center gap-2 rounded-xl border bg-[var(--surf-1)] px-3 text-[13px] font-semibold text-[var(--tx-mut)]" style={{ borderColor: "var(--bd-1)" }}><Filter size={15} /> Filtros</span>
         <Select value={categoryFilter} onChange={setCategoryFilter} label="Categoría" options={[{ v: "all", t: "Todas" }, ...categories.map((c) => ({ v: c, t: c }))]} />
         <Select value={stockFilter} onChange={setStockFilter} label="Estado de stock" options={[{ v: "all", t: "Todos" }, { v: "disponible", t: "Disponible" }, { v: "stock_bajo", t: "Stock bajo" }, { v: "sin_stock", t: "Sin stock" }]} />
-        <button type="button" onClick={() => { setForm({ ...emptyProduct }); setMode("new"); setExistingId(""); setModal("product"); }} className="ml-auto inline-flex h-10 items-center gap-2 rounded-xl px-4 text-[13px] font-bold text-white" style={{ background: "var(--brand-primary)" }}><PackagePlus size={16} /> Nuevo producto</button>
+        <button type="button" onClick={() => { setForm({ ...emptyProduct }); setUniversal(null); setUniversalMessage(""); setMode("new"); setExistingId(""); setModal("product"); }} className="ml-auto inline-flex h-10 items-center gap-2 rounded-xl px-4 text-[13px] font-bold text-white" style={{ background: "var(--brand-primary)" }}><PackagePlus size={16} /> Nuevo producto</button>
       </div>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -297,11 +326,11 @@ export default function CatalogoPage() {
       </div>
 
       {modal === "product" && (
-        <Modal title="Agregar producto / SKU" onClose={() => setModal(null)}>
+        <Modal title="Agregar producto / SKU" onClose={() => { if (!universalBusy) setModal(null); }}>
           <form onSubmit={createProductAndSku} className="space-y-3">
             <div className="grid grid-cols-2 gap-2">
               <button type="button" onClick={() => setMode("new")} className="min-h-10 rounded-xl border text-[13px] font-semibold" style={{ borderColor: mode === "new" ? "var(--brand-primary)" : "var(--bd-1)", color: mode === "new" ? "var(--brand-dark)" : "var(--tx-mut)", background: mode === "new" ? "var(--iris-soft)" : "var(--surf-1)" }}>Producto nuevo</button>
-              <button type="button" onClick={() => setMode("existing")} disabled={products.length === 0} className="min-h-10 rounded-xl border text-[13px] font-semibold disabled:opacity-40" style={{ borderColor: mode === "existing" ? "var(--brand-primary)" : "var(--bd-1)", color: mode === "existing" ? "var(--brand-dark)" : "var(--tx-mut)", background: mode === "existing" ? "var(--iris-soft)" : "var(--surf-1)" }}>Producto existente</button>
+              <button type="button" onClick={() => { setUniversal(null); setUniversalMessage(""); setMode("existing"); }} disabled={products.length === 0 || universalBusy} className="min-h-10 rounded-xl border text-[13px] font-semibold disabled:opacity-40" style={{ borderColor: mode === "existing" ? "var(--brand-primary)" : "var(--bd-1)", color: mode === "existing" ? "var(--brand-dark)" : "var(--tx-mut)", background: mode === "existing" ? "var(--iris-soft)" : "var(--surf-1)" }}>Producto existente</button>
             </div>
             {mode === "new" ? (
               <>
@@ -315,9 +344,17 @@ export default function CatalogoPage() {
               <Field label="Producto existente"><select className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={existingId} onChange={(e) => setExistingId(e.target.value)} required><option value="">Selecciona producto</option>{products.map((p) => <option key={p.id} value={p.id}>{p.name}{p.category ? ` / ${p.category}` : ""} ({p.skus.length} SKU)</option>)}</select></Field>
             )}
             <div className="grid grid-cols-2 gap-3">
-              <Field label="SKU"><input className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} required placeholder={giroConfig(giro).skuPlaceholder} /></Field>
-              <Field label="Código de barras"><input className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.barcode} onChange={(e) => setForm({ ...form, barcode: e.target.value })} /></Field>
+              <Field label="SKU"><input className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.sku} readOnly={!!universal} onChange={(e) => setForm({ ...form, sku: e.target.value })} required placeholder={giroConfig(giro).skuPlaceholder} /></Field>
+              <Field label="Código de barras"><input className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.barcode} disabled={universalBusy} onChange={(e) => { setUniversal(null); setUniversalMessage(""); setForm({ ...form, barcode: e.target.value }); }} onKeyDown={e => { if (mode === "new" && e.key === "Enter") { e.preventDefault(); void lookupUniversal(); } }} /></Field>
             </div>
+            {mode === "new" && <div className="rounded-xl border p-3 space-y-2" style={{ borderColor: "var(--bd-1)" }}>
+              <button type="button" disabled={universalBusy || !form.barcode.trim() || saving} onClick={lookupUniversal} className="text-sm font-semibold disabled:opacity-50" style={{ color: "var(--brand-primary)" }}>
+                {universalBusy ? "Consultando catálogo…" : "Buscar en catálogo universal de México"}
+              </button>
+              {universalMessage && <p role="status" className="text-xs">{universalMessage}</p>}
+              {universal && <p className="text-xs">Presentación: {universal.content || "No disponible"}. {universal.stale ? "Copia anterior del catálogo. " : ""}Unidad de venta: pieza. El SKU se asigna al código de barras.</p>}
+              <p className="text-xs text-[var(--tx-mut)]">Contiene información de <a href="https://world.openfoodfacts.org/" target="_blank" rel="noreferrer" className="underline">Open Food Facts</a>, bajo <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noreferrer" className="underline">ODbL</a>. <a href="https://github.com/Minepacman/codigos-barras-mx" target="_blank" rel="noreferrer" className="underline">Catálogo original</a>.</p>
+            </div>}
             {/* Atributos del giro: mismas 4 columnas de RetailSku, reetiquetadas.
                 Ropa → Talla/Color/Material; ferretería → Medida/Rosca/Material/
                 Presentación; refaccionaria → Posición/Lado/Línea/Marca. */}
@@ -347,7 +384,7 @@ export default function CatalogoPage() {
                 giros; el resto solo donde el giro lo declara. */}
             <div className="grid grid-cols-3 gap-3">
               <Field label="Unidad">
-                <select className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.unitOfMeasure} onChange={(e) => setForm({ ...form, unitOfMeasure: e.target.value })}>
+                <select className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.unitOfMeasure} disabled={!!universal} onChange={(e) => setForm({ ...form, unitOfMeasure: e.target.value })}>
                   {UNITS.map((u) => <option key={u} value={u}>{u}</option>)}
                 </select>
               </Field>
