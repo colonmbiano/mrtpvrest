@@ -668,6 +668,7 @@ router.post('/catalog/universal/import', requireRole(...ADMIN_ROLES), async (req
     barcode: z.string().max(13), name: z.string().trim().min(1).max(250),
     brand: z.string().trim().max(250).optional(), category: z.string().trim().max(250).optional(),
     description: z.string().trim().max(250).optional(),
+    locationId: z.string().min(1).optional(),
     price: z.number().positive().max(9999999999.99),
     cost: z.number().nonnegative().max(9999999999.99),
   });
@@ -676,16 +677,22 @@ router.post('/catalog/universal/import', requireRole(...ADMIN_ROLES), async (req
     const barcode = normalizeBarcode(data.barcode);
     if (!barcode) return res.status(400).json({ error: 'Código EAN/UPC inválido' });
     const aliases = barcode.length === 13 && barcode.startsWith('0') ? [barcode, barcode.slice(1)] : [barcode];
+    const locationId = locationIdFrom(req, data.locationId);
+    if (!locationId) return res.status(400).json({ error: 'Selecciona una sucursal' });
+    await assertLocation(restaurantId, locationId);
     const sku = await prisma.$transaction(async (tx) => {
       const duplicate = await tx.retailSku.findFirst({ where: { restaurantId, OR: [{ barcode: { in: aliases } }, { sku: barcode }] }, select: { id: true } });
       if (duplicate) { const e = new Error('Código o SKU ya existe en tu negocio'); e.status = 409; throw e; }
       const product = await tx.retailProduct.create({ data: { restaurantId, name: data.name, brand: data.brand || null, category: data.category || null, description: data.description || null } });
-      return tx.retailSku.create({ data: { restaurantId, productId: product.id, sku: barcode, barcode, price: data.price, cost: data.cost, unitOfMeasure: 'PZA' } });
+      const created = await tx.retailSku.create({ data: { restaurantId, productId: product.id, sku: barcode, barcode, price: data.price, cost: data.cost, unitOfMeasure: 'PZA' } });
+      await tx.retailStockByLocation.create({ data: { restaurantId, locationId, skuId: created.id, qty: 0, minQty: 0 } });
+      return created;
     });
     return res.status(201).json(sku);
   } catch (e) {
     if (e instanceof z.ZodError) return res.status(400).json({ error: 'Verifica el nombre, código, costo y precio de venta' });
     if (e.code === 'P2002' || e.status === 409) return res.status(409).json({ error: 'Código o SKU ya existe en tu negocio' });
+    if (e.status === 404) return res.status(404).json({ error: 'Sucursal no encontrada o inactiva' });
     return res.status(500).json({ error: 'No fue posible agregar el producto' });
   }
 });
