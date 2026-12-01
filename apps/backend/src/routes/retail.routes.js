@@ -639,6 +639,57 @@ router.get('/catalog', async (req, res) => {
   }
 });
 
+// Referencia universal: lectura solamente; no se mezclan inventarios.
+router.get('/catalog/universal/:barcode', requireRole(...ADMIN_ROLES), async (req, res) => {
+  const { catalog, normalizeBarcode } = require('../lib/retail-universal-catalog');
+  const restaurantId = restaurantIdFrom(req);
+  if (!restaurantId) return res.status(400).json({ error: 'Restaurante no identificado' });
+  const barcode = normalizeBarcode(req.params.barcode);
+  if (!barcode) return res.status(400).json({ error: 'Código EAN/UPC inválido' });
+  try {
+    const aliases = barcode.length === 13 && barcode.startsWith('0') ? [barcode, barcode.slice(1)] : [barcode];
+    const existing = await prisma.retailSku.findFirst({ where: { restaurantId, barcode: { in: aliases } }, select: { id: true } });
+    if (existing) return res.status(409).json({ error: 'Este código ya existe en tu negocio (incluso si está inactivo)' });
+    const result = await catalog.lookup(barcode);
+    if (result.status === 'unavailable') return res.status(503).json({ error: 'Catálogo universal no disponible; puedes capturar manualmente' });
+    return res.json(result);
+  } catch (e) {
+    return res.status(500).json({ error: 'No fue posible consultar el catálogo universal' });
+  }
+});
+
+// Alta atómica: el comerciante confirma nombre, presentación, costo y precio.
+// No se modifica ningún producto existente ni se genera stock ficticio.
+router.post('/catalog/universal/import', requireRole(...ADMIN_ROLES), async (req, res) => {
+  const { normalizeBarcode } = require('../lib/retail-universal-catalog');
+  const restaurantId = restaurantIdFrom(req);
+  if (!restaurantId) return res.status(400).json({ error: 'Restaurante no identificado' });
+  const schema = z.object({
+    barcode: z.string().max(13), name: z.string().trim().min(1).max(250),
+    brand: z.string().trim().max(250).optional(), category: z.string().trim().max(250).optional(),
+    description: z.string().trim().max(250).optional(),
+    price: z.number().positive().max(9999999999.99),
+    cost: z.number().nonnegative().max(9999999999.99),
+  });
+  try {
+    const data = schema.parse(req.body);
+    const barcode = normalizeBarcode(data.barcode);
+    if (!barcode) return res.status(400).json({ error: 'Código EAN/UPC inválido' });
+    const aliases = barcode.length === 13 && barcode.startsWith('0') ? [barcode, barcode.slice(1)] : [barcode];
+    const sku = await prisma.$transaction(async (tx) => {
+      const duplicate = await tx.retailSku.findFirst({ where: { restaurantId, OR: [{ barcode: { in: aliases } }, { sku: barcode }] }, select: { id: true } });
+      if (duplicate) { const e = new Error('Código o SKU ya existe en tu negocio'); e.status = 409; throw e; }
+      const product = await tx.retailProduct.create({ data: { restaurantId, name: data.name, brand: data.brand || null, category: data.category || null, description: data.description || null } });
+      return tx.retailSku.create({ data: { restaurantId, productId: product.id, sku: barcode, barcode, price: data.price, cost: data.cost, unitOfMeasure: 'PZA' } });
+    });
+    return res.status(201).json(sku);
+  } catch (e) {
+    if (e instanceof z.ZodError) return res.status(400).json({ error: 'Verifica el nombre, código, costo y precio de venta' });
+    if (e.code === 'P2002' || e.status === 409) return res.status(409).json({ error: 'Código o SKU ya existe en tu negocio' });
+    return res.status(500).json({ error: 'No fue posible agregar el producto' });
+  }
+});
+
 router.post('/catalog/products', requireRole(...ADMIN_ROLES), async (req, res) => {
   try {
     const restaurantId = restaurantIdFrom(req);
