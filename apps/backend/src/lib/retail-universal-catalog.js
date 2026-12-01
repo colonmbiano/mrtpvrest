@@ -23,6 +23,7 @@ function parseCatalog(text) {
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim()) continue;
     const row = JSON.parse(line);
+    if (!row || typeof row !== 'object') continue;
     const barcode = normalizeBarcode(row.codigo);
     const name = clean(row.nombre);
     if (!barcode || !name || !/\p{L}/u.test(name) || index.has(barcode)) continue;
@@ -51,6 +52,20 @@ async function readBounded(response) {
   } finally { await reader.cancel().catch(() => {}); }
   return Buffer.concat(chunks).toString('utf8');
 }
+function fold(value) {
+  return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+function searchCatalog(index, value, limit = 30) {
+  const query = fold(value).trim().split(/\s+/).filter(Boolean);
+  if (!query.length || query.join('').length < 2) return [];
+  const hits = [];
+  for (const p of index.values()) {
+    const haystack = fold([p.name, p.brand, p.category, p.content, p.barcode].join(' '));
+    if (query.every(word => haystack.includes(word))) hits.push(p);
+    if (hits.length >= limit) break;
+  }
+  return hits;
+}
 function createCatalog({ fetcher = globalThis.fetch, localPath = process.env.RETAIL_UNIVERSAL_CATALOG_FILE, now = Date.now } = {}) {
   let cache = null, loadedAt = 0, pending = null, retryAt = 0;
   async function refresh() {
@@ -68,19 +83,34 @@ function createCatalog({ fetcher = globalThis.fetch, localPath = process.env.RET
     if (next.size < 1000 || (cache && next.size < cache.size * 0.75)) throw new Error('Catálogo incompleto');
     cache = next;
     loadedAt = now();
+    retryAt = 0;
+  }
+  async function ensure() {
+    if ((!cache || now() - loadedAt >= TTL) && now() >= retryAt) {
+      if (!pending) pending = refresh().catch(() => { retryAt = now() + 60000; }).finally(() => { pending = null; });
+      await pending;
+    }
+    return cache;
+  }
+  function metadata() {
+    return { stale: now() - loadedAt >= TTL, loadedAt: new Date(loadedAt).toISOString(), attribution: ATTRIBUTION, count: cache.size };
   }
   return {
     async lookup(value) {
       const barcode = normalizeBarcode(value);
       if (!barcode) return { status: 'invalid' };
-      if ((!cache || now() - loadedAt >= TTL) && now() >= retryAt) {
-        if (!pending) pending = refresh().catch(() => { retryAt = now() + 60000; }).finally(() => { pending = null; });
-        await pending;
-      }
-      if (!cache) return { status: 'unavailable' };
+      if (!(await ensure())) return { status: 'unavailable' };
       const product = cache.get(barcode);
-      return { status: product ? 'found' : 'not_found', product: product || null, stale: now() - loadedAt >= TTL, attribution: ATTRIBUTION };
+      return { status: product ? 'found' : 'not_found', product: product || null, ...metadata() };
+    },
+    async search(value) {
+      if (!(await ensure())) return { status: 'unavailable' };
+      return { status: 'ok', products: searchCatalog(cache, value), ...metadata() };
+    },
+    async snapshot() {
+      if (!(await ensure())) return { status: 'unavailable' };
+      return { status: 'ok', products: Array.from(cache.values()), ...metadata() };
     },
   };
 }
-module.exports = { normalizeBarcode, parseCatalog, createCatalog, catalog: createCatalog(), ATTRIBUTION, SOURCE };
+module.exports = { normalizeBarcode, parseCatalog, searchCatalog, createCatalog, catalog: createCatalog(), ATTRIBUTION, SOURCE };
