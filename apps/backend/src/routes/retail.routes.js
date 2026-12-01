@@ -690,6 +690,10 @@ router.post('/catalog/universal/import', requireRole(...ADMIN_ROLES), async (req
     barcode: z.string().max(13), name: z.string().trim().min(1).max(250),
     brand: z.string().trim().max(250).optional(), category: z.string().trim().max(250).optional(),
     description: z.string().trim().max(250).optional(),
+    size: z.string().trim().max(250).optional(), color: z.string().trim().max(250).optional(),
+    style: z.string().trim().max(250).optional(), material: z.string().trim().max(250).optional(),
+    unitsPerPackage: z.number().positive().max(999999999).optional(),
+    binLocation: z.string().trim().max(250).optional(), supplierRef: z.string().trim().max(250).optional(),
     locationId: z.string().min(1).optional(),
     price: z.number().positive().max(9999999999.99),
     cost: z.number().nonnegative().max(9999999999.99),
@@ -706,7 +710,7 @@ router.post('/catalog/universal/import', requireRole(...ADMIN_ROLES), async (req
       const duplicate = await tx.retailSku.findFirst({ where: { restaurantId, OR: [{ barcode: { in: aliases } }, { sku: barcode }] }, select: { id: true } });
       if (duplicate) { const e = new Error('Código o SKU ya existe en tu negocio'); e.status = 409; throw e; }
       const product = await tx.retailProduct.create({ data: { restaurantId, name: data.name, brand: data.brand || null, category: data.category || null, description: data.description || null } });
-      const created = await tx.retailSku.create({ data: { restaurantId, productId: product.id, sku: barcode, barcode, price: data.price, cost: data.cost, unitOfMeasure: 'PZA' } });
+      const created = await tx.retailSku.create({ data: { restaurantId, productId: product.id, sku: barcode, barcode, price: data.price, cost: data.cost, unitOfMeasure: 'PZA', size: data.size || null, color: data.color || null, style: data.style || null, material: data.material || null, unitsPerPackage: data.unitsPerPackage ?? null, binLocation: data.binLocation || null, supplierRef: data.supplierRef || null } });
       await tx.retailStockByLocation.create({ data: { restaurantId, locationId, skuId: created.id, qty: 0, minQty: 0 } });
       return created;
     });
