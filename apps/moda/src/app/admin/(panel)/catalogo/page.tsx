@@ -6,6 +6,7 @@ import {
   AlertTriangle, Shirt, Wrench, Car, Boxes, DollarSign, RefreshCw, X, Plus, Layers, Trash2,
 } from "lucide-react";
 import api from "@/lib/admin-api";
+import { readUniversal, storeUniversal, findUniversal, searchUniversal, type UniversalProduct, type UniversalSnapshot } from "@/lib/universal-catalog";
 import { money, num } from "@/lib/admin-format";
 import { StatCard, DataCard, StatusBadge } from "@/components/admin/atoms";
 import AdminTopbar from "@/components/admin/AdminTopbar";
@@ -65,6 +66,12 @@ export default function CatalogoPage() {
   const [universalBusy, setUniversalBusy] = useState(false);
   const [universal, setUniversal] = useState<{ barcode: string; content: string; stale: boolean } | null>(null);
   const [universalMessage, setUniversalMessage] = useState("");
+  const [universalQuery, setUniversalQuery] = useState("");
+  const [universalHits, setUniversalHits] = useState<UniversalProduct[]>([]);
+  const [localInfo, setLocalInfo] = useState<{ count: number; loadedAt: string } | null>(null);
+  useEffect(() => { readUniversal().then(snapshot => {
+    if (snapshot) setLocalInfo({ count: snapshot.count, loadedAt: snapshot.loadedAt });
+  }).catch(() => {}); }, []);
   const [existingId, setExistingId] = useState("");
   const [editSku, setEditSku] = useState<RetailSku | null>(null);
   const [editForm, setEditForm] = useState({ price: "", cost: "", barcode: "", isActive: true });
@@ -125,20 +132,68 @@ export default function CatalogoPage() {
 
   const allSkus = useMemo(() => products.flatMap((p) => p.skus.map((s) => ({ ...s, product: p }))), [products]);
 
+  function applyUniversal(p: UniversalProduct, stale: boolean, offline = false) {
+    const alias = p.barcode.length === 13 && p.barcode.startsWith("0") ? p.barcode.slice(1) : p.barcode;
+    if (allSkus.some(s => s.barcode === p.barcode || s.barcode === alias || s.sku === p.barcode)) {
+      setUniversalMessage("Este producto ya existe en tu negocio."); return;
+    }
+    setForm(prev => ({ ...emptyProduct, barcode: p.barcode, sku: p.barcode, name: p.name, category: p.category, brand: p.brand, size: giro === "ABARROTES" ? p.content : "", price: prev.price, cost: prev.cost }));
+    setUniversal({ barcode: p.barcode, content: p.content, stale });
+    setUniversalHits([]);
+    setUniversalMessage(offline ? "Encontrado en copia local. Para guardar el alta se requiere conexión al servidor." : "Producto encontrado. Verifica los datos y captura costo y precio.");
+  }
+  function canUseOffline(err: unknown) {
+    const status = (err as { response?: { status?: number } })?.response?.status;
+    return status === 0 || status === 503 || status === 502 || status === 504;
+  }
+  async function downloadUniversal() {
+    if (universalBusy) return;
+    setUniversalBusy(true); setUniversalMessage("");
+    try {
+      const { data } = await api.get<UniversalSnapshot>("/api/retail/v1/catalog/universal/snapshot");
+      if (data.stale) throw new Error("El servidor sólo dispone de una copia anterior. Intenta actualizar más tarde.");
+      await storeUniversal(data);
+      setLocalInfo({ count: data.count, loadedAt: data.loadedAt });
+      setUniversalMessage(`${data.count.toLocaleString("es-MX")} productos guardados en esta terminal.`);
+    } catch (err) { setUniversalMessage(errMsg(err)); }
+    finally { setUniversalBusy(false); }
+  }
   async function lookupUniversal() {
     const scanned = form.barcode.trim();
     if (!scanned || universalBusy) return;
-    setUniversalBusy(true); setUniversal(null); setUniversalMessage("");
+    setUniversalBusy(true); setUniversal(null); setUniversalMessage(""); setUniversalHits([]);
     try {
-      const r = await api.get<{ status: string; stale?: boolean; product?: { barcode: string; name: string; brand: string; category: string; content: string } }>(
+      const r = await api.get<{ status: string; stale?: boolean; product?: UniversalProduct }>(
         `/api/retail/v1/catalog/universal/${encodeURIComponent(scanned)}`);
-      const p = r.data.product;
-      if (!p) { setUniversalMessage("No encontrado. Puedes capturarlo manualmente."); return; }
-      setForm(prev => ({ ...prev, barcode: p.barcode, sku: p.barcode, name: p.name, category: p.category, brand: p.brand, unitOfMeasure: "PZA", price: "", cost: "" }));
-      setUniversal({ barcode: p.barcode, content: p.content, stale: !!r.data.stale });
-      setUniversalMessage("Producto encontrado. Verifica los datos y captura costo y precio.");
-    } catch (err) { setUniversalMessage(errMsg(err)); }
-    finally { setUniversalBusy(false); }
+      if (!r.data.product) { setUniversalMessage("No encontrado. Puedes capturarlo manualmente."); return; }
+      applyUniversal(r.data.product, !!r.data.stale);
+    } catch (err) {
+      if (!canUseOffline(err)) { setUniversalMessage(errMsg(err)); return; }
+      try {
+        const snapshot = await readUniversal();
+        const p = snapshot && findUniversal(snapshot, scanned);
+        if (p) applyUniversal(p, true, true);
+        else setUniversalMessage(snapshot ? "No encontrado en copia local; verifica cuando vuelva la conexión." : "Sin conexión y sin catálogo local.");
+      } catch { setUniversalMessage("No se pudo leer la copia local."); }
+    } finally { setUniversalBusy(false); }
+  }
+  async function lookupUniversalName() {
+    const q = universalQuery.trim();
+    if (q.length < 2 || universalBusy) return;
+    setUniversalBusy(true); setUniversalHits([]); setUniversalMessage("");
+    try {
+      const { data } = await api.get<{ products: UniversalProduct[] }>("/api/retail/v1/catalog/universal/search?q=" + encodeURIComponent(q));
+      setUniversalHits(data.products);
+      setUniversalMessage(data.products.length ? "Selecciona un producto." : "Sin resultados.");
+    } catch (err) {
+      if (!canUseOffline(err)) { setUniversalMessage(errMsg(err)); return; }
+      try {
+        const snapshot = await readUniversal();
+        const hits = snapshot ? searchUniversal(snapshot, q) : [];
+        setUniversalHits(hits);
+        setUniversalMessage(snapshot ? "Resultados de copia local; el alta requiere conexión." : "Sin conexión y sin catálogo local.");
+      } catch { setUniversalMessage("No se pudo leer la copia local."); }
+    } finally { setUniversalBusy(false); }
   }
 
   async function createProductAndSku(e: FormEvent) {
@@ -248,7 +303,7 @@ export default function CatalogoPage() {
         <span className="inline-flex h-10 items-center gap-2 rounded-xl border bg-[var(--surf-1)] px-3 text-[13px] font-semibold text-[var(--tx-mut)]" style={{ borderColor: "var(--bd-1)" }}><Filter size={15} /> Filtros</span>
         <Select value={categoryFilter} onChange={setCategoryFilter} label="Categoría" options={[{ v: "all", t: "Todas" }, ...categories.map((c) => ({ v: c, t: c }))]} />
         <Select value={stockFilter} onChange={setStockFilter} label="Estado de stock" options={[{ v: "all", t: "Todos" }, { v: "disponible", t: "Disponible" }, { v: "stock_bajo", t: "Stock bajo" }, { v: "sin_stock", t: "Sin stock" }]} />
-        <button type="button" onClick={() => { setForm({ ...emptyProduct }); setUniversal(null); setUniversalMessage(""); setMode("new"); setExistingId(""); setModal("product"); }} className="ml-auto inline-flex h-10 items-center gap-2 rounded-xl px-4 text-[13px] font-bold text-white" style={{ background: "var(--brand-primary)" }}><PackagePlus size={16} /> Nuevo producto</button>
+        <button type="button" onClick={() => { setForm({ ...emptyProduct }); setUniversal(null); setUniversalMessage(""); setUniversalHits([]); setUniversalQuery(""); setMode("new"); setExistingId(""); setModal("product"); }} className="ml-auto inline-flex h-10 items-center gap-2 rounded-xl px-4 text-[13px] font-bold text-white" style={{ background: "var(--brand-primary)" }}><PackagePlus size={16} /> Nuevo producto</button>
       </div>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -345,12 +400,19 @@ export default function CatalogoPage() {
             )}
             <div className="grid grid-cols-2 gap-3">
               <Field label="SKU"><input className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.sku} readOnly={!!universal} onChange={(e) => setForm({ ...form, sku: e.target.value })} required placeholder={giroConfig(giro).skuPlaceholder} /></Field>
-              <Field label="Código de barras"><input className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.barcode} disabled={universalBusy} onChange={(e) => { setUniversal(null); setUniversalMessage(""); setForm({ ...form, barcode: e.target.value }); }} onKeyDown={e => { if (mode === "new" && e.key === "Enter") { e.preventDefault(); void lookupUniversal(); } }} /></Field>
+              <Field label="Código de barras"><input className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.barcode} disabled={universalBusy} onChange={(e) => { setUniversal(null); setUniversalMessage(""); setForm({ ...form, barcode: e.target.value }); }} onKeyDown={e => { if (mode === "new" && giro === "ABARROTES" && e.key === "Enter") { e.preventDefault(); void lookupUniversal(); } }} /></Field>
             </div>
-            {mode === "new" && <div className="rounded-xl border p-3 space-y-2" style={{ borderColor: "var(--bd-1)" }}>
+            {mode === "new" && giro === "ABARROTES" && <div className="rounded-xl border p-3 space-y-2" style={{ borderColor: "var(--bd-1)" }}>
               <button type="button" disabled={universalBusy || !form.barcode.trim() || saving} onClick={lookupUniversal} className="text-sm font-semibold disabled:opacity-50" style={{ color: "var(--brand-primary)" }}>
                 {universalBusy ? "Consultando catálogo…" : "Buscar en catálogo universal de México"}
               </button>
+              <div className="flex gap-2">
+                <input aria-label="Buscar por nombre o marca" className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={universalQuery} maxLength={100} disabled={universalBusy} onChange={e => setUniversalQuery(e.target.value)} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); void lookupUniversalName(); } }} placeholder="Nombre, marca o presentación" />
+                <button type="button" disabled={universalBusy || universalQuery.trim().length < 2} onClick={lookupUniversalName} className="text-sm font-semibold disabled:opacity-50">Buscar</button>
+              </div>
+              {universalHits.length > 0 && <div className="max-h-48 overflow-y-auto space-y-1">{universalHits.map(p => <button key={p.barcode} type="button" disabled={universalBusy} onClick={() => applyUniversal(p, false)} className="block w-full rounded border p-2 text-left text-xs" style={{ borderColor: "var(--bd-1)" }}>{p.name} · {p.brand} · {p.content} · {p.barcode}</button>)}</div>}
+              <button type="button" disabled={universalBusy || saving} onClick={downloadUniversal} className="text-xs font-semibold underline disabled:opacity-50">{localInfo ? "Actualizar copia offline" : "Descargar catálogo para consultas offline"}</button>
+              {localInfo && <p className="text-xs">{localInfo.count.toLocaleString("es-MX")} referencias guardadas · {new Date(localInfo.loadedAt).toLocaleDateString("es-MX")}</p>}
               {universalMessage && <p role="status" className="text-xs">{universalMessage}</p>}
               {universal && <p className="text-xs">Presentación: {universal.content || "No disponible"}. {universal.stale ? "Copia anterior del catálogo. " : ""}Unidad de venta: pieza. El SKU se asigna al código de barras.</p>}
               <p className="text-xs text-[var(--tx-mut)]">Contiene información de <a href="https://world.openfoodfacts.org/" target="_blank" rel="noreferrer" className="underline">Open Food Facts</a>, bajo <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noreferrer" className="underline">ODbL</a>. <a href="https://github.com/Minepacman/codigos-barras-mx" target="_blank" rel="noreferrer" className="underline">Catálogo original</a>.</p>
