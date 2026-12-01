@@ -640,6 +640,28 @@ router.get('/catalog', async (req, res) => {
 });
 
 // Referencia universal: lectura solamente; no se mezclan inventarios.
+// La copia es sólo metadata pública de referencia, sin precios ni datos de tenants.
+router.get('/catalog/universal/snapshot', requireRole(...ADMIN_ROLES), async (req, res) => {
+  try {
+    const { catalog } = require('../lib/retail-universal-catalog');
+    const result = await catalog.snapshot();
+    if (result.status !== 'ok') return res.status(503).json({ error: 'Catálogo universal no disponible' });
+    res.set('Cache-Control', 'private, no-store');
+    return res.json(result);
+  } catch (e) { return res.status(500).json({ error: 'No fue posible descargar el catálogo universal' }); }
+});
+
+router.get('/catalog/universal/search', requireRole(...ADMIN_ROLES), async (req, res) => {
+  const parsed = z.string().trim().min(2).max(100).safeParse(req.query.q);
+  if (!parsed.success) return res.status(400).json({ error: 'Escribe de 2 a 100 caracteres' });
+  try {
+    const { catalog } = require('../lib/retail-universal-catalog');
+    const result = await catalog.search(parsed.data);
+    if (result.status !== 'ok') return res.status(503).json({ error: 'Catálogo universal no disponible' });
+    return res.json(result);
+  } catch (e) { return res.status(500).json({ error: 'No fue posible buscar en el catálogo universal' }); }
+});
+
 router.get('/catalog/universal/:barcode', requireRole(...ADMIN_ROLES), async (req, res) => {
   const { catalog, normalizeBarcode } = require('../lib/retail-universal-catalog');
   const restaurantId = restaurantIdFrom(req);
