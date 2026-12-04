@@ -580,7 +580,7 @@ router.post('/tpv', authenticate, requireTenantAccess, requireRole('CASHIER', 'W
     // próximo tick reintenta). Devolvemos la orden existente sin crear duplicado.
     if (clientOrderId) {
       const existing = await prisma.order.findUnique({
-        where: { clientOrderId: String(clientOrderId) },
+        where: { clientOrderId: String(clientOrderId), restaurantId, locationId: req.locationId },
         include: {
           items: { include: { menuItem: { include: { category: true } }, modifiers: true } },
           rounds: true,
@@ -629,7 +629,7 @@ router.post('/tpv', authenticate, requireTenantAccess, requireRole('CASHIER', 'W
         // de la cola offline (la comanda ya salio a cocina, no hay vuelta
         // atras). En cualquier otro caso devolvemos 409 con la cuenta
         // existente para que el TPV pregunte en vez de encimar.
-        if (req.body.appendToOpenTab === true || req.body.clientOrderId || req.headers['idempotency-key']) {
+        if (req.body.rewardPrepare !== true && (req.body.appendToOpenTab === true || req.body.clientOrderId || req.headers['idempotency-key'])) {
           if (table.status !== 'OCCUPIED') {
             await prisma.table.update({
               where: { id: tableId },
