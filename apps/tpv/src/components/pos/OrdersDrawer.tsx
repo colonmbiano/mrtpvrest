@@ -399,13 +399,22 @@ const OrdersDrawer: React.FC<OrdersDrawerProps> = ({
     paidMode && (search.trim().length >= 2 || Boolean(dateFrom) || Boolean(dateTo));
 
   useEffect(() => {
-    if (!isOpen || !hasServerQuery) {
-      setRemotePaidOrders(null);
-      setRemoteSearching(false);
-      return;
-    }
     let cancelled = false;
-    setRemoteSearching(true);
+    // Todos los setState diferidos a microtask: hacerlos síncronos dentro del
+    // effect dispara el lint react-hooks (set-state-in-effect / cascading
+    // renders). Mismo patrón que el resto del TPV; el guard `cancelled` evita
+    // escribir tras desmontar o re-ejecutar.
+    if (!isOpen || !hasServerQuery) {
+      queueMicrotask(() => {
+        if (cancelled) return;
+        setRemotePaidOrders(null);
+        setRemoteSearching(false);
+      });
+      return () => { cancelled = true; };
+    }
+    queueMicrotask(() => {
+      if (!cancelled) setRemoteSearching(true);
+    });
     const timer = setTimeout(async () => {
       try {
         const params = new URLSearchParams();
