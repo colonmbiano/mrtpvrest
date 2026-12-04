@@ -26,7 +26,7 @@ const nullableMoney=z.number().finite().min(0).max(100000000).nullable();
 const prize=z.object({
  id:z.string().regex(/^[a-zA-Z0-9-]{1,80}$/), label:z.string().trim().min(1).max(100),
  type:z.enum(['NONE','PERCENTAGE','PRODUCT','MODIFIER','BUY_ONE_GET_ONE']),
- weight_bp:z.number().int().min(0).max(10000), value:z.number().positive().max(100).nullable(),
+ weight_bp:z.number().int().min(0).max(10000), value:z.number().positive().max(100000).nullable(),
  menu_item_id:z.string().max(100).nullable(),modifier_id:z.string().max(100).nullable(),enabled:z.boolean(),
  min_order:z.number().finite().min(0).max(100000000),estimated_cost:nullableMoney,daily_limit:nullableLimit,total_limit:nullableLimit,
 });
@@ -61,7 +61,7 @@ router.post('/campaigns',admin,wrap(async(rid,req)=>{
   if(req.body.id&&!existing)fail(404,'Campaña no encontrada');
   if(existing&&existing.revision!==d.revision)fail(409,'La campaña fue modificada; recarga');
   for(const p of d.prizes){
-   if(p.type==='PERCENTAGE'&&p.value==null)fail(400,'Indica el porcentaje de '+p.label);
+   if(p.type==='PERCENTAGE'&&(p.value==null||p.value>100))fail(400,'Indica el porcentaje de '+p.label);
    if(p.menu_item_id&&!await tx.menuItem.findFirst({where:{id:p.menu_item_id,restaurantId:rid},select:{id:true}}))fail(400,'Producto ajeno al restaurante');
    if(p.modifier_id&&!await tx.modifier.findFirst({where:{id:p.modifier_id,group:{menuItem:{id:p.menu_item_id||'',restaurantId:rid}},isAvailable:true},select:{id:true}}))fail(400,'Modificador ajeno al producto');
   }
@@ -82,7 +82,7 @@ router.post('/campaigns/:id/approve',admin,wrap(async(rid,req)=>{
   if(!c||c.revision!==req.body.revision)fail(409,'Revisa la revisión actual');
   if(!c.terms.trim()||!c.privacy_url)fail(400,'Completa condiciones y aviso de privacidad');
   const p=await query(tx,'SELECT * FROM reward_private.prizes WHERE restaurant_id=$1 AND campaign_id=$2 AND enabled',rid,c.id);
-  if(p.some(x=>x.type!=='NONE'&&(x.estimated_cost==null||(x.type==='PERCENTAGE'&&Number(x.estimated_cost)<=0)||(x.type!=='PERCENTAGE'&&!x.menu_item_id)||(x.type==='MODIFIER'&&!x.modifier_id))))fail(400,'Asocia productos, modificadores y costos para todos los premios');
+  if(p.some(x=>x.type!=='NONE'&&(x.estimated_cost==null||Number(x.estimated_cost)<=0||x.value==null||Number(x.value)<=0||(x.type!=='PERCENTAGE'&&!x.menu_item_id)||(x.type==='MODIFIER'&&!x.modifier_id))))fail(400,'Asocia productos, modificadores, topes y costos positivos para todos los premios');
   await exec(tx,'UPDATE reward_private.campaigns SET approved_at=now(),approved_by=$3 WHERE restaurant_id=$1 AND id=$2',rid,c.id,req.user.id);
   return {ok:true};
  });
