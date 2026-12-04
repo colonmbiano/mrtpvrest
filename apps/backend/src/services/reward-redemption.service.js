@@ -37,6 +37,8 @@ function calculateReward(order,prize){
    if(!candidates.length||prize.type==='BUY_ONE_GET_ONE'&&items.reduce((n,x)=>n+Number(x.quantity),0)<2)fail(409,'Agrega las unidades requeridas al ticket');
    discount=round(candidates[0].discount);itemId=candidates[0].item.id;
   }else fail(409,'Tipo de premio no válido');
+  // Never give away an upgrade or a more expensive variant beyond the advertised face value.
+  if(prize.value!=null){if(!Number.isFinite(Number(prize.value))||Number(prize.value)<=0)fail(409,'Tope de premio inválido');discount=round(Math.min(discount,Number(prize.value)));}
   if(round(subtotal-discount)<Number(prize.minOrder))fail(409,'Compra mínima no alcanzada sin contar el premio');
  }
  if(!Number.isFinite(discount)||discount<=0||discount>subtotal||discount>total)fail(409,'El descuento no puede aplicarse a este ticket');
@@ -59,7 +61,7 @@ async function recordRedemption(tx,{rid,orderId,q,req}){
  if(q.prize.type==='PERCENTAGE'){cost=q.discount;estimated=false;}
  else if(q.prize.type==='PRODUCT'||q.prize.type==='BUY_ONE_GET_ONE'){
   const item=await tx.orderItem.findFirst({where:{id:q.itemId,orderId},select:{costSnapshot:true,modifiers:{select:{id:true}}}});
-  if(item?.costSnapshot!=null&&!item.modifiers.length){cost=Number(item.costSnapshot);estimated=false;}
+  if(Number(item?.costSnapshot)>0&&!item.modifiers.length){cost=Number(item.costSnapshot);estimated=false;}
  }
  await exec(tx,"INSERT INTO reward_private.redemptions(id,restaurant_id,coupon_id,order_id,location_id,actor_id,action,cost,discount_amount,cost_is_estimate) VALUES($1,$2,$3,$4,$5,$6,'REDEEM',$7,$8,$9)",randomUUID(),rid,q.couponId,orderId,q.locationId,req.user.id,round(cost),q.discount,estimated);
 }
