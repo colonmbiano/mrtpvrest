@@ -588,6 +588,11 @@ export interface KitchenTicketConfig {
   showItemDescription?: boolean;
   groupBySeat?: boolean;
   separateByGroup?: boolean;
+  // Granularidad de la comanda: "consolidated" (default) imprime todos los
+  // productos del pedido en una sola comanda; "per_item" imprime una comanda
+  // independiente por cada producto. Ortogonal al ruteo por Printer Groups —
+  // se aplica a los items que ya le tocan a cada impresora destino.
+  kitchenPrintMode?: "consolidated" | "per_item";
   fontSize?: "normal" | "large" | "xlarge";
   // Tipografía de la comanda (espejo del recibo).
   fontFamily?: string | null;
@@ -1751,6 +1756,42 @@ export function explodeCombosForKitchen(items: TicketItem[]): TicketItem[] {
   return out;
 }
 
+/**
+ * Decide cómo trocear los items de una comanda en tickets según
+ * `config.kitchenPrintMode`:
+ *   - "per_item": un ticket POR PRODUCTO (una línea por comanda).
+ *   - cualquier otro / undefined ("consolidated", legacy): un solo ticket con
+ *     todos los items juntos.
+ * Siempre devuelve al menos un grupo (vacío incluido) para que el caller no
+ * tenga que repetir el guard.
+ */
+function splitItemsForPrintMode(
+  input: KitchenTicketInput,
+  items: TicketItem[],
+): TicketItem[][] {
+  if (input.config?.kitchenPrintMode === "per_item") {
+    return items.map((it) => [it]);
+  }
+  return [items];
+}
+
+/**
+ * Construye uno o varios payloads de comanda para un conjunto de items,
+ * respetando el modo de impresión (consolidado vs por producto). `extra`
+ * permite inyectar campos por-ticket (p.ej. `assignmentName` al separar por
+ * estación). Para el modo consolidado devuelve exactamente un payload, dejando
+ * intacto el comportamiento histórico.
+ */
+function buildKitchenPayloads(
+  input: KitchenTicketInput,
+  items: TicketItem[],
+  extra: Partial<KitchenTicketInput> = {},
+): string[] {
+  return splitItemsForPrintMode(input, items).map((group) =>
+    buildKitchenTicket({ ...input, ...extra, items: group }),
+  );
+}
+
 export async function printKitchenTickets(
   printers: PrinterRecord[],
   rawInput: KitchenTicketInput
@@ -1762,21 +1803,42 @@ export async function printKitchenTickets(
   };
 
   // Chrome/Edge (WebUSB): sin acceso a impresoras de cocina en red desde el
-  // navegador, la comanda completa sale por la única térmica USB local. Es el
-  // fallback razonable de un solo dispositivo; el ruteo por Printer Groups
-  // (multi-impresora) solo aplica al APK nativo con TCP.
-  const usbRes = await tryBrowserUsb(buildKitchenTicket(input));
-  if (usbRes) return usbRes;
+  // navegador, la comanda sale por la única térmica USB local. Es el fallback
+  // razonable de un solo dispositivo; el ruteo por Printer Groups
+  // (multi-impresora) solo aplica al APK nativo con TCP. En modo "per_item" se
+  // mandan N tickets (uno por producto) a esa misma térmica.
+  {
+    const usbPayloads = buildKitchenPayloads(input, input.items);
+    let usbAgg: { ok: number; failed: Array<{ name: string; error: string }> } | null = null;
+    for (const payload of usbPayloads) {
+      const res = await tryBrowserUsb(payload);
+      if (res === null) { usbAgg = null; break; } // no aplica USB → cae a TCP
+      usbAgg = usbAgg
+        ? { ok: usbAgg.ok + res.ok, failed: [...usbAgg.failed, ...res.failed] }
+        : res;
+    }
+    if (usbAgg) return usbAgg;
+  }
 
   const itemsWithGroups = input.items.filter(
     (it) => Array.isArray(it.printerGroupIds) && it.printerGroupIds.length > 0,
   );
 
   // Fallback legacy: ningún item asignado a Printer Groups → mandar
-  // todo a KITCHEN+BAR como antes.
+  // todo a KITCHEN+BAR como antes (una comanda, o una por producto en
+  // modo "per_item").
   if (itemsWithGroups.length === 0) {
-    const payload = buildKitchenTicket(input);
-    return dispatchToStations(printers, ["KITCHEN", "BAR"], payload);
+    // Consolidado → un payload (comportamiento histórico idéntico). per_item →
+    // uno por producto; cada uno va a todas las KITCHEN/BAR activas.
+    const payloads = buildKitchenPayloads(input, input.items);
+    let ok = 0;
+    const failed: Array<{ name: string; error: string }> = [];
+    for (const payload of payloads) {
+      const r = await dispatchToStations(printers, ["KITCHEN", "BAR"], payload);
+      ok += r.ok;
+      failed.push(...r.failed);
+    }
+    return { ok, failed };
   }
 
   // Mapa printerId → items[] que debe imprimir.
@@ -1816,9 +1878,11 @@ export async function printKitchenTickets(
       const failed: Array<{ name: string; error: string }> = [];
       await Promise.all(
         Array.from(jobs.values()).map(async ({ printer, assignmentName, items }) => {
-          const payload = buildKitchenTicket({ ...input, items, assignmentName });
+          const payloads = buildKitchenPayloads(input, items, { assignmentName });
           try {
-            await sendRawTcp({ ip: printer.ip as string, port: printer.port }, payload);
+            for (const payload of payloads) {
+              await sendRawTcp({ ip: printer.ip as string, port: printer.port }, payload);
+            }
             okTotal += 1;
           } catch (e) {
             const err = e as { message?: string };
@@ -1873,9 +1937,11 @@ export async function printKitchenTickets(
     Array.from(itemsByPrinter.entries()).map(async ([printerId, items]) => {
       const printer = printers.find((p) => p.id === printerId);
       if (!printer) return;
-      const payload = buildKitchenTicket({ ...input, items });
+      const payloads = buildKitchenPayloads(input, items);
       try {
-        await sendRawTcp({ ip: printer.ip as string, port: printer.port }, payload);
+        for (const payload of payloads) {
+          await sendRawTcp({ ip: printer.ip as string, port: printer.port }, payload);
+        }
         okTotal += 1;
       } catch (e) {
         const err = e as { message?: string };

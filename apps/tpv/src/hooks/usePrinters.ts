@@ -179,6 +179,7 @@ type TicketConfigDTO = {
   kitchenShowItemDescription?: boolean;
   kitchenGroupBySeat?: boolean;
   kitchenSeparateByGroup?: boolean;
+  kitchenPrintMode?: "consolidated" | "per_item";
   kitchenFontSize?: string;
   // Tipografía (recibo + comanda).
   paperWidth?: string;
@@ -298,6 +299,7 @@ function mapToKitchenConfig(dto: TicketConfigDTO | null): KitchenTicketConfig | 
     showItemDescription: dto.kitchenShowItemDescription,
     groupBySeat:      dto.kitchenGroupBySeat,
     separateByGroup:  dto.kitchenSeparateByGroup,
+    kitchenPrintMode: dto.kitchenPrintMode === "per_item" ? "per_item" : "consolidated",
     fontSize:         fs,
     fontFamily:       dto.kitchenFontFamily,
     lineSpacing:      dto.kitchenLineSpacing,

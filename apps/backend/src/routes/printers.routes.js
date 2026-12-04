@@ -19,7 +19,8 @@ const TICKET_CONFIG_FIELDS = [
   'tipSuggestions', 'kitchenHeader', 'kitchenLayout', 'adminPin', 'kitchenShowCustomer',
   'kitchenShowTable', 'kitchenShowType', 'kitchenShowTime', 'kitchenShowOrderNumber',
   'kitchenShowModifiers', 'kitchenShowNotes', 'kitchenShowItemDescription',
-  'kitchenGroupBySeat', 'kitchenFontSize', 'kitchenFooter', 'kitchenInvertModifiers', 'kitchenModifiersFontSize', 'kitchenItemSeparator',
+  'kitchenGroupBySeat', 'kitchenSeparateByGroup', 'kitchenPrintMode',
+  'kitchenFontSize', 'kitchenFooter', 'kitchenInvertModifiers', 'kitchenModifiersFontSize', 'kitchenItemSeparator',
 ];
 
 // ── Gate común ───────────────────────────────────────────────────────────────

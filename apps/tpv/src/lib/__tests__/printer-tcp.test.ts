@@ -671,6 +671,80 @@ describe("printKitchenTickets", () => {
     expect(payloads.some((payload) => payload.includes("FREIDORA") && payload.includes("Papas"))).toBe(true);
     expect(payloads.every((payload) => !(payload.includes("Hamburguesa") && payload.includes("Papas")))).toBe(true);
   });
+
+  it("modo per_item (sin grupos): imprime una comanda independiente por producto", async () => {
+    const result = await printKitchenTickets(
+      [{
+        id: "k1", name: "Cocina", type: "KITCHEN", ip: "192.168.1.60", port: 9100,
+        connectionType: "NETWORK", isActive: true,
+      }],
+      {
+        orderNumber: "2001",
+        orderType: "TAKEOUT",
+        config: { kitchenPrintMode: "per_item" },
+        items: [
+          { name: "Hamburguesa", quantity: 1, price: 90 },
+          { name: "Papas", quantity: 1, price: 45 },
+        ],
+      },
+    );
+
+    expect(result.ok).toBe(2);
+    expect(connect).toHaveBeenCalledTimes(2);
+    const payloads = send.mock.calls.map(([arg]) => arg.data as string);
+    // Cada comanda trae UN solo producto (nunca los dos juntos).
+    expect(payloads.some((p) => p.includes("Hamburguesa") && !p.includes("Papas"))).toBe(true);
+    expect(payloads.some((p) => p.includes("Papas") && !p.includes("Hamburguesa"))).toBe(true);
+  });
+
+  it("modo per_item (con grupos): divide los items de una impresora en tickets separados", async () => {
+    const result = await printKitchenTickets(
+      [{
+        id: "k1", name: "Cocina", type: "KITCHEN", ip: "192.168.1.61", port: 9100,
+        connectionType: "NETWORK", isActive: true,
+        printerGroupIds: ["cocina"],
+        printerGroupRefs: [{ id: "cocina", name: "Cocina" }],
+      }],
+      {
+        orderNumber: "2002",
+        orderType: "DINE_IN",
+        tableNumber: "3",
+        config: { kitchenPrintMode: "per_item" },
+        items: [
+          { name: "Alitas", quantity: 1, price: 120, printerGroupIds: ["cocina"] },
+          { name: "Boneless", quantity: 1, price: 110, printerGroupIds: ["cocina"] },
+        ],
+      },
+    );
+
+    expect(result.ok).toBe(1); // una sola impresora
+    expect(connect).toHaveBeenCalledTimes(2); // dos tickets a esa impresora
+    const payloads = send.mock.calls.map(([arg]) => arg.data as string);
+    expect(payloads.every((p) => !(p.includes("Alitas") && p.includes("Boneless")))).toBe(true);
+  });
+
+  it("modo consolidado (default): un solo ticket con todos los productos", async () => {
+    const result = await printKitchenTickets(
+      [{
+        id: "k1", name: "Cocina", type: "KITCHEN", ip: "192.168.1.62", port: 9100,
+        connectionType: "NETWORK", isActive: true,
+      }],
+      {
+        orderNumber: "2003",
+        orderType: "TAKEOUT",
+        items: [
+          { name: "Hamburguesa", quantity: 1, price: 90 },
+          { name: "Papas", quantity: 1, price: 45 },
+        ],
+      },
+    );
+
+    expect(result.ok).toBe(1);
+    expect(connect).toHaveBeenCalledTimes(1);
+    const payloads = send.mock.calls.map(([arg]) => arg.data as string);
+    // Un único ticket que contiene AMBOS productos.
+    expect(payloads.some((p) => p.includes("Hamburguesa") && p.includes("Papas"))).toBe(true);
+  });
 });
 
 describe("explodeCombosForKitchen", () => {

@@ -84,6 +84,7 @@ interface TicketConfig {
   kitchenShowItemDescription: boolean;
   kitchenGroupBySeat: boolean;
   kitchenSeparateByGroup: boolean;
+  kitchenPrintMode: "consolidated" | "per_item";
   kitchenFontSize: KitchenFontSize;
   kitchenFontFamily: string;
   kitchenLineSpacing: string;
@@ -114,6 +115,7 @@ const EMPTY: TicketConfig = {
   kitchenModifiersFontSize: "normal",
   kitchenItemSeparator: false,
   kitchenGroupBySeat: true, kitchenSeparateByGroup: false,
+  kitchenPrintMode: "consolidated",
   kitchenFontSize: "large", kitchenFontFamily: "monospace",
   kitchenLineSpacing: "normal", kitchenLineWeight: "bold",
   kitchenTicketNameSize: "large", kitchenFooter: "",
@@ -340,6 +342,19 @@ export default function TicketFormatTab() {
         {sub === "kitchen" && (
           <>
             <Field label="Título ticket cocina (opcional)"><input value={cfg.kitchenHeader} onChange={(e) => setCfg({ ...cfg, kitchenHeader: e.target.value })} className={inputCls} placeholder="COMANDA" /></Field>
+
+            <SectionLabel>Impresión de la comanda</SectionLabel>
+            <Segmented
+              value={cfg.kitchenPrintMode}
+              onChange={(v) => setCfg({ ...cfg, kitchenPrintMode: v === "per_item" ? "per_item" : "consolidated" })}
+              options={PRINT_MODE_OPTS}
+            />
+            <p className="text-[11px] text-zinc-500 leading-relaxed -mt-2">
+              <b>Comanda completa</b>: todos los productos del pedido en un solo ticket.{" "}
+              <b>Por producto</b>: un ticket independiente por cada producto (útil para repartir
+              el trabajo entre cocineros). Se combina con el ruteo por estación.
+            </p>
+
             <SectionLabel>Layout de la Comanda</SectionLabel>
             <BlockEditor
               layoutJson={cfg.kitchenLayout || ""}
@@ -570,6 +585,11 @@ const ITEM_GAP_OPTS = [
 const PAPER_OPTS = [
   { id: "80mm", label: "80 mm" },
   { id: "58mm", label: "58 mm" },
+];
+// Granularidad de la comanda: un ticket por pedido vs un ticket por producto.
+const PRINT_MODE_OPTS = [
+  { id: "consolidated", label: "Completa", hint: "Un ticket" },
+  { id: "per_item", label: "Por producto", hint: "Un ticket c/u" },
 ];
 // Sangría de los modificadores/notas bajo cada producto.
 const INDENT_OPTS = [
