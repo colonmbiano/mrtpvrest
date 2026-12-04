@@ -2,13 +2,13 @@
 BEGIN;
 CREATE SCHEMA reward_private;
 REVOKE ALL ON SCHEMA reward_private FROM PUBLIC;
-DO $ DECLARE role_name text; BEGIN
+DO $$ DECLARE role_name text; BEGIN
  FOREACH role_name IN ARRAY ARRAY['anon','authenticated'] LOOP
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname=role_name) THEN
    EXECUTE format('REVOKE ALL ON SCHEMA reward_private FROM %I',role_name);
   END IF;
  END LOOP;
-END $;
+END $$;
 CREATE TABLE reward_private.campaigns (
  id text PRIMARY KEY, restaurant_id text NOT NULL REFERENCES public.restaurants(id),
  name text NOT NULL, enabled boolean NOT NULL DEFAULT false,
@@ -77,7 +77,7 @@ CREATE TABLE reward_private.events (
  created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX reward_event_stats ON reward_private.events(restaurant_id,created_at,event);
-DO $ DECLARE t text; role_name text; BEGIN
+DO $$ DECLARE t text; role_name text; BEGIN
  FOREACH t IN ARRAY ARRAY['campaigns','prizes','verifications','spins','coupons','redemptions','events'] LOOP
   EXECUTE format('ALTER TABLE reward_private.%I ENABLE ROW LEVEL SECURITY',t);
   EXECUTE format('REVOKE ALL ON reward_private.%I FROM PUBLIC',t);
