@@ -7,6 +7,7 @@ const {authenticate,requireTenantAccess,requireRole,requirePermission}=require('
 const {initialCampaign}=require('../services/conecta-rewards.core');
 const {releaseReady}=require('../services/conecta-rewards.service');
 const router=express.Router();
+const redemption=require('../services/reward-redemption.service');
 const first=async(db,sql,...args)=>(await db.$queryRawUnsafe(sql,...args))[0]||null;
 const query=(db,sql,...args)=>db.$queryRawUnsafe(sql,...args);
 const exec=(db,sql,...args)=>db.$executeRawUnsafe(sql,...args);
@@ -62,6 +63,7 @@ router.post('/campaigns',admin,wrap(async(rid,req)=>{
   for(const p of d.prizes){
    if(p.type==='PERCENTAGE'&&p.value==null)fail(400,'Indica el porcentaje de '+p.label);
    if(p.menu_item_id&&!await tx.menuItem.findFirst({where:{id:p.menu_item_id,restaurantId:rid},select:{id:true}}))fail(400,'Producto ajeno al restaurante');
+   if(p.modifier_id&&!await tx.modifier.findFirst({where:{id:p.modifier_id,modifierGroup:{menuItem:{id:p.menu_item_id||'',restaurantId:rid}}},select:{id:true}}))fail(400,'Modificador ajeno al producto');
   }
   if(!existing)await exec(tx,'INSERT INTO reward_private.campaigns(id,restaurant_id,name) VALUES($1,$2,$3)',id,rid,d.name);
   await exec(tx,'UPDATE reward_private.campaigns SET name=$3,terms=$4,privacy_url=$5,cooldown_days=$6,validity_days=$7,daily_limit=$8,total_limit=$9,budget=$10,starts_at=$11::timestamptz,ends_at=$12::timestamptz,start_time=$13::time,end_time=$14::time,enabled=false,approved_at=NULL,approved_by=NULL,revision=revision+1 WHERE restaurant_id=$1 AND id=$2',rid,id,d.name,d.terms,d.privacy_url,d.cooldown_days,d.validity_days,d.daily_limit,d.total_limit,d.budget,d.starts_at,d.ends_at,d.start_time,d.end_time);
@@ -80,7 +82,7 @@ router.post('/campaigns/:id/approve',admin,wrap(async(rid,req)=>{
   if(!c||c.revision!==req.body.revision)fail(409,'Revisa la revisión actual');
   if(!c.terms.trim()||!c.privacy_url)fail(400,'Completa condiciones y aviso de privacidad');
   const p=await query(tx,'SELECT * FROM reward_private.prizes WHERE restaurant_id=$1 AND campaign_id=$2 AND enabled',rid,c.id);
-  if(p.some(x=>x.type!=='NONE'&&(x.estimated_cost==null||(x.type!=='PERCENTAGE'&&!x.menu_item_id)||(x.type==='MODIFIER'&&!x.modifier_id))))fail(400,'Asocia productos, modificadores y costos para todos los premios');
+  if(p.some(x=>x.type!=='NONE'&&(x.estimated_cost==null||(x.type==='PERCENTAGE'&&Number(x.estimated_cost)<=0)||(x.type!=='PERCENTAGE'&&!x.menu_item_id)||(x.type==='MODIFIER'&&!x.modifier_id))))fail(400,'Asocia productos, modificadores y costos para todos los premios');
   await exec(tx,'UPDATE reward_private.campaigns SET approved_at=now(),approved_by=$3 WHERE restaurant_id=$1 AND id=$2',rid,c.id,req.user.id);
   return {ok:true};
  });
@@ -97,6 +99,11 @@ router.get('/stats',admin,wrap(async rid=>{
  const campaigns=await query(prisma,`SELECT c.id,c.name,(SELECT count(*)::int FROM reward_private.spins s WHERE s.campaign_id=c.id AND s.restaurant_id=$1) AS spins,(SELECT count(DISTINCT s.phone_hash)::int FROM reward_private.spins s WHERE s.campaign_id=c.id AND s.restaurant_id=$1) AS participants, count(cp.id)::int AS issued,count(cp.id) FILTER(WHERE cp.status='REDEEMED')::int AS redeemed,count(cp.id) FILTER(WHERE cp.status='AVAILABLE' AND cp.expires_at<=now())::int AS expired,coalesce(sum(cp.estimated_cost),0)::float8 AS estimated_cost,coalesce(sum(r.cost),0)::float8 AS redeemed_cost,coalesce(sum(o.total),0)::float8 AS sales,coalesce(avg(o.total),0)::float8 AS average_ticket FROM reward_private.campaigns c LEFT JOIN reward_private.spins s ON s.campaign_id=c.id AND s.restaurant_id=c.restaurant_id LEFT JOIN reward_private.coupons cp ON cp.spin_id=s.id LEFT JOIN reward_private.redemptions r ON r.coupon_id=cp.id AND r.action='REDEEM' AND cp.status='REDEEMED' LEFT JOIN public.orders o ON o.id=r.order_id AND o."restaurantId"=c.restaurant_id WHERE c.restaurant_id=$1 GROUP BY c.id,c.name ORDER BY c.name`,rid);
  const coupons=await query(prisma,"SELECT cp.id,cp.prize_snapshot->>'label' AS prize,cp.issued_at,cp.expires_at,CASE WHEN cp.status='AVAILABLE' AND cp.expires_at<=now() THEN 'EXPIRED' ELSE cp.status END AS status FROM reward_private.coupons cp WHERE cp.restaurant_id=$1 ORDER BY cp.issued_at DESC LIMIT 500",rid);
  return {events,campaigns,coupons};
+}));
+router.post('/quote',requireRole('CASHIER','MANAGER','OWNER','ADMIN','SUPER_ADMIN'),requirePermission('apply_discount'),wrap(async(rid,req)=>{
+ const orderId=String(req.body?.orderId||'');if(!orderId||orderId.length>100)fail(400,'Pedido inválido');
+ const q=await redemption.quote(prisma,{rid,orderId,code:req.body?.code,req});
+ return {code:q.code,label:q.prize.label,discount:q.discount,total:q.total,originalTotal:q.originalTotal};
 }));
 router.post('/validate',requireRole('CASHIER','MANAGER','OWNER','ADMIN','SUPER_ADMIN'),requirePermission('apply_discount'),wrap(async(rid,req)=>{
  const code=String(req.body?.code||'').trim().toUpperCase();
