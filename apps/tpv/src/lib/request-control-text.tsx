@@ -15,11 +15,15 @@ export function requestControlText(label: string): Promise<string | null> {
     }
     function ControlDialog() {
       const [value, setValue] = useState("");
-      return <div className="fixed inset-0 z-[250] flex items-center justify-center bg-black/70 p-4">
+      // Alineado arriba + overlay con scroll: en la tablet el teclado de Android
+      // sube desde abajo y, si el diálogo estuviera centrado, lo taparía (sobre
+      // todo en horizontal). Pegado al tope y con scroll, el teclado nunca lo
+      // oculta y los botones quedan siempre alcanzables.
+      return <div className="fixed inset-0 z-[250] flex items-start justify-center overflow-y-auto bg-black/70 p-4">
         <form role="dialog" aria-modal="true" aria-labelledby="control-text-label"
           onKeyDown={(event) => { if (event.key === "Escape") finish(null); }}
           onSubmit={(event) => { event.preventDefault(); if (value.trim().length >= 5) finish(value.trim()); }}
-          className="w-full max-w-md space-y-4 rounded-2xl bg-[var(--bg)] border border-white/10 p-5 text-[var(--text)]">
+          className="w-full max-w-md space-y-4 rounded-2xl bg-[var(--bg)] border border-white/10 p-5 text-[var(--text)] mt-[8vh] mb-4">
           <label id="control-text-label" htmlFor="control-text" className="block font-bold">{label}</label>
           <textarea id="control-text" autoFocus value={value} maxLength={500} rows={3}
             onChange={(event) => setValue(event.target.value)} className="w-full rounded-xl border border-white/20 bg-white/5 p-3" />
