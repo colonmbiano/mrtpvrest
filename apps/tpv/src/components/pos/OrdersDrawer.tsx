@@ -399,13 +399,16 @@ const OrdersDrawer: React.FC<OrdersDrawerProps> = ({
     paidMode && (search.trim().length >= 2 || Boolean(dateFrom) || Boolean(dateTo));
 
   useEffect(() => {
-    if (!isOpen || !hasServerQuery) {
-      setRemotePaidOrders(null);
-      setRemoteSearching(false);
-      return;
-    }
     let cancelled = false;
-    setRemoteSearching(true);
+    if (!isOpen || !hasServerQuery) {
+      queueMicrotask(() => {
+        if (cancelled) return;
+        setRemotePaidOrders(null);
+        setRemoteSearching(false);
+      });
+      return () => { cancelled = true; };
+    }
+    queueMicrotask(() => { if (!cancelled) setRemoteSearching(true); });
     const timer = setTimeout(async () => {
       try {
         const params = new URLSearchParams();
