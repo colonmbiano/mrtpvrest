@@ -44,7 +44,7 @@ async function readCampaign(db,rid,id){
 }
 router.get('/campaigns',admin,wrap(async rid=>{
  const rows=await query(prisma,'SELECT id,name,enabled,approved_at,revision FROM reward_private.campaigns WHERE restaurant_id=$1 ORDER BY created_at DESC',rid);
- const products=await prisma.menuItem.findMany({where:{restaurantId:rid},select:{id:true,name:true,price:true},orderBy:{name:'asc'}});
+ const products=await prisma.menuItem.findMany({where:{restaurantId:rid,isAvailable:true},select:{id:true,name:true,price:true,modifierGroups:{select:{id:true,name:true,modifiers:{where:{isAvailable:true},select:{id:true,name:true,priceAdd:true}}}}},orderBy:{name:'asc'}});
  return {campaigns:rows,products,releaseReady:releaseReady(),defaults:initialCampaign};
 }));
 router.get('/campaigns/:id',admin,wrap((rid,req)=>readCampaign(prisma,rid,req.params.id)));
@@ -63,7 +63,7 @@ router.post('/campaigns',admin,wrap(async(rid,req)=>{
   for(const p of d.prizes){
    if(p.type==='PERCENTAGE'&&p.value==null)fail(400,'Indica el porcentaje de '+p.label);
    if(p.menu_item_id&&!await tx.menuItem.findFirst({where:{id:p.menu_item_id,restaurantId:rid},select:{id:true}}))fail(400,'Producto ajeno al restaurante');
-   if(p.modifier_id&&!await tx.modifier.findFirst({where:{id:p.modifier_id,modifierGroup:{menuItem:{id:p.menu_item_id||'',restaurantId:rid}}},select:{id:true}}))fail(400,'Modificador ajeno al producto');
+   if(p.modifier_id&&!await tx.modifier.findFirst({where:{id:p.modifier_id,group:{menuItem:{id:p.menu_item_id||'',restaurantId:rid}},isAvailable:true},select:{id:true}}))fail(400,'Modificador ajeno al producto');
   }
   if(!existing)await exec(tx,'INSERT INTO reward_private.campaigns(id,restaurant_id,name) VALUES($1,$2,$3)',id,rid,d.name);
   await exec(tx,'UPDATE reward_private.campaigns SET name=$3,terms=$4,privacy_url=$5,cooldown_days=$6,validity_days=$7,daily_limit=$8,total_limit=$9,budget=$10,starts_at=$11::timestamptz,ends_at=$12::timestamptz,start_time=$13::time,end_time=$14::time,enabled=false,approved_at=NULL,approved_by=NULL,revision=revision+1 WHERE restaurant_id=$1 AND id=$2',rid,id,d.name,d.terms,d.privacy_url,d.cooldown_days,d.validity_days,d.daily_limit,d.total_limit,d.budget,d.starts_at,d.ends_at,d.start_time,d.end_time);
