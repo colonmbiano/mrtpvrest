@@ -22,6 +22,7 @@ on:
       - "apps/saas/**"
       - "tests/marketplace/**"
       - "tests/integration/table-reassignment.test.js"
+      - "tests/integration/conecta-rewards.test.js"
       - ".github/workflows/ci-backend.yml"
   pull_request:
     branches: [master]
@@ -36,6 +37,7 @@ on:
       - "apps/saas/**"
       - "tests/marketplace/**"
       - "tests/integration/table-reassignment.test.js"
+      - "tests/integration/conecta-rewards.test.js"
       - ".github/workflows/ci-backend.yml"
 
 env:
@@ -108,6 +110,11 @@ jobs:
         run: |
           pnpm --filter @mrtpvrest/database run db:migrate
           node --test tests/integration/table-reassignment.test.js tests/integration/tpv-cash-control.test.js
+
+      - name: Ruleta Conecta con PostgreSQL real y SMS simulado
+        env:
+          DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/mrtpvrest_test"
+        run: node --test tests/integration/conecta-rewards.test.js
 
       - name: Configuración concurrente Marketplace en PostgreSQL
         env:
