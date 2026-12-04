@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { QRCodeCanvas } from 'qrcode.react';
 import { getApiUrl } from '@/lib/config';
 type Prize={id:string;label:string;probability:number;minOrder:number};
@@ -15,6 +15,9 @@ async function request<T>(slug:string,path:string,body?:object):Promise<T>{
  return data as T;
 }
 export function rewardEvent(slug:string,event:string){void fetch(base(slug)+'/event',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({event}),keepalive:true}).catch(()=>{});}
+export function TrackedLink({slug,event,href,className,children}:{slug:string;event:string;href:string;className:string;children:ReactNode}) {
+ return <a href={href} className={className} onClick={()=>rewardEvent(slug,event)}>{children}</a>;
+}
 export default function RewardWheel({slug}:{slug:string}){
  const [campaign,setCampaign]=useState<Campaign|null>(null),[open,setOpen]=useState(false),[name,setName]=useState(''),[phone,setPhone]=useState(''),[accepted,setAccepted]=useState(false),[verificationId,setVerificationId]=useState(''),[code,setCode]=useState(''),[verified,setVerified]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[rotation,setRotation]=useState(0),[result,setResult]=useState<Result|null>(null),[sound,setSound]=useState(false);
  const session=useRef(''),requestId=useRef(''),pending=useRef(false),timer=useRef<ReturnType<typeof setTimeout>|null>(null),qr=useRef<HTMLCanvasElement>(null);
