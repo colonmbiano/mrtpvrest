@@ -86,6 +86,8 @@ export interface RewardPaymentQuote { code:string; label:string; discount:number
 
 interface PaymentModalProps {
   rewardCouponsEnabled?: boolean;
+  rewardNeedsPreparation?: boolean;
+  onPrepareReward?: () => Promise<void>;
   isOpen: boolean;
   onClose: () => void;
   orderNumber: string;
@@ -186,6 +188,8 @@ const PaymentModal: React.FC<PaymentModalProps> = ({
   items,
   discount = 0,
   rewardCouponsEnabled = false,
+  rewardNeedsPreparation = false,
+  onPrepareReward,
   requiresDiscountOverride = false,
   onApplyDiscount,
   tipSuggestions,
@@ -205,8 +209,9 @@ const PaymentModal: React.FC<PaymentModalProps> = ({
   const [rewardKey,setRewardKey]=useState({orderId,isOpen,baseTotal});
   if(rewardKey.orderId!==orderId||rewardKey.isOpen!==isOpen||rewardKey.baseTotal!==baseTotal){setRewardKey({orderId,isOpen,baseTotal});setRewardQuote(null);setRewardCode('');setRewardError('');}
   const total=rewardQuote?.total??baseTotal;
-  useEffect(()=>{let active=true;if(!rewardCouponsEnabled||!orderId||!isOpen)return;api.get('/api/reward-admin/availability').then(({data})=>{if(active)setRewardAvailable(data.enabled===true);}).catch(()=>{if(active)setRewardAvailable(false);});return()=>{active=false;};},[rewardCouponsEnabled,orderId,isOpen]);
-  async function validateReward(){if(!orderId||rewardLoading)return;setRewardLoading(true);setRewardError('');setRewardQuote(null);try{const {data}=await api.post<RewardPaymentQuote>('/api/reward-admin/quote',{orderId,code:rewardCode.trim()});if(Math.abs(data.originalTotal-baseTotal)>.005)throw new Error('La cuenta cambió. Cierra y vuelve a abrir el cobro.');setRewardQuote(data);setTab('TOTAL');setMethod('CASH');setMpCheckoutUrl(null);setMixedAmounts({});}catch(e){const err=e as {message?:string;response?:{data?:{error?:string}}};setRewardError(err.response?.data?.error||err.message||'No se pudo validar el cupón');}finally{setRewardLoading(false);}}
+  useEffect(()=>{let active=true;if(!rewardCouponsEnabled||!isOpen)return;api.get('/api/reward-admin/availability').then(({data})=>{if(active)setRewardAvailable(data.enabled===true);}).catch(()=>{if(active)setRewardAvailable(false);});return()=>{active=false;};},[rewardCouponsEnabled,orderId,isOpen]);
+  async function validateReward(){if(!orderId||rewardLoading||rewardNeedsPreparation)return;setRewardLoading(true);setRewardError('');setRewardQuote(null);try{const {data}=await api.post<RewardPaymentQuote>('/api/reward-admin/quote',{orderId,code:rewardCode.trim()});if(Math.abs(data.originalTotal-baseTotal)>.005)throw new Error('La cuenta cambió. Cierra y vuelve a abrir el cobro.');setRewardQuote(data);setTab('TOTAL');setMethod('CASH');setMpCheckoutUrl(null);setMixedAmounts({});}catch(e){const err=e as {message?:string;response?:{data?:{error?:string}}};setRewardError(err.response?.data?.error||err.message||'No se pudo validar el cupón');}finally{setRewardLoading(false);}}
+  async function prepareReward(){if(!onPrepareReward||rewardLoading)return;setRewardLoading(true);setRewardError('');try{await onPrepareReward();}catch(e){const err=e as {message?:string;response?:{data?:{error?:string}}};setRewardError(err.response?.data?.error||err.message||'No se pudo preparar la cuenta');}finally{setRewardLoading(false);}}
   const [showPackaging, setShowPackaging] = useState(false);
   const [tab, setTab] = useState<Tab>("TOTAL");
   const [splitMode, setSplitMode] = useState<SplitMode>("EQUAL");
@@ -852,14 +857,14 @@ const PaymentModal: React.FC<PaymentModalProps> = ({
         <div className="relative z-10 flex-1 min-h-0 flex overflow-hidden">
           {/* LEFT */}
           <div className="flex-1 min-w-0 p-7 sm:p-9 overflow-y-auto scrollbar-hide">
-            {rewardCouponsEnabled && rewardAvailable && orderId && !isDelivery && (
+            {rewardCouponsEnabled && rewardAvailable && (orderId||onPrepareReward) && !isDelivery && (
               <section className="mb-6 rounded-3xl border border-amber-500/50 bg-white/5 p-5 space-y-3">
                 <h3 className="font-bold text-amber-300">🎁 Cupones y premios</h3>
                 <p className="text-sm text-white/70">Escanea el QR con un lector de códigos (modo teclado) o escribe el folio. Los productos gratuitos deben estar agregados al ticket.</p>
-                <div className="flex flex-wrap gap-2">
+                {rewardNeedsPreparation?<button type="button" className="rounded-xl bg-amber-400 px-4 py-2 font-bold text-black disabled:opacity-50" disabled={rewardLoading||submitting} onClick={()=>void prepareReward()}>Guardar cuenta para canjear premio</button>:<div className="flex flex-wrap gap-2">
                 <input aria-label="Folio del cupón" autoComplete="off" value={rewardCode} disabled={!!rewardQuote||rewardLoading||submitting} onChange={e=>setRewardCode(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();void validateReward();}}} className="flex-1 min-w-[150px] rounded-xl border border-white/20 bg-black/30 px-3 py-2 text-white" placeholder="MB-…" />
                 {rewardQuote?<button className="rounded-xl border px-3 py-2 text-white" onClick={()=>{setRewardQuote(null);setRewardCode('');setRewardError('');}} disabled={submitting}>Quitar</button>:<button className="rounded-xl bg-amber-400 px-3 py-2 font-bold text-black disabled:opacity-50" disabled={rewardLoading||!rewardCode.trim()||submitting} onClick={()=>void validateReward()}>Validar</button>}
-                </div>
+                </div>}
                 {rewardError&&<p role="alert" className="text-red-300 text-sm">{rewardError}</p>}
                 {rewardQuote&&<p className="text-sm text-green-300">{rewardQuote.label} · Descuento ${rewardQuote.discount.toFixed(2)} · Total ${rewardQuote.total.toFixed(2)}. Canje al confirmar el cobro.</p>}
               </section>
