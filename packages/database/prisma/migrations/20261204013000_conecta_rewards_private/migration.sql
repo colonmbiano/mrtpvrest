@@ -58,7 +58,7 @@ CREATE TABLE reward_private.redemptions (
  id text PRIMARY KEY, restaurant_id text NOT NULL, coupon_id text NOT NULL,
  order_id text NOT NULL REFERENCES public.orders(id), location_id text NOT NULL REFERENCES public.locations(id),
  actor_id text NOT NULL, action text NOT NULL CHECK(action IN ('REDEEM','REVERSE')),
- cost numeric(12,2) NOT NULL CHECK(cost >= 0), created_at timestamptz NOT NULL DEFAULT now(),
+ cost numeric(12,2) NOT NULL CHECK(cost >= 0), discount_amount numeric(12,2) NOT NULL DEFAULT 0 CHECK(discount_amount >= 0), cost_is_estimate boolean NOT NULL DEFAULT true, reason text, created_at timestamptz NOT NULL DEFAULT now(),
  FOREIGN KEY(restaurant_id,coupon_id) REFERENCES reward_private.coupons(restaurant_id,id)
 );
 CREATE UNIQUE INDEX reward_redeem_once ON reward_private.redemptions(coupon_id) WHERE action='REDEEM';
