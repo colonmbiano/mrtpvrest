@@ -104,4 +104,28 @@ CROSS JOIN (VALUES
  ('burger','Hamburguesa clásica gratis','PRODUCT',100,NULL),
  ('none','Sigue participando','NONE',1500,NULL)
 ) p(id,label,type,weight,value) WHERE c.id='master-conecta-initial';
+-- Draft-only mappings verified in the Master catalog. The reservation uses the
+-- retail face value as a conservative estimate until actual recipe costs are
+-- reviewed; never mark this draft approved or enabled in a migration.
+UPDATE reward_private.prizes p SET
+ label=v.label,menu_item_id=m.id,modifier_id=CASE WHEN v.modifier_id IS NULL THEN NULL ELSE mo.id END,
+ value=v.face_value,estimated_cost=v.face_value,min_order=v.min_order
+FROM (VALUES
+ ('cheese','Extra queso en Burger Clásica','cmpp2l8pu003o1qplft3uodj7','mod_mgxtra_cmpp2l8pu003o1qplft3uodj7_queso',15::numeric,70::numeric),
+ ('fries','Extra papas 150 g gratis','cmq5x6e1h00181tmmzzbckqjs',NULL,30,100),
+ ('soda','Refresco 600 ml gratis','cmpp2qd9v00e11qpl5wnxc9ko',NULL,35,120),
+ ('dessert','Rebanada de postre gratis','cmq5zox99000d1tp9d1x4fjt2',NULL,45,150),
+ ('drinks','2x1 refrescos 600 ml','cmpp2qd9v00e11qpl5wnxc9ko',NULL,35,0),
+ ('burger','Burger de Res Clásica gratis','cmpp2l8pu003o1qplft3uodj7',NULL,70,150)
+) AS v(prize_id,label,menu_item_id,modifier_id,face_value,min_order)
+JOIN public.menu_items m ON m.id=v.menu_item_id AND m."isAvailable"
+LEFT JOIN public.modifiers mo ON mo.id=v.modifier_id AND mo."isAvailable"
+WHERE p.campaign_id='master-conecta-initial' AND p.id=v.prize_id
+ AND m."restaurantId"=p.restaurant_id
+ AND (v.modifier_id IS NULL OR EXISTS (SELECT 1 FROM public.modifier_groups mg WHERE mg.id=mo."groupId" AND mg."menuItemId"=m.id));
+UPDATE reward_private.prizes SET estimated_cost=30,min_order=150 WHERE campaign_id='master-conecta-initial' AND id='discount10';
+UPDATE reward_private.prizes SET estimated_cost=45,min_order=200 WHERE campaign_id='master-conecta-initial' AND id='discount15';
+-- Suggested pilot: up to 20 awarded coupons/day, 50 overall, MXN 1,000
+-- face-value reservation. The owner must review the draft before enabling.
+UPDATE reward_private.campaigns SET daily_limit=20,total_limit=50,budget=1000 WHERE id='master-conecta-initial' AND NOT enabled;
 COMMIT;
