@@ -46,7 +46,7 @@ async function publicCampaign(rid) {
   const p=await prizes(prisma,rid,c.id);
   if(!p.length || p.reduce((s,x)=>s+x.weight_bp,0)!==10000 || p.filter(x=>x.type==='NONE').length!==1) return {enabled:false};
   return {enabled:true,id:c.id,name:c.name,terms:c.terms,privacyUrl:c.privacy_url,revision:c.revision,cooldownDays:c.cooldown_days,validityDays:c.validity_days,
-    prizes:p.map(x=>({id:x.id,label:x.label,probability:x.weight_bp/100,minOrder:Number(x.min_order),maxDiscount:x.type==='PERCENTAGE'&&x.estimated_cost!=null?Number(x.estimated_cost):null}))};
+    prizes:p.map(x=>({id:x.id,label:x.label,probability:x.weight_bp/100,minOrder:Number(x.min_order),maxDiscount:x.type==='PERCENTAGE'?(x.estimated_cost!=null?Number(x.estimated_cost):null):(x.value!=null?Number(x.value):null)}))};
 }
 async function startVerification(rid,body) {
   const phone=phoneNumber(body.phone), ph=hash('phone',rid,phone), sh=hash('session',rid,session(body.session));
@@ -100,7 +100,7 @@ async function spin(rid,body) {
     const sum=(k)=>counts.reduce((n,x)=>n+Number(x[k]),0);
     const available=(x)=>{
       const n=counts.find(z=>z.prize_id===x.id)||{daily:0,total:0};
-      return x.estimated_cost!=null && (x.type==='PERCENTAGE'||x.menu_item_id) &&
+      return Number(x.estimated_cost)>0 && Number(x.value)>0 && (x.type==='PERCENTAGE'||x.menu_item_id) &&
         (x.type!=='MODIFIER'||x.modifier_id) &&
         (c.daily_limit==null||sum('daily')<c.daily_limit) && (c.total_limit==null||sum('total')<c.total_limit) &&
         (x.daily_limit==null||n.daily<x.daily_limit) && (x.total_limit==null||n.total<x.total_limit) &&
@@ -113,7 +113,7 @@ async function spin(rid,body) {
     await exec(tx,"INSERT INTO reward_private.spins(id,restaurant_id,campaign_id,prize_id,verification_id,customer_id,phone_hash,request_id,terms_revision) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",sid,rid,c.id,prize.id,vid,customer.id,ph,requestId,c.revision);
     await exec(tx,"UPDATE reward_private.verifications SET consumed_at=now() WHERE restaurant_id=$1 AND id=$2",rid,vid);
     if(prize.type==='NONE') return {prizeId:prize.id,label:prize.label,code:null,expiresAt:null,conditions:null};
-    const snapshot={label:prize.label,type:prize.type,value:prize.value==null?null:Number(prize.value),menuItemId:prize.menu_item_id,modifierId:prize.modifier_id,minOrder:Number(prize.min_order),estimatedCost:Number(prize.estimated_cost),terms:c.terms,revision:c.revision};
+    const snapshot={label:prize.label,type:prize.type,value:prize.value==null?null:Number(prize.value),menuItemId:prize.menu_item_id,modifierId:prize.modifier_id,minOrder:Number(prize.min_order),estimatedCost:Number(prize.estimated_cost),maxDiscount:prize.type==='PERCENTAGE'?Number(prize.estimated_cost):Number(prize.value),terms:c.terms,revision:c.revision};
     const coupon=await first(tx,"INSERT INTO reward_private.coupons(id,restaurant_id,spin_id,code,prize_snapshot,estimated_cost,expires_at) VALUES($1,$2,$3,$4,$5::jsonb,$6,now()+($7::int*interval '1 day')) RETURNING code,expires_at AS \"expiresAt\"",randomUUID(),rid,sid,generateRewardCode(),JSON.stringify(snapshot),Number(prize.estimated_cost),c.validity_days);
     return {prizeId:prize.id,label:prize.label,...coupon,conditions:snapshot};
   },{timeout:10000});
