@@ -492,13 +492,16 @@ const OrderTypeSelector: React.FC<OrderTypeSelectorProps> = ({
     paidMode && (search.trim().length >= 2 || Boolean(dateFrom) || Boolean(dateTo));
 
   useEffect(() => {
-    if (!hasServerQuery) {
-      setRemotePaidAccounts(null);
-      setRemoteSearching(false);
-      return;
-    }
     let cancelled = false;
-    setRemoteSearching(true);
+    if (!hasServerQuery) {
+      queueMicrotask(() => {
+        if (cancelled) return;
+        setRemotePaidAccounts(null);
+        setRemoteSearching(false);
+      });
+      return () => { cancelled = true; };
+    }
+    queueMicrotask(() => { if (!cancelled) setRemoteSearching(true); });
     const timer = setTimeout(async () => {
       try {
         const params = new URLSearchParams();
