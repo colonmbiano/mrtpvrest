@@ -7,7 +7,7 @@ const fail = (status, message) => { const e = new Error(message); e.status = sta
 const first = async (db, sql, ...args) => (await db.$queryRawUnsafe(sql, ...args))[0] || null;
 const query = (db, sql, ...args) => db.$queryRawUnsafe(sql, ...args);
 const exec = (db, sql, ...args) => db.$executeRawUnsafe(sql, ...args);
-const releaseReady = () => process.env.REWARD_WHEEL_RELEASE_READY === 'true' && !!process.env.REWARD_HASH_SECRET && process.env.REWARD_HASH_SECRET.length >= 32 && !!process.env.REWARD_VERIFY_KEY && !!process.env.REWARD_VERIFY_SECRET && /^VA[0-9a-f]{32}$/i.test(process.env.REWARD_VERIFY_SERVICE || '');
+const releaseReady = () => process.env.REWARD_WHEEL_SCHEMA_READY === 'true' && process.env.REWARD_WHEEL_RELEASE_READY === 'true' && !!process.env.REWARD_HASH_SECRET && process.env.REWARD_HASH_SECRET.length >= 32 && !!process.env.REWARD_VERIFY_KEY && !!process.env.REWARD_VERIFY_SECRET && /^VA[0-9a-f]{32}$/i.test(process.env.REWARD_VERIFY_SERVICE || '');
 function hash(kind, rid, value) {
   if (!releaseReady()) fail(503,'Promoción no disponible');
   return createHmac('sha256',process.env.REWARD_HASH_SECRET).update(JSON.stringify([kind,rid,value])).digest('hex');
@@ -46,7 +46,7 @@ async function publicCampaign(rid) {
   const p=await prizes(prisma,rid,c.id);
   if(!p.length || p.reduce((s,x)=>s+x.weight_bp,0)!==10000 || p.filter(x=>x.type==='NONE').length!==1) return {enabled:false};
   return {enabled:true,id:c.id,name:c.name,terms:c.terms,privacyUrl:c.privacy_url,revision:c.revision,cooldownDays:c.cooldown_days,validityDays:c.validity_days,
-    prizes:p.map(x=>({id:x.id,label:x.label,probability:x.weight_bp/100,minOrder:Number(x.min_order)}))};
+    prizes:p.map(x=>({id:x.id,label:x.label,probability:x.weight_bp/100,minOrder:Number(x.min_order),maxDiscount:x.type==='PERCENTAGE'&&x.estimated_cost!=null?Number(x.estimated_cost):null}))};
 }
 async function startVerification(rid,body) {
   const phone=phoneNumber(body.phone), ph=hash('phone',rid,phone), sh=hash('session',rid,session(body.session));
