@@ -23,6 +23,7 @@ import {
 import api from "@/lib/api";
 import OrderPackagingPanel from "./OrderPackagingPanel";
 import DiscountModal from "@/components/pos/DiscountModal";
+import RewardQrScanner from "./RewardQrScanner";
 
 /**
  * PaymentModal — diseño operativo rewrite con división de cuenta (Fase 12).
@@ -82,7 +83,12 @@ interface EmployeeLite {
   role?: string;
 }
 
+export interface RewardPaymentQuote { code:string; label:string; discount:number; total:number; originalTotal:number }
+
 interface PaymentModalProps {
+  rewardCouponsEnabled?: boolean;
+  rewardNeedsPreparation?: boolean;
+  onPrepareReward?: () => Promise<void>;
   isOpen: boolean;
   onClose: () => void;
   orderNumber: string;
@@ -110,6 +116,7 @@ interface PaymentModalProps {
     account?: EmployeeAccountPayload | null,
     /** Cobro mixto: desglose por método. Presente solo cuando method='MIXED'. */
     payments?: PaymentTender[],
+    reward?: RewardPaymentQuote,
   ) => void | Promise<void>;
   /** Habilita el método "Empleado" (consumo a cuenta). Off por defecto: se
    *  enciende cuando el tenant tiene el módulo de nómina activo. */
@@ -178,9 +185,12 @@ const PaymentModal: React.FC<PaymentModalProps> = ({
   orderNumber,
   orderId,
   tableName,
-  total,
+  total: baseTotal,
   items,
   discount = 0,
+  rewardCouponsEnabled = false,
+  rewardNeedsPreparation = false,
+  onPrepareReward,
   requiresDiscountOverride = false,
   onApplyDiscount,
   tipSuggestions,
@@ -192,6 +202,18 @@ const PaymentModal: React.FC<PaymentModalProps> = ({
   onFinish,
   onPrintReceipt,
 }) => {
+  const [rewardAvailable,setRewardAvailable]=useState(false);
+  const [rewardCode,setRewardCode]=useState('');
+  const [rewardScanner,setRewardScanner]=useState(false);
+  const [rewardQuote,setRewardQuote]=useState<RewardPaymentQuote|null>(null);
+  const [rewardError,setRewardError]=useState('');
+  const [rewardLoading,setRewardLoading]=useState(false);
+  const [rewardKey,setRewardKey]=useState({orderId,isOpen,baseTotal});
+  if(rewardKey.orderId!==orderId||rewardKey.isOpen!==isOpen||rewardKey.baseTotal!==baseTotal){setRewardKey({orderId,isOpen,baseTotal});setRewardQuote(null);setRewardCode('');setRewardError('');setRewardScanner(false);}
+  const total=rewardQuote?.total??baseTotal;
+  useEffect(()=>{let active=true;if(!rewardCouponsEnabled||!isOpen)return;api.get('/api/reward-admin/availability').then(({data})=>{if(active)setRewardAvailable(data.enabled===true);}).catch(()=>{if(active)setRewardAvailable(false);});return()=>{active=false;};},[rewardCouponsEnabled,orderId,isOpen]);
+  async function validateReward(scannedCode?:string){if(!orderId||rewardLoading||rewardNeedsPreparation)return;setRewardLoading(true);setRewardError('');setRewardQuote(null);try{const {data}=await api.post<RewardPaymentQuote>('/api/reward-admin/quote',{orderId,code:(scannedCode??rewardCode).trim()});if(Math.abs(data.originalTotal-baseTotal)>.005)throw new Error('La cuenta cambió. Cierra y vuelve a abrir el cobro.');setRewardQuote(data);setTab('TOTAL');setMethod('CASH');setMpCheckoutUrl(null);setMixedAmounts({});}catch(e){const err=e as {message?:string;response?:{data?:{error?:string}}};setRewardError(err.response?.data?.error||err.message||'No se pudo validar el cupón');}finally{setRewardLoading(false);}}
+  async function prepareReward(){if(!onPrepareReward||rewardLoading)return;setRewardLoading(true);setRewardError('');try{await onPrepareReward();}catch(e){const err=e as {message?:string;response?:{data?:{error?:string}}};setRewardError(err.response?.data?.error||err.message||'No se pudo preparar la cuenta');}finally{setRewardLoading(false);}}
   const [showPackaging, setShowPackaging] = useState(false);
   const [tab, setTab] = useState<Tab>("TOTAL");
   const [splitMode, setSplitMode] = useState<SplitMode>("EQUAL");
@@ -215,7 +237,7 @@ const PaymentModal: React.FC<PaymentModalProps> = ({
   const [mpMessage, setMpMessage] = useState<string | null>(null);
 
   async function handleGenerateMpLink() {
-    if (!orderId || mpLoading) return;
+    if (!orderId || mpLoading || rewardQuote) return;
     setMpLoading(true);
     setMpMessage(null);
     try {
@@ -232,7 +254,7 @@ const PaymentModal: React.FC<PaymentModalProps> = ({
   }
 
   async function handleSyncMpPayment() {
-    if (!orderId || mpSyncing) return;
+    if (!orderId || mpSyncing || rewardQuote) return;
     setMpSyncing(true);
     setMpMessage(null);
     try {
@@ -540,7 +562,7 @@ const PaymentModal: React.FC<PaymentModalProps> = ({
     (!isDelivery || Boolean(driverId)) &&
     (!isEmployeeAccount || Boolean(accountEmployeeId)) &&
     (!isMixed || mixedOk) &&
-    !discountSaving;
+    !discountSaving && !rewardLoading && (!rewardQuote || (tab === 'TOTAL' && ['CASH','CARD','TRANSFER','MIXED'].includes(method)));
 
   const handleConfirm = async () => {
     // Guarda anti doble-tap: el ref se evalúa síncrono (a prueba de closures
@@ -558,6 +580,7 @@ const PaymentModal: React.FC<PaymentModalProps> = ({
           printReceipt,
           accountPayload,
           paymentsPayload,
+          rewardQuote ?? undefined,
         );
         // Éxito. SOLO el efectivo muestra la pantalla de confirmación (cambio a
         // dar + Imprimir/Finalizar), que es donde importa el cambio. Tarjeta,
@@ -634,7 +657,7 @@ const PaymentModal: React.FC<PaymentModalProps> = ({
     value: number,
     reason: string,
   ) => {
-    if (!onApplyDiscount) return;
+    if (!onApplyDiscount || rewardQuote) return;
     setDiscountSaving(true);
     try {
       await onApplyDiscount(type, value, reason);
@@ -822,6 +845,7 @@ const PaymentModal: React.FC<PaymentModalProps> = ({
                 // "Mixto" no aplica a Dividir cuenta (el método va por parte).
                 // Sin esto, el método quedaría en MIXED sin renglones y el corte
                 // no contaría la venta. Caemos a Efectivo al cambiar de pestaña.
+                if (rewardQuote) return;
                 if (method === "MIXED") setMethod("CASH");
                 setTab("SPLIT");
               }}
@@ -835,7 +859,21 @@ const PaymentModal: React.FC<PaymentModalProps> = ({
         <div className="relative z-10 flex-1 min-h-0 flex overflow-hidden">
           {/* LEFT */}
           <div className="flex-1 min-w-0 p-7 sm:p-9 overflow-y-auto scrollbar-hide">
-            {onApplyDiscount && (
+            {rewardCouponsEnabled && rewardAvailable && (orderId||onPrepareReward) && !isDelivery && (
+              <section className="mb-6 rounded-3xl border border-amber-500/50 bg-white/5 p-5 space-y-3">
+                <h3 className="font-bold text-amber-300">🎁 Cupones y premios</h3>
+                <p className="text-sm text-white/70">Escanea el QR con la cámara, un lector de códigos o escribe el folio. Los productos gratuitos deben estar agregados al ticket.</p>
+                {rewardNeedsPreparation?<button type="button" className="rounded-xl bg-amber-400 px-4 py-2 font-bold text-black disabled:opacity-50" disabled={rewardLoading||submitting} onClick={()=>void prepareReward()}>Guardar cuenta para canjear premio</button>:<div className="flex flex-wrap gap-2">
+                <input aria-label="Folio del cupón" autoComplete="off" value={rewardCode} disabled={!!rewardQuote||rewardLoading||submitting} onChange={e=>setRewardCode(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();void validateReward();}}} className="flex-1 min-w-[150px] rounded-xl border border-white/20 bg-black/30 px-3 py-2 text-white" placeholder="MB-…" />
+                {rewardQuote?<button className="rounded-xl border px-3 py-2 text-white" onClick={()=>{setRewardQuote(null);setRewardCode('');setRewardError('');}} disabled={submitting}>Quitar</button>:<button className="rounded-xl bg-amber-400 px-3 py-2 font-bold text-black disabled:opacity-50" disabled={rewardLoading||!rewardCode.trim()||submitting} onClick={()=>void validateReward()}>Validar</button>}
+                {!rewardQuote&&<button type="button" className="rounded-xl border border-amber-400 px-3 py-2 text-amber-300 disabled:opacity-50" disabled={rewardLoading||submitting} onClick={()=>setRewardScanner(true)}>Cámara / foto</button>}
+                </div>}
+                {rewardScanner&&<RewardQrScanner onClose={()=>setRewardScanner(false)} onRead={code=>{setRewardScanner(false);setRewardCode(code);void validateReward(code);}}/>}
+                {rewardError&&<p role="alert" className="text-red-300 text-sm">{rewardError}</p>}
+                {rewardQuote&&<p className="text-sm text-green-300">{rewardQuote.label} · Descuento ${rewardQuote.discount.toFixed(2)} · Total ${rewardQuote.total.toFixed(2)}. Canje al confirmar el cobro.</p>}
+              </section>
+            )}
+            {onApplyDiscount && !rewardQuote && (
               <section className="mb-6 rounded-3xl bg-white/5 border border-white/10 p-5">
                 <div className="flex items-center justify-between gap-4">
                   <div className="flex items-center gap-3 min-w-0">
@@ -1191,7 +1229,7 @@ const PaymentModal: React.FC<PaymentModalProps> = ({
         </div>
       </div>
 
-      {onApplyDiscount && (
+      {onApplyDiscount && !rewardQuote && (
         <DiscountModal
           isOpen={showDiscount}
           onClose={() => setShowDiscount(false)}

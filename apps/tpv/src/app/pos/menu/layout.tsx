@@ -4,7 +4,7 @@ import { Home, Search, ShoppingCart, UtensilsCrossed } from "lucide-react";
 import OrdersDrawer from "@/components/pos/OrdersDrawer";
 import ReprintKitchenModal from "@/components/pos/ReprintKitchenModal";
 import SplitOrderModal, { type SplitSelection } from "@/components/pos/SplitOrderModal";
-import PaymentModal from "@/components/pos/PaymentModal";
+import PaymentModal, { type RewardPaymentQuote } from "@/components/pos/PaymentModal";
 import { useTPVAuth } from "@/hooks/useTPVAuth";
 import { useTpvConfig } from "@/hooks/useTpvConfig";
 import { usePrinters, useReceiptIdentity, useKitchenConfig, useFullTicketConfig, buildReceiptIdentityFields } from "@/hooks/usePrinters";
@@ -323,8 +323,25 @@ export default function CashierLayout({ children }: { children: React.ReactNode 
     _printReceipt?: boolean,
     account?: { employeeId: string; discountPct: number | null } | null,
     payments?: { method: string; amount: number }[],
+    reward?: RewardPaymentQuote,
   ) => {
     if (!payOrder) return;
+    if (reward) {
+      try {
+        if (!["CASH","CARD","TRANSFER","MIXED"].includes(method)) throw new Error("Método no válido para premio");
+        // Canjes nunca pasan al outbox offline: el servidor debe confirmar en la misma venta.
+        const body = method === "MIXED" ? { payments, tip: tip?.amount ?? 0 } : { paymentMethod: method };
+        const {data} = await api.put(`/api/orders/${payOrder.id}/payment`, { ...body, rewardCode: reward.code, rewardExpectedTotal: reward.total });
+        setPayOrder((current:any) => current?.id === payOrder.id ? {...current,...data} : current);
+        toast.success("Cobro y canje confirmados");
+        openDrawerForCashPayment(method,payments);
+        return;
+      } catch (e) {
+        const err=e as {response?:{data?:{error?:string}};message?:string};
+        toast.error(err.response?.data?.error || err.message || "Canje no confirmado; verifica conexión y reintenta.");
+        throw e instanceof Error ? e : new Error("Canje no confirmado");
+      }
+    }
 
     // Cobro "a cuenta de empleado": no entra a caja; el backend aplica el
     // descuento de empleado y genera el cargo que se descuenta de la raya.
@@ -1792,6 +1809,8 @@ export default function CashierLayout({ children }: { children: React.ReactNode 
         <PaymentModal
           isOpen={!!payOrder}
           orderId={payOrder.id}
+          rewardCouponsEnabled
+          orderType={payOrder.orderType}
           onClose={() => setPayOrder(null)}
           orderNumber={payOrder.orderNumber || String(payOrder.id).slice(-6).toUpperCase()}
           tableName={payOrder.table?.name || payOrder.tableNumber || undefined}

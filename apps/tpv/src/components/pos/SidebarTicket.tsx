@@ -3,7 +3,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Trash2, ShoppingCart, User, UtensilsCrossed, MapPin, Phone, Home, Receipt, Save, Zap, Users } from "lucide-react";
 import TicketLine from "@/components/pos/TicketLine";
-import PaymentModal, { type PaymentTip } from "@/components/pos/PaymentModal";
+import PaymentModal, { type PaymentTip, type RewardPaymentQuote } from "@/components/pos/PaymentModal";
 import TablePickerModal, { type TableLite } from "@/components/pos/TablePickerModal";
 import GuestCountModal from "@/components/pos/GuestCountModal";
 import ConfirmModal from "@/components/pos/ConfirmModal";
@@ -23,7 +23,10 @@ import { hapticMedium, hapticSuccess, hapticError } from "@/lib/haptics";
 import { requestControlText } from "@/lib/request-control-text";
 import api from "@/lib/api";
 import { apiOrQueue } from "@/lib/offline";
-import { getLocalOrders, loadOrder } from "@/lib/order-repository";
+import { getLocalOrders, loadOrder, rememberServerOrder, waitForOfflineHydration } from "@/lib/order-repository";
+import { getTenantIds } from "@/lib/tenant";
+import useOfflineStore from "@/store/useOfflineStore";
+import { findLocalOrder } from "@/lib/local-order-model";
 import { localItemsFromCart } from "@/lib/local-order-model";
 import { toast } from "sonner";
 import {
@@ -62,6 +65,8 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
   const [showPayment, setShowPayment] = useState(false);
   const [showTables, setShowTables] = useState(false);
   const [processing, setProcessing] = useState(false);
+  const rewardPreparing = React.useRef(false);
+  const [rewardPrepareUncertain,setRewardPrepareUncertain]=useState(false);
 
   // Permiso para aplicar descuento sin PIN. WAITER/CASHIER no tienen
   // `apply_discount` por default; admin/manager sí. Si el rol actual no
@@ -747,6 +752,46 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
     }
   };
 
+  // Save a regular order/round before requesting a reward quote. Never queue a redemption.
+  const prepareReward = async () => {
+    if (rewardPreparing.current || processing) throw new Error("Ya se está guardando la cuenta");
+    if (!navigator.onLine || !historyReady || ticket.type === "DELIVERY" || ticket.discount > 0) throw new Error("El canje requiere una cuenta local, sincronizada y sin otro descuento");
+    if (!ticket.items.length && activeOrderId) return;
+    rewardPreparing.current=true; setProcessing(true);
+    try {
+      await waitForOfflineHydration();
+      const scope=getTenantIds();
+      if(!scope.restaurantId||!scope.locationId)throw new Error("Selecciona la sucursal");
+      const pending=activeOrderId?findLocalOrder(useOfflineStore.getState().orders,scope,activeOrderId):null;
+      if(pending?.pending.length || (activeOrderId?.startsWith("local-order-")&&!pending?.serverId))throw new Error("Sincroniza los cambios de la cuenta antes del canje");
+      const serverId=pending?.serverId||activeOrderId;
+      const items=buildItemsPayload(), printItems=buildTicketItems();
+      const body=serverId?{items}:{orderType:ticket.type,items,tableId:ticket.tableId||null,numberOfGuests:ticket.numberOfGuests??null,customerName:ticket.name||"Publico General",customerPhone:ticket.phone||null,rewardPrepare:true};
+      const key="tpv-reward-prepare:"+scope.restaurantId+":"+scope.locationId+":"+ticket.id;
+      const signature=JSON.stringify({serverId,body});
+      const saved=sessionStorage.getItem(key);
+      let attempt:{id:string;signature:string}|null=saved?JSON.parse(saved):null;
+      if(attempt&&attempt.signature!==signature)throw new Error("Hay una preparación sin confirmar. Revisa Tickets abiertos antes de modificar la cuenta.");
+      if(!attempt){attempt={id:"reward-"+crypto.randomUUID(),signature};sessionStorage.setItem(key,JSON.stringify(attempt));}
+      setRewardPrepareUncertain(true);
+      const {data}=await api.post(serverId?"/api/orders/"+serverId+"/items":"/api/orders/tpv",{...body,clientOrderId:attempt.id});
+      if(!data?.id||!Array.isArray(data.items)||data.paymentStatus==="PAID")throw new Error("No se confirmó una cuenta abierta. Revisa Tickets abiertos.");
+      const current=getTenantIds();
+      if(current.restaurantId!==scope.restaurantId||current.locationId!==scope.locationId)throw new Error("Cambió la sucursal. Revisa la cuenta guardada.");
+      rememberServerOrder(data,scope);
+      setActiveOrder(data.id,ticket.tableId||"",data.orderNumber??null);
+      setPreviousItems(data.items);setLoadedHistoryId(data.id);setOrderDeliveryFee(Number(data.deliveryFee||0));setOrderPromoDiscount(Number(data.promoDiscount||0));
+      clearActiveItems();
+      sessionStorage.removeItem(key);setRewardPrepareUncertain(false);
+      void printKitchenTickets(printers,{orderNumber:data.orderNumber||null,orderType:ticket.type??null,tableNumber:ticket.tableName||ticket.table||null,customerName:ticket.name??null,items:printItems,config:kitchenConfig??undefined}).catch(()=>toast.warning("Cuenta guardada; revisa la comanda de cocina"));
+      toast.success("Cuenta guardada. Valida el cupón.");
+    } catch(e) {
+      const err=e as {response?:{status?:number}};
+      if(err.response?.status&&err.response.status>=400&&err.response.status<500){const scope=getTenantIds();sessionStorage.removeItem("tpv-reward-prepare:"+scope.restaurantId+":"+scope.locationId+":"+ticket.id);setRewardPrepareUncertain(false);}
+      throw e;
+    } finally {rewardPreparing.current=false;setProcessing(false);}
+  };
+
   const handleProcessPayment = async (
     method: string,
     tip?: PaymentTip,
@@ -754,7 +799,10 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
     printReceipt?: boolean,
     account?: { employeeId: string; discountPct: number | null } | null,
     payments?: { method: string; amount: number }[],
+    reward?: RewardPaymentQuote,
   ) => {
+    if(rewardPrepareUncertain)throw new Error("Confirma primero la preparación del ticket");
+    if(reward&&(!activeOrderId||ticket.items.length||!navigator.onLine))throw new Error("Guarda y sincroniza el ticket antes del canje");
     if (!historyReady || (ticket.items.length === 0 && previousItems.length === 0)) return;
     if (processing) return; // evita doble cobro / ronda duplicada por doble-tap
     setProcessing(true);
@@ -963,7 +1011,12 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
         // → lo saltamos. El backend también libera la mesa en paidOnCreate.
         const alreadyPaidOnCreate =
           !activeOrderId && order?.paymentStatus === "PAID";
-        if (payableOrderId && !alreadyPaidOnCreate) {
+        if(reward){
+          if(!payableOrderId||queued)throw new Error("No se puede canjear sin conexión");
+          const {data}=await api.put("/api/orders/"+payableOrderId+"/payment",{...payBody,rewardCode:reward.code,rewardExpectedTotal:reward.total});
+          rememberServerOrder(data);
+          order={...order,...data};
+        } else if (payableOrderId && !alreadyPaidOnCreate) {
           const payRes = await apiOrQueue<any>(
             "payment",
             "PUT",
@@ -1102,6 +1155,7 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
       }
     } catch (error: any) {
       toast.error("Error al cobrar: " + (error.response?.data?.error || error.message));
+      if(reward)throw error;
     } finally {
       setProcessing(false);
     }
@@ -1498,6 +1552,9 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
         <PaymentModal
           isOpen={showPayment && !isLoanMode}
           orderId={activeOrderId}
+          rewardCouponsEnabled
+          rewardNeedsPreparation={!activeOrderId||ticket.items.length>0||rewardPrepareUncertain}
+          onPrepareReward={prepareReward}
           onClose={() => setShowPayment(false)}
           orderNumber={String(ticket.id)}
           orderType={ticket.type}
