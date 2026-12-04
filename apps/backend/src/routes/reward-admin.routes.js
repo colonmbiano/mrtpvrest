@@ -100,6 +100,10 @@ router.get('/stats',admin,wrap(async rid=>{
  const coupons=await query(prisma,"SELECT cp.id,cp.prize_snapshot->>'label' AS prize,cp.issued_at,cp.expires_at,CASE WHEN cp.status='AVAILABLE' AND cp.expires_at<=now() THEN 'EXPIRED' ELSE cp.status END AS status FROM reward_private.coupons cp WHERE cp.restaurant_id=$1 ORDER BY cp.issued_at DESC LIMIT 500",rid);
  return {events,campaigns,coupons};
 }));
+router.get('/availability',requireRole('CASHIER','MANAGER','OWNER','ADMIN','SUPER_ADMIN'),async(req,res)=>{
+ if(!redemption.schemaReady()||req.user.isDevice||!req.user.restaurantId)return res.json({enabled:false});
+ try{const r=await prisma.restaurant.findFirst({where:{id:req.user.restaurantId,tenantId:req.user.tenantId,slug:'master-burguer-s',isActive:true},select:{id:true}});return res.json({enabled:!!r});}catch{return res.json({enabled:false});}
+});
 router.post('/quote',requireRole('CASHIER','MANAGER','OWNER','ADMIN','SUPER_ADMIN'),requirePermission('apply_discount'),wrap(async(rid,req)=>{
  const orderId=String(req.body?.orderId||'');if(!orderId||orderId.length>100)fail(400,'Pedido inválido');
  const q=await redemption.quote(prisma,{rid,orderId,code:req.body?.code,req});
