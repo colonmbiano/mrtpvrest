@@ -261,6 +261,7 @@ app.use('/api/shifts',       shiftsRoutes);
 app.use('/api/orders',       require('./routes/orders.routes'))
 app.use('/api/customers',    require('./routes/customers.routes'))
 app.use('/api/loyalty',      require('./routes/loyalty.routes'))
+app.use('/api/reward-admin', require('./routes/reward-admin.routes'))
 app.use('/api/kds',          require('./routes/kds.routes'))
 app.use('/api/integrations', require('./routes/integrations.routes'))
 app.use('/api/whatsapp/marketing', require('./routes/whatsapp-marketing.routes'))
