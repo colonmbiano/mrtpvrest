@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage, type StateStorage } from 'zustand/middleware';
 import { get, set, del, createStore } from 'idb-keyval';
+import { precloseKey, type LocalPreclose } from '@/lib/local-preclose';
 import { recordCashEntry, updateCashEntry, type LocalCashJournal } from '@/lib/local-cash-journal';
 import { loadNativeSalesSnapshot, usesNativeSalesStorage, writeNativeSalesSnapshot } from '@/lib/native-sales-storage';
 import { acknowledgeLocalOrder, projectOrderTransaction, pruneLocalOrders, reconcileLocalOrderQueue, type LocalOrders } from '@/lib/local-order-model';
@@ -44,6 +45,7 @@ interface OfflineState {
   queue: OfflineTransaction[];
   orders: LocalOrders;
   cashJournal: LocalCashJournal;
+  precloses: Record<string, LocalPreclose>;
   syncInProgress: boolean;
   lastSync: number;
   addToQueue: (transaction: OfflineTransaction) => void;
@@ -222,6 +224,7 @@ const useOfflineStore = create<OfflineState>()(
       queue: [],
       orders: {},
       cashJournal: {},
+      precloses: {},
       syncInProgress: false,
       lastSync: 0,
       addToQueue: (transaction) =>
@@ -233,7 +236,7 @@ const useOfflineStore = create<OfflineState>()(
       markSynced: (transactionId, response) =>
         set((state) => ({
           queue: state.queue.filter((t) => t.id !== transactionId),
-          cashJournal: updateCashEntry(state.cashJournal, transactionId, 'synced'),
+          cashJournal: updateCashEntry(state.cashJournal, transactionId, 'synced', typeof response?.id === 'string' ? response.id : undefined),
           orders: pruneLocalOrders(acknowledgeLocalOrder(state.orders, transactionId, response)),
         })),
       markFailed: (transactionId, failure) =>
@@ -280,7 +283,7 @@ const useOfflineStore = create<OfflineState>()(
         };
       },
       storage: createJSONStorage(() => idbStorage),
-      partialize: (state) => ({ queue: state.queue, orders: state.orders, cashJournal: state.cashJournal, lastSync: state.lastSync }),
+      partialize: (state) => ({ queue: state.queue, orders: state.orders, cashJournal: state.cashJournal, precloses: state.precloses, lastSync: state.lastSync }),
       merge: (persisted, current) => {
         const state = { ...current, ...(persisted as Partial<OfflineState>) };
         // Poda de legacy: versiones viejas marcaban synced:true en vez de quitar
@@ -289,7 +292,7 @@ const useOfflineStore = create<OfflineState>()(
         // las elimina en markSynced; esto limpia lo que dejaron las viejas.)
         const queue = (state.queue ?? []).filter((t) => !t.synced);
         const cashJournal = queue.reduce(recordCashEntry, state.cashJournal ?? {});
-        return { ...state, queue, cashJournal, orders: reconcileLocalOrderQueue(state.orders, queue), syncInProgress: false };
+        return { ...state, queue, cashJournal, precloses: state.precloses ?? {}, orders: reconcileLocalOrderQueue(state.orders, queue), syncInProgress: false };
       },
     }
   )
@@ -312,5 +315,12 @@ export function recoverOfflineStorage(): Promise<void> {
 // Arrancar únicamente en el navegador. Los siguientes intentos de envío o
 // sync volverán a abrir IndexedDB si este primer intento falla.
 if (typeof window !== 'undefined') void recoverOfflineStorage().catch(() => undefined);
+
+export async function saveLocalPreclose(preclose: LocalPreclose): Promise<void> {
+  await recoverOfflineStorage();
+  const key = precloseKey(preclose.scope, preclose.shiftId);
+  useOfflineStore.setState(s => ({ precloses: { ...s.precloses, [key]: preclose } }));
+  await flushOfflinePersistence();
+}
 
 export default useOfflineStore;
