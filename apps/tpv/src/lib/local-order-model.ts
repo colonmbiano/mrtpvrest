@@ -1,6 +1,7 @@
 import type { OfflineTransaction } from '@/store/useOfflineStore';
 import type { CartItem } from '@/store/ticketStore';
 import { comboPartsFromCartItem } from '@/lib/modifiers';
+import { isManualPayment, manualPaymentSnapshot } from '@/lib/local-payment';
 
 export type OrderScope = { restaurantId?: string | null; locationId?: string | null };
 export type LocalOrderRecord = {
@@ -151,7 +152,8 @@ export function projectOrderTransaction(orders: LocalOrders, tx: OfflineTransact
     order.promoDiscount = cents(Math.max(0, subtotal - Number(order.discount) +
       Number(order.deliveryFee) - expectedTotal));
   }
-  if (creating && body.paymentMethod && ['DELIVERED', 'COMPLETED', 'PAID'].includes(body.status)) {
+  if (creating && (body.paymentMethod || body.payments?.length) && ['DELIVERED', 'COMPLETED', 'PAID'].includes(body.status)) {
+    if (isManualPayment(body) && Number.isFinite(Number(order.total))) Object.assign(order, manualPaymentSnapshot(body, order.total));
     order.paymentStatus = 'PAID';
     order.paidAt = new Date(tx.timestamp).toISOString();
   }
@@ -167,7 +169,10 @@ export function projectOrderTransaction(orders: LocalOrders, tx: OfflineTransact
   } else if (path.endsWith('/payment')) {
     order = { ...order, paymentStatus: 'PAID', status: 'DELIVERED',
       paymentMethod: body.payments ? 'MIXED' : body.paymentMethod,
-      paidAt: new Date(tx.timestamp).toISOString(), tip: Number(body.tip ?? 0) };
+      paidAt: new Date(tx.timestamp).toISOString(), tip: Number(body.tip ?? 0),
+      ...(isManualPayment(body) && Number.isFinite(Number(order.total)) ? manualPaymentSnapshot(body, order.total) : {}),
+    };
+    if (body.keepStatus) order.status = existing!.order.status;
   }
   order.localPending = true;
   if (tx.localOrder && (!Number.isFinite(Number(order.total)) ||
