@@ -12,6 +12,7 @@ export type LocalCashEntry = {
   description?: string;
   category?: string;
   status: 'pending' | 'synced' | 'rejected' | 'discarded';
+  serverShiftId?: string;
 };
 export type LocalCashJournal = Record<string, LocalCashEntry>;
 
@@ -31,19 +32,25 @@ export function recordCashEntry(journal: LocalCashJournal, tx: OfflineTransactio
     status: tx.failed ? 'rejected' : tx.synced ? 'synced' : 'pending' } };
 }
 
-export function updateCashEntry(journal: LocalCashJournal, id: string, status: LocalCashEntry['status']): LocalCashJournal {
+export function updateCashEntry(journal: LocalCashJournal, id: string, status: LocalCashEntry['status'], serverShiftId?: string): LocalCashJournal {
   if (!journal[id]) return journal;
-  return { ...journal, [id]: { ...journal[id]!, status } };
+  return { ...journal, [id]: { ...journal[id]!, status,
+    ...(journal[id]!.type === 'shift' && serverShiftId ? { serverShiftId } : {}) } };
 }
 
 // A pending opening is known to this terminal; never synthesize a zero
 // opening or pretend a complete cut can be calculated from a partial cache.
-export function pendingLocalOpening(journal: LocalCashJournal, scope: LocalCashEntry['scope']): LocalCashEntry | null {
+export function knownLocalOpening(journal: LocalCashJournal, scope: LocalCashEntry['scope']): LocalCashEntry | null {
   if (!scope.restaurantId || !scope.locationId || !scope.employeeId) return null;
   const entries = Object.values(journal).filter(e =>
     e.scope.restaurantId === scope.restaurantId && e.scope.locationId === scope.locationId &&
     e.scope.employeeId === scope.employeeId && e.status !== 'discarded' &&
     (e.type === 'shift' || e.type === 'shift-close'));
   const newest = entries.sort((a, b) => b.timestamp - a.timestamp)[0];
-  return newest?.type === 'shift' && newest.status === 'pending' ? newest : null;
+  return newest?.type === 'shift' && (newest.status === 'pending' || (newest.status === 'synced' && newest.serverShiftId)) ? newest : null;
+}
+
+export function pendingLocalOpening(journal: LocalCashJournal, scope: LocalCashEntry['scope']): LocalCashEntry | null {
+  const opening = knownLocalOpening(journal, scope);
+  return opening?.status === 'pending' ? opening : null;
 }
