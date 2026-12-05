@@ -12,6 +12,7 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        registerPlugin(LocalSalesStoragePlugin.class);
         super.onCreate(savedInstanceState);
 
         // Relax StrictMode to prevent crashes during debugging/view inspection in Android Studio

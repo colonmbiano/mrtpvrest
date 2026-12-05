@@ -11,6 +11,10 @@ import api from '@/lib/api';
 import { shiftActionQueued } from '@/lib/offline';
 import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 import { useAuthStore } from '@/store/authStore';
+import useOfflineStore, { recoverOfflineStorage, saveLocalPreclose } from '@/store/useOfflineStore';
+import { getTenantIds } from '@/lib/tenant';
+import { knownLocalOpening, type LocalCashEntry } from '@/lib/local-cash-journal';
+import { computeLocalPreclose, precloseKey } from '@/lib/local-preclose';
 import PurchasesExpensesModal from '@/components/pos/PurchasesExpensesModal';
 import ShiftControlPanel, { type DriverReceiptInput } from '@/components/admin/ShiftControlPanel';
 import { usePrinters, useReceiptIdentity, useFullTicketConfig } from '@/hooks/usePrinters';
@@ -74,13 +78,15 @@ interface Shift {
   // Turno reconstruido localmente porque no había red para leer /current
   // (totales desconocidos). Permite cerrar offline; se reconcilia al sincronizar.
   _offline?: boolean;
+  localOpeningId?: string;
 }
 
 // Turno mínimo local para permitir el cierre sin red. Los totales reales los
 // computa el servidor al sincronizar el cierre (lee las órdenes de la BD).
-function buildOfflineShift(): Shift {
+function buildOfflineShift(opening: LocalCashEntry): Shift {
   return {
-    id: '', openedAt: new Date().toISOString(), openingFloat: 0, blindClose: false,
+    id: opening.serverShiftId ?? '', localOpeningId: opening.id,
+    openedAt: new Date(opening.timestamp).toISOString(), openingFloat: opening.amount, blindClose: true,
     totalCash: 0, totalCard: 0, totalTransfer: 0, totalCourtesy: 0, totalSales: 0,
     totalExpenses: 0, totalCashIn: 0, ordersCount: 0, expectedCash: null,
     expenses: [], cashIns: [], _offline: true,
@@ -196,9 +202,15 @@ export default function CierreTurno() {
 
   // Si /current falla por red pero el cache dice que hay turno abierto,
   // reconstruimos un turno local mínimo para poder cerrar offline.
-  const offlineShiftFallback = (): boolean => {
-    const open = typeof window !== 'undefined' && localStorage.getItem('tpv-shift-open') === 'true';
-    if (open) { setShift(buildOfflineShift()); return true; }
+  const offlineShiftFallback = async (isCancelled = () => false): Promise<boolean> => {
+    try { await recoverOfflineStorage(); } catch { return false; }
+    const employeeId = useAuthStore.getState().employee?.id;
+    const { restaurantId, locationId } = getTenantIds();
+    const opening = knownLocalOpening(useOfflineStore.getState().cashJournal, {
+      restaurantId: restaurantId ?? undefined, locationId: locationId ?? undefined, employeeId,
+    });
+    if (isCancelled()) return false;
+    if (opening) { setShift(buildOfflineShift(opening)); return true; }
     return false;
   };
 
@@ -213,7 +225,7 @@ export default function CierreTurno() {
     } catch {
       // Offline: permitir el cierre con un turno local; si ni siquiera hay
       // turno abierto en cache, sí mostramos el error.
-      if (!offlineShiftFallback()) setError('No pudimos cargar el turno');
+      if (!(await offlineShiftFallback())) setError('No pudimos recuperar un turno local confirmado. Los importes no se pueden calcular todavía.');
     }
   };
 
@@ -229,7 +241,7 @@ export default function CierreTurno() {
         }
         setShift(data);
       } catch {
-        if (!cancelled && !offlineShiftFallback()) setError('No pudimos cargar el turno');
+        if (!cancelled && !(await offlineShiftFallback(() => cancelled)) && !cancelled) setError('No pudimos recuperar un turno local confirmado. Los importes no se pueden calcular todavía.');
       }
     })();
     return () => { cancelled = true; };
@@ -241,7 +253,7 @@ export default function CierreTurno() {
     let cancelled = false;
     queueMicrotask(() => {
       if (cancelled) return;
-      const raw = localStorage.getItem(`cierre-draft-${shift.id}`);
+      const raw = shift.id ? localStorage.getItem(`cierre-draft-${shift.id}`) : null;
       if (raw) {
         try {
           const d = JSON.parse(raw);
@@ -249,6 +261,19 @@ export default function CierreTurno() {
           if (typeof d.notes === 'string') setNotes(d.notes);
         } catch {}
       }
+      void recoverOfflineStorage().then(() => {
+        if (cancelled) return;
+        const { restaurantId, locationId } = getTenantIds();
+        const scope = { restaurantId: restaurantId ?? undefined, locationId: locationId ?? undefined,
+          employeeId: useAuthStore.getState().employee?.id };
+        const state = useOfflineStore.getState();
+        const opening = knownLocalOpening(state.cashJournal, scope);
+        const key = opening && (shift.localOpeningId === opening.id || !!shift.id && opening.serverShiftId === shift.id)
+          ? opening.id : shift.id;
+        if (!key || !scope.restaurantId || !scope.locationId || !scope.employeeId) return;
+        const draft = state.precloses[precloseKey(scope, key)];
+        if (draft) { setCountedTotal(String(draft.countedCash)); setNotes(draft.notes); }
+      }).catch(() => undefined);
     });
     return () => { cancelled = true; };
   }, [shift]);
@@ -292,7 +317,7 @@ export default function CierreTurno() {
     canReveal && countedValid && expectedCashLive != null ? counted - expectedCashLive : null;
 
   const onSubmit = async () => {
-    if (!shift?.id || !countedValid || !reviewValid) return;
+    if (!shift?.id || shift._offline || !countedValid || !reviewValid) return;
     setSubmitting(true);
     setError('');
     try {
@@ -361,11 +386,28 @@ export default function CierreTurno() {
     }
   };
 
-  const onSaveDraft = () => {
-    if (shift) {
-      localStorage.setItem(`cierre-draft-${shift.id}`, JSON.stringify({ countedTotal, notes }));
-    }
-    router.replace('/hub');
+  const onSaveDraft = async () => {
+    if (!shift) return;
+    if (!countedValid) { setError('Captura el efectivo contado antes de guardar el precorte'); return; }
+    setSubmitting(true);
+    try {
+      await recoverOfflineStorage();
+      const { restaurantId, locationId } = getTenantIds();
+      const scope = { restaurantId: restaurantId ?? undefined, locationId: locationId ?? undefined,
+        employeeId: useAuthStore.getState().employee?.id };
+      const { cashJournal, queue } = useOfflineStore.getState();
+      const opening = knownLocalOpening(cashJournal, scope);
+      const matches = opening && (shift.localOpeningId === opening.id || !!shift.id && opening.serverShiftId === shift.id);
+      const capturedAt = Date.now();
+      await saveLocalPreclose({
+        scope, shiftId: matches ? opening.id : shift.id, capturedAt, countedCash: counted,
+        notes: notes.trim(), driverReceipts: driverReceipts.map(r => ({ ...r })), reviewReason: closeReviewReason,
+        totals: matches ? computeLocalPreclose(opening, cashJournal, queue, capturedAt) : null,
+      });
+      router.replace('/hub');
+    } catch {
+      setError('No se pudo guardar el precorte local. Conserva el conteo y reintenta.');
+    } finally { setSubmitting(false); }
   };
 
   const userInitial = (employee?.name || 'U').charAt(0).toUpperCase();
@@ -557,11 +599,11 @@ export default function CierreTurno() {
       <div className="relative z-10 flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[1fr_420px] gap-6 p-6 md:p-8 overflow-auto">
         {/* LEFT */}
         <div className="flex flex-col gap-5">
-          {shift?.id ? (
+          {shift?.id && !shift._offline ? (
             <ShiftControlPanel key={`${shift.id}:${reviewRevision}`} shiftId={shift.id} onChange={updateCloseReview} />
           ) : shift?._offline ? (
             <p role="alert" className="rounded-2xl border border-amber-400/30 p-4 text-sm text-amber-300">
-              Reconecta para revisar los pendientes antes de confirmar el cierre. Puedes guardar el borrador mientras tanto.
+              Guarda el precorte local con el efectivo contado. Los totales de toda la sucursal, pagos externos y repartidores quedan pendientes de revisar al reconectar.
             </p>
           ) : null}
           {/* TOTAL EN CAJA */}
@@ -781,17 +823,17 @@ export default function CierreTurno() {
             <SummaryCard
               icon={<CreditCard size={14} className="text-[var(--brand)]" />}
               label="Tarjeta"
-              value={fmtMoney(shift?.totalCard ?? 0)}
+              value={shift?._offline ? 'Pendiente de conciliación' : fmtMoney(shift?.totalCard ?? 0)}
             />
             <SummaryCard
               icon={<Wifi size={14} className="text-sky-400" />}
               label="Transferencia"
-              value={fmtMoney(shift?.totalTransfer ?? 0)}
+              value={shift?._offline ? 'Pendiente de conciliación' : fmtMoney(shift?.totalTransfer ?? 0)}
             />
             <SummaryCard
               icon={<Receipt size={14} className="text-[#ff8a5c]" />}
               label="Gastos del turno"
-              value={fmtNeg(totalExpenses)}
+              value={shift?._offline ? 'Pendiente de conciliación' : fmtNeg(totalExpenses)}
             />
             {totalCashIn > 0 && (
               <SummaryCard
@@ -823,7 +865,7 @@ export default function CierreTurno() {
           <div className="flex flex-col gap-2.5 px-5 py-5 border-t border-white/10">
             <button
               onClick={onSubmit}
-              disabled={!shift?.id || submitting || !countedValid || !reviewValid}
+              disabled={!shift?.id || shift._offline || submitting || !countedValid || !reviewValid}
               className="w-full inline-flex items-center justify-center gap-2.5 rounded-2xl py-4 min-h-[56px] text-sm font-black tracking-tight text-[var(--brand-fg)] bg-[var(--brand)] active:scale-95 transition-transform disabled:opacity-40 shadow-[0_15px_40px_var(--brand-glow)]"
             >
               <Lock size={16} strokeWidth={3} />
@@ -836,9 +878,10 @@ export default function CierreTurno() {
             )}
             <button
               onClick={onSaveDraft}
+              disabled={submitting || !countedValid}
               className="w-full inline-flex items-center justify-center gap-2 rounded-2xl py-3 min-h-[48px] text-xs font-bold text-white/55 active:scale-95 transition-transform"
             >
-              Guardar borrador y salir
+              Guardar precorte local y salir
             </button>
           </div>
         </aside>

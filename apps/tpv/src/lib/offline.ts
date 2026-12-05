@@ -7,6 +7,9 @@ import useOfflineStore, {
 import { useAuthStore } from '@/store/authStore';
 import api, { AUTH_TOKEN_MISSING, BACKEND_UNAVAILABLE } from '@/lib/api';
 import { getToken } from '@/lib/token-vault';
+import { usesNativeSalesStorage } from '@/lib/native-sales-storage';
+import { isManualPayment, manualPaymentSnapshot, moneyCents } from '@/lib/local-payment';
+import { updateCashEntry } from '@/lib/local-cash-journal';
 import { getTenantIds } from '@/lib/tenant';
 import { ACTIVE_ORDER_STATUSES, findLocalOrder, LOCAL_ORDER_PREFIX, orderIdFromPath, sameOrderScope } from '@/lib/local-order-model';
 import { getLocalOrder, rememberServerOrder, waitForOfflineHydration } from '@/lib/order-repository';
@@ -168,6 +171,7 @@ async function enqueueDurably(transaction: OfflineTransaction): Promise<boolean>
     // referencia que identifica qué cuenta hay que deshacer.
     useOfflineStore.setState(s => ({
       queue: s.queue.filter(tx => tx.id !== transaction.id),
+      cashJournal: updateCashEntry(s.cashJournal, transaction.id, 'discarded'),
       orders: Object.fromEntries(
         Object.entries(s.orders).flatMap(([key, record]) => record.pending.includes(transaction.id)
           ? (previousOrders[key] ? [[key, previousOrders[key]]] : []) : [[key, record]]),
@@ -328,8 +332,50 @@ export async function apiOrQueue<T = any>(
     isBackendCircuitOpen() || (targetRecord?.pending.length ?? 0) > 0 ||
     useOfflineStore.getState().queue.some(tx => !tx.synced);
 
-  if (shouldQueueImmediately) {
-    return queueResult<T>(transaction);
+  // Local-first is restricted to native, independent, manual transactions
+  // with a complete local account. Do not claim online payment authorization
+  // or collect a shared/marketplace order without its server checks.
+  const independent = (order: Record<string, any>) =>
+    !order.tableId && ['TAKEOUT', 'DELIVERY'].includes(String(order.orderType)) &&
+    !['ONLINE', 'STORE', 'MARKETPLACE'].includes(String(order.source ?? '').toUpperCase()) &&
+    !order.deliveryDriverId && !order.driverId && !order.marketplaceOrderId;
+  const nativeCreate = isOrderCreate && independent(data) && !!opts?.localOrder &&
+    Array.isArray(opts.localOrder.items) && opts.localOrder.items.length > 0 &&
+    Number.isFinite(Number(opts.localOrder.expectedTotal)) &&
+    ((!data.paymentMethod && !data.payments?.length) || isManualPayment(data));
+  const nativePayment = type === 'payment' && !!targetRecord &&
+    independent(targetRecord.order) && isManualPayment(data) &&
+    !data.deliveryDriverId && !data.keepStatus &&
+    // An account still owned by this terminal (not one remotely synced
+    // and potentially edited/collected from another terminal).
+    !targetRecord.serverId && targetRecord.localId.startsWith(LOCAL_ORDER_PREFIX);
+  const nativeLocalFirst = usesNativeSalesStorage() && (nativeCreate || nativePayment);
+
+  // Validate manual tenders before changing a local receipt; on error leave
+  // the cart intact and never add a misleading paid order to the outbox.
+  if ((nativeLocalFirst || shouldQueueImmediately) && (isPaidOrderCreate || type === 'payment') && isManualPayment(data)) {
+    const total = isOrderCreate ? opts?.localOrder?.expectedTotal ?? data.total : targetRecord?.order.total;
+    if (total != null) {
+      try { manualPaymentSnapshot(data, total); } catch (error) {
+        return { ok: false, queued: false, data: null, status: 400,
+          error: error instanceof Error ? error.message : 'Importe de pago inválido' };
+      }
+    }
+  }
+  if (usesNativeSalesStorage() && ['shift', 'shift-close', 'shift-expense', 'shift-cashin'].includes(type)) {
+    try {
+      const amount = moneyCents(type === 'shift' ? data.openingFloat : type === 'shift-close' ? data.closingFloat : data.amount);
+      if ((type === 'shift-expense' || type === 'shift-cashin') && amount === 0) throw new Error('El movimiento debe ser mayor a cero');
+    } catch (error) {
+      return { ok: false, queued: false, data: null, status: 400,
+        error: error instanceof Error ? error.message : 'Importe inválido' };
+    }
+  }
+
+  if (shouldQueueImmediately || nativeLocalFirst) {
+    const result = await queueResult<T>(transaction);
+    if (nativeLocalFirst && result.ok) void syncOfflineQueue();
+    return result;
   }
 
   try {
