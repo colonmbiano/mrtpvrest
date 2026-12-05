@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage, type StateStorage } from 'zustand/middleware';
 import { get, set, del, createStore } from 'idb-keyval';
+import { loadNativeSalesSnapshot, usesNativeSalesStorage, writeNativeSalesSnapshot } from '@/lib/native-sales-storage';
 import { acknowledgeLocalOrder, projectOrderTransaction, pruneLocalOrders, reconcileLocalOrderQueue, type LocalOrders } from '@/lib/local-order-model';
 
 export type TransactionType =
@@ -98,7 +99,7 @@ function writeSnapshot(name: string, value: string): Promise<void> {
 function enqueueIdbWrite(name: string, value: string): Promise<void> {
   idbWriteChain = idbWriteChain
     .catch(() => undefined)
-    .then(() => writeSnapshot(name, value));
+    .then(() => usesNativeSalesStorage() ? writeNativeSalesSnapshot(value) : writeSnapshot(name, value));
   return idbWriteChain;
 }
 
@@ -106,8 +107,7 @@ export function flushOfflinePersistence(): Promise<void> {
   return idbWriteChain;
 }
 
-const idbStorage: StateStorage = {
-  getItem: async (name: string): Promise<string | null> => {
+async function readLegacySnapshot(name: string): Promise<string | null> {
     const idbValue = await readSnapshot(name);
 
     // Hasta la migración a IndexedDB, Zustand persistía esta cola bajo la
@@ -134,7 +134,12 @@ const idbStorage: StateStorage = {
       // IndexedDB ya contiene la copia; dejar la llave legacy no bloquea uso.
     }
     return merged;
-  },
+}
+
+const idbStorage: StateStorage = {
+  getItem: (name: string) => usesNativeSalesStorage()
+    ? loadNativeSalesSnapshot(() => readLegacySnapshot(name))
+    : readLegacySnapshot(name),
   setItem: (name: string, value: string): void => {
     // Zustand no espera esta promesa; el caller crítico la observa mediante
     // flushOfflinePersistence. Evitar un rejection global sin consumir.
@@ -149,6 +154,7 @@ const idbStorage: StateStorage = {
     );
   },
   removeItem: async (name: string): Promise<void> => {
+    if (usesNativeSalesStorage()) throw new Error('No se permite borrar la base nativa de ventas');
     if (!storageRecovered) throw new Error('El almacenamiento local aún no se ha recuperado');
     await (customStore ? del(name, customStore) : del(name));
   },
