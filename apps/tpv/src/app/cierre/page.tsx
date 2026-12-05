@@ -11,6 +11,9 @@ import api from '@/lib/api';
 import { shiftActionQueued } from '@/lib/offline';
 import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 import { useAuthStore } from '@/store/authStore';
+import useOfflineStore, { recoverOfflineStorage } from '@/store/useOfflineStore';
+import { getTenantIds } from '@/lib/tenant';
+import { pendingLocalOpening, type LocalCashEntry } from '@/lib/local-cash-journal';
 import PurchasesExpensesModal from '@/components/pos/PurchasesExpensesModal';
 import ShiftControlPanel, { type DriverReceiptInput } from '@/components/admin/ShiftControlPanel';
 import { usePrinters, useReceiptIdentity, useFullTicketConfig } from '@/hooks/usePrinters';
@@ -78,9 +81,9 @@ interface Shift {
 
 // Turno mínimo local para permitir el cierre sin red. Los totales reales los
 // computa el servidor al sincronizar el cierre (lee las órdenes de la BD).
-function buildOfflineShift(): Shift {
+function buildOfflineShift(opening: LocalCashEntry): Shift {
   return {
-    id: '', openedAt: new Date().toISOString(), openingFloat: 0, blindClose: false,
+    id: '', openedAt: new Date(opening.timestamp).toISOString(), openingFloat: opening.amount, blindClose: true,
     totalCash: 0, totalCard: 0, totalTransfer: 0, totalCourtesy: 0, totalSales: 0,
     totalExpenses: 0, totalCashIn: 0, ordersCount: 0, expectedCash: null,
     expenses: [], cashIns: [], _offline: true,
@@ -196,9 +199,15 @@ export default function CierreTurno() {
 
   // Si /current falla por red pero el cache dice que hay turno abierto,
   // reconstruimos un turno local mínimo para poder cerrar offline.
-  const offlineShiftFallback = (): boolean => {
-    const open = typeof window !== 'undefined' && localStorage.getItem('tpv-shift-open') === 'true';
-    if (open) { setShift(buildOfflineShift()); return true; }
+  const offlineShiftFallback = async (isCancelled = () => false): Promise<boolean> => {
+    try { await recoverOfflineStorage(); } catch { return false; }
+    const employeeId = useAuthStore.getState().employee?.id;
+    const { restaurantId, locationId } = getTenantIds();
+    const opening = pendingLocalOpening(useOfflineStore.getState().cashJournal, {
+      restaurantId: restaurantId ?? undefined, locationId: locationId ?? undefined, employeeId,
+    });
+    if (isCancelled()) return false;
+    if (opening) { setShift(buildOfflineShift(opening)); return true; }
     return false;
   };
 
@@ -213,7 +222,7 @@ export default function CierreTurno() {
     } catch {
       // Offline: permitir el cierre con un turno local; si ni siquiera hay
       // turno abierto en cache, sí mostramos el error.
-      if (!offlineShiftFallback()) setError('No pudimos cargar el turno');
+      if (!(await offlineShiftFallback())) setError('No pudimos recuperar un turno local confirmado. Los importes no se pueden calcular todavía.');
     }
   };
 
@@ -229,7 +238,7 @@ export default function CierreTurno() {
         }
         setShift(data);
       } catch {
-        if (!cancelled && !offlineShiftFallback()) setError('No pudimos cargar el turno');
+        if (!cancelled && !(await offlineShiftFallback(() => cancelled)) && !cancelled) setError('No pudimos recuperar un turno local confirmado. Los importes no se pueden calcular todavía.');
       }
     })();
     return () => { cancelled = true; };
