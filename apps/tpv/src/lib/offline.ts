@@ -7,6 +7,7 @@ import useOfflineStore, {
 import { useAuthStore } from '@/store/authStore';
 import api, { AUTH_TOKEN_MISSING, BACKEND_UNAVAILABLE } from '@/lib/api';
 import { getToken } from '@/lib/token-vault';
+import { usesNativeSalesStorage } from '@/lib/native-sales-storage';
 import { getTenantIds } from '@/lib/tenant';
 import { ACTIVE_ORDER_STATUSES, findLocalOrder, LOCAL_ORDER_PREFIX, orderIdFromPath, sameOrderScope } from '@/lib/local-order-model';
 import { getLocalOrder, rememberServerOrder, waitForOfflineHydration } from '@/lib/order-repository';
@@ -328,8 +329,20 @@ export async function apiOrQueue<T = any>(
     isBackendCircuitOpen() || (targetRecord?.pending.length ?? 0) > 0 ||
     useOfflineStore.getState().queue.some(tx => !tx.synced);
 
-  if (shouldQueueImmediately) {
-    return queueResult<T>(transaction);
+  // First native rollout: independent counter/delivery orders with a
+  // complete local projection. Shared tables, marketplace and integrated
+  // payments retain their existing online conflict/authorization guards.
+  const nativeLocalFirst = usesNativeSalesStorage() && isOrderCreate &&
+    !data.tableId && ['TAKEOUT', 'DELIVERY'].includes(String(data.orderType)) &&
+    !!opts?.localOrder && Array.isArray(opts.localOrder.items) &&
+    Number.isFinite(Number(opts.localOrder.expectedTotal)) &&
+    (!data.paymentMethod || data.paymentMethod === 'CASH') &&
+    !(Array.isArray(data.payments) && data.payments.length);
+
+  if (shouldQueueImmediately || nativeLocalFirst) {
+    const result = await queueResult<T>(transaction);
+    if (nativeLocalFirst && result.ok) void syncOfflineQueue();
+    return result;
   }
 
   try {
