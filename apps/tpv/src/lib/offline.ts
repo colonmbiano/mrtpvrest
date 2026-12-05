@@ -9,6 +9,7 @@ import api, { AUTH_TOKEN_MISSING, BACKEND_UNAVAILABLE } from '@/lib/api';
 import { getToken } from '@/lib/token-vault';
 import { usesNativeSalesStorage } from '@/lib/native-sales-storage';
 import { isManualPayment, manualPaymentSnapshot, moneyCents } from '@/lib/local-payment';
+import { updateCashEntry } from '@/lib/local-cash-journal';
 import { getTenantIds } from '@/lib/tenant';
 import { ACTIVE_ORDER_STATUSES, findLocalOrder, LOCAL_ORDER_PREFIX, orderIdFromPath, sameOrderScope } from '@/lib/local-order-model';
 import { getLocalOrder, rememberServerOrder, waitForOfflineHydration } from '@/lib/order-repository';
@@ -170,6 +171,7 @@ async function enqueueDurably(transaction: OfflineTransaction): Promise<boolean>
     // referencia que identifica qué cuenta hay que deshacer.
     useOfflineStore.setState(s => ({
       queue: s.queue.filter(tx => tx.id !== transaction.id),
+      cashJournal: updateCashEntry(s.cashJournal, transaction.id, 'discarded'),
       orders: Object.fromEntries(
         Object.entries(s.orders).flatMap(([key, record]) => record.pending.includes(transaction.id)
           ? (previousOrders[key] ? [[key, previousOrders[key]]] : []) : [[key, record]]),
