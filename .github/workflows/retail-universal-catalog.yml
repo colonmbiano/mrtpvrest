@@ -1,0 +1,53 @@
+name: Retail universal catalog checks
+on:
+  pull_request:
+    paths:
+      - 'apps/backend/src/lib/retail-universal-catalog.js'
+      - 'apps/backend/src/routes/retail.routes.js'
+      - 'apps/backend/scripts/retail-universal-catalog.test.cjs'
+      - 'apps/moda/src/lib/universal-catalog.ts'
+      - 'apps/moda/src/app/admin/(panel)/catalogo/page.tsx'
+      - '.github/workflows/retail-universal-catalog.yml'
+permissions:
+  contents: read
+jobs:
+  catalog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Syntax and unit tests
+        run: |
+          node --check apps/backend/src/routes/retail.routes.js
+          node --test apps/backend/scripts/retail-universal-catalog.test.cjs
+      - name: Verify public source and parser
+        run: |
+          node <<'JS'
+          const { createCatalog } = require('./apps/backend/src/lib/retail-universal-catalog');
+          (async () => {
+            const catalog = createCatalog({ localPath: '' });
+            const snapshot = await catalog.snapshot();
+            if (snapshot.status !== 'ok' || snapshot.count < 20000) throw new Error('Source unavailable or unexpectedly small');
+            const product = await catalog.lookup('7501055300075');
+            if (product.status !== 'found') throw new Error('Known EAN not found');
+            console.log('Validated products:', snapshot.count);
+          })().catch(e => { console.error(e); process.exitCode = 1; });
+          JS
+  retail-types:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile --filter './apps/moda...'
+      - run: pnpm --dir apps/moda type-check
