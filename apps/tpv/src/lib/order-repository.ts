@@ -1,16 +1,25 @@
 import api, { AUTH_TOKEN_MISSING, BACKEND_UNAVAILABLE } from '@/lib/api';
-import useOfflineStore from '@/store/useOfflineStore';
+import useOfflineStore, { recoverOfflineStorage } from '@/store/useOfflineStore';
 import { getTenantIds } from '@/lib/tenant';
 import { isBackendCircuitOpen } from '@/lib/backend-availability';
 import { ACTIVE_ORDER_STATUSES, cacheServerOrder, findLocalOrder, pruneLocalOrders, reconcileLocalOrderQueue, sameOrderScope, type OrderScope } from '@/lib/local-order-model';
 
 /** No aceptar escrituras ni lecturas operativas antes de recuperar IndexedDB. */
 export async function waitForOfflineHydration(): Promise<void> {
-  if (!useOfflineStore.persist.hasHydrated()) await new Promise<void>((resolve, reject) => {
-    const off = useOfflineStore.persist.onFinishHydration(() => { clearTimeout(timer); off(); resolve(); });
-    const timer = setTimeout(() => { off(); reject(new Error('No se pudo recuperar el almacenamiento local')); }, 5000);
-    if (useOfflineStore.persist.hasHydrated()) { clearTimeout(timer); off(); resolve(); }
-  });
+  // Reintentar la apertura real, no esperar un evento que nunca llegará si
+  // falló la primera hidratación. Acotar solo la espera del caller, no
+  // cancelar una migración/escritura que todavía podría finalizar.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      recoverOfflineStorage(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('El almacenamiento local sigue recuperándose. Conserva el pedido y reintenta sin borrar los datos.')), 12000);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
   const state = useOfflineStore.getState();
   const orders = reconcileLocalOrderQueue(state.orders, state.queue);
   if (orders !== state.orders) useOfflineStore.setState({ orders });
