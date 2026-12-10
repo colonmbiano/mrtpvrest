@@ -10,6 +10,7 @@ import android.content.Intent;
 import android.os.Build;
 import android.provider.Settings;
 import android.util.Base64;
+import android.util.Log;
 
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -177,9 +178,16 @@ public class BluetoothPrinterPlugin extends Plugin {
     @SuppressLint("MissingPermission")
     public void pair(PluginCall call) {
         try {
-            BluetoothDevice device = adapter().getRemoteDevice(call.getString("address", ""));
+            BluetoothAdapter radio = adapter();
+            try { radio.cancelDiscovery(); } catch (RuntimeException ignored) {}
+            BluetoothDevice device = radio.getRemoteDevice(call.getString("address", ""));
+            if (device.getBondState() == BluetoothDevice.BOND_BONDED) {
+                call.resolve();
+                return;
+            }
             if (device.getBondState() == BluetoothDevice.BOND_NONE && !device.createBond()) {
-                call.reject("Vincula la impresora desde los ajustes de Android."); return;
+                tryInsecureHandshake(call, device);
+                return;
             }
             main.post(new Runnable() {
                 int attempts = 0;
@@ -188,13 +196,47 @@ public class BluetoothPrinterPlugin extends Plugin {
                         int state = device.getBondState();
                         if (state == BluetoothDevice.BOND_BONDED) { call.resolve(); return; }
                         if (++attempts > 90 || (attempts > 4 && state == BluetoothDevice.BOND_NONE)) {
-                            call.reject("No se confirmó la vinculación. Revisa el PIN y los ajustes de Android."); return;
+                            // Dual-mode thermal printers (e.g. Zhuhai Jieli 0x05D6) often time out
+                            // on MITM createBond() but bond cleanly via Just Works on insecure SPP.
+                            tryInsecureHandshake(call, device);
+                            return;
                         }
                         main.postDelayed(this, 500);
                     } catch (RuntimeException e) { call.reject("Revisa los permisos Bluetooth."); }
                 }
             });
         } catch (RuntimeException e) { call.reject("No se pudo vincular. Abre los ajustes Bluetooth."); }
+    }
+
+    @SuppressLint("MissingPermission")
+    private void tryInsecureHandshake(PluginCall call, BluetoothDevice device) {
+        pending.add(call);
+        try {
+            jobs.execute(() -> {
+                BluetoothSocket socket = null;
+                ScheduledFuture<?> timeout = null;
+                AtomicBoolean expired = new AtomicBoolean(false);
+                try {
+                    BluetoothAdapter radio = adapter();
+                    try { radio.cancelDiscovery(); } catch (RuntimeException ignored) {}
+                    timeout = timers.schedule(() -> { expired.set(true); close(activeSocket); }, 15, TimeUnit.SECONDS);
+                    socket = connectWithFallbacks(device, expired);
+                    if (pending.remove(call)) call.resolve();
+                } catch (Exception err) {
+                    if (err instanceof InterruptedException) Thread.currentThread().interrupt();
+                    if (pending.remove(call)) {
+                        call.reject("No se confirmó la vinculación. Revisa el PIN y los ajustes de Android.");
+                    }
+                } finally {
+                    if (timeout != null) timeout.cancel(false);
+                    close(socket);
+                    activeSocket = null;
+                }
+            });
+        } catch (RuntimeException err) {
+            pending.remove(call);
+            call.reject("No se confirmó la vinculación. Revisa el PIN y los ajustes de Android.");
+        }
     }
 
     @PluginMethod
@@ -237,23 +279,65 @@ public class BluetoothPrinterPlugin extends Plugin {
     }
 
     @SuppressLint("MissingPermission")
+    private BluetoothSocket connectWithFallbacks(BluetoothDevice device, AtomicBoolean expired) throws IOException, InterruptedException {
+        boolean bonded = device.getBondState() == BluetoothDevice.BOND_BONDED;
+        IOException lastError = null;
+        // Bonded devices try secure SPP first, then insecure SPP, then direct RFCOMM channel 1.
+        // Unbonded dual-mode thermal printers (e.g. Zhuhai Jieli 0x05D6) reject MITM bonding,
+        // so try insecure SPP and direct insecure channel 1 first without requiring Android bonding.
+        String[] strategies = bonded
+            ? new String[] { "secure_spp", "insecure_spp", "insecure_ch1" }
+            : new String[] { "insecure_spp", "insecure_ch1", "secure_spp" };
+
+        for (int i = 0; i < strategies.length; i++) {
+            if (expired.get() || jobs.isShutdown()) {
+                throw lastError != null ? lastError : new IOException("Tiempo de espera agotado.");
+            }
+            String mode = strategies[i];
+            BluetoothSocket candidate = null;
+            try {
+                if ("secure_spp".equals(mode)) {
+                    candidate = device.createRfcommSocketToServiceRecord(SPP);
+                } else if ("insecure_spp".equals(mode)) {
+                    candidate = device.createInsecureRfcommSocketToServiceRecord(SPP);
+                } else {
+                    candidate = (BluetoothSocket) device.getClass()
+                        .getMethod("createInsecureRfcommSocket", int.class)
+                        .invoke(device, 1);
+                }
+                if (candidate == null) continue;
+                activeSocket = candidate;
+                Log.i("BluetoothPrinter", "Connecting " + device.getAddress() + " via " + mode + " (bonded=" + bonded + ")");
+                candidate.connect();
+                Log.i("BluetoothPrinter", "Connected " + device.getAddress() + " via " + mode);
+                return candidate;
+            } catch (Exception err) {
+                close(candidate);
+                activeSocket = null;
+                lastError = (err instanceof IOException) ? (IOException) err : new IOException(err.getMessage(), err);
+                Log.w("BluetoothPrinter", "Mode " + mode + " failed for " + device.getAddress() + ": " + err.getMessage());
+                if (i + 1 < strategies.length && !expired.get() && !jobs.isShutdown()) {
+                    Thread.sleep(350);
+                }
+            }
+        }
+        throw lastError != null ? lastError : new IOException("No se pudo abrir canal RFCOMM.");
+    }
+
+    @SuppressLint("MissingPermission")
     private void send(PluginCall call, String address, byte[] bytes) {
         BluetoothSocket socket = null;
         ScheduledFuture<?> timeout = null;
         AtomicBoolean expired = new AtomicBoolean(false);
         boolean writing = false;
         try {
-            BluetoothDevice device = adapter().getRemoteDevice(address);
-            if (device.getBondState() != BluetoothDevice.BOND_BONDED) {
-                throw new IllegalStateException("Vincula la impresora desde los ajustes Bluetooth de Android.");
-            }
-            socket = device.createRfcommSocketToServiceRecord(SPP);
-            activeSocket = socket;
-            final BluetoothSocket target = socket;
-            timeout = timers.schedule(() -> { expired.set(true); close(target); }, 30, TimeUnit.SECONDS);
+            BluetoothAdapter radio = adapter();
+            try { radio.cancelDiscovery(); } catch (RuntimeException ignored) {}
+            BluetoothDevice device = radio.getRemoteDevice(address);
+            timeout = timers.schedule(() -> { expired.set(true); close(activeSocket); }, 30, TimeUnit.SECONDS);
             // Blocking connect/write stays off the UI thread. Closing the socket
             // aborts both operations when the deadline is reached.
-            socket.connect();
+            socket = connectWithFallbacks(device, expired);
             OutputStream output = socket.getOutputStream();
             writing = true;
             for (int offset = 0; offset < bytes.length; offset += 512) {
@@ -270,7 +354,7 @@ public class BluetoothPrinterPlugin extends Plugin {
             if (error instanceof InterruptedException) Thread.currentThread().interrupt();
             String message = writing
                 ? "La impresión se interrumpió. Revisa si salió el ticket antes de volver a imprimir."
-                : "No se pudo conectar. Confirma que la impresora esté encendida, vinculada y libre en otro equipo.";
+                : "No se pudo conectar. Confirma que la impresora esté encendida, cerca y libre en otro equipo.";
             // CONNECT_FAILED = no se envió ni un byte (p.ej. otra tablet tiene la
             // impresora ocupada): el JS puede reintentar sin duplicar el ticket.
             String code = writing ? "BLUETOOTH_PRINT_FAILED" : "BLUETOOTH_CONNECT_FAILED";

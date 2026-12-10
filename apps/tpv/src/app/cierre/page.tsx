@@ -554,7 +554,7 @@ export default function CierreTurno() {
       </header>
 
       {/* CONTENT */}
-      <div className="relative z-10 flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[1fr_420px] gap-6 p-6 md:p-8 overflow-auto">
+      <div className="relative z-10 flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[1fr_360px] lg:grid-cols-[1fr_420px] gap-6 p-6 md:p-8 overflow-auto">
         {/* LEFT */}
         <div className="flex flex-col gap-5">
           {shift?.id ? (
