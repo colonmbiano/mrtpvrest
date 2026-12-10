@@ -271,8 +271,14 @@ public class BluetoothPrinterPlugin extends Plugin {
             String message = writing
                 ? "La impresión se interrumpió. Revisa si salió el ticket antes de volver a imprimir."
                 : "No se pudo conectar. Confirma que la impresora esté encendida, vinculada y libre en otro equipo.";
-            if (error instanceof IllegalStateException) message = error.getMessage();
-            if (pending.remove(call)) call.reject(message, "BLUETOOTH_PRINT_FAILED", error);
+            // CONNECT_FAILED = no se envió ni un byte (p.ej. otra tablet tiene la
+            // impresora ocupada): el JS puede reintentar sin duplicar el ticket.
+            String code = writing ? "BLUETOOTH_PRINT_FAILED" : "BLUETOOTH_CONNECT_FAILED";
+            if (error instanceof IllegalStateException) {
+                message = error.getMessage();
+                code = "BLUETOOTH_UNAVAILABLE";
+            }
+            if (pending.remove(call)) call.reject(message, code, error);
         } finally {
             if (timeout != null) timeout.cancel(false);
             close(socket);

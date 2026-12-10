@@ -113,3 +113,45 @@ describe("isBluetoothPrinterUsableHere", () => {
     await expect(isBluetoothPrinterUsableHere("AA:BB:CC:DD:EE:FF")).resolves.toBe(false);
   });
 });
+
+describe("retries when another tablet holds the printer", () => {
+  const busy = (code: string, message = "No se pudo conectar. Confirma que la impresora esté encendida, vinculada y libre en otro equipo.") =>
+    Object.assign(new Error(message), { code });
+  const run = async (promise: Promise<void>) => {
+    const settled = promise.then(() => "ok", (e: Error) => e);
+    await jest.advanceTimersByTimeAsync(10_000);
+    return settled;
+  };
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => { jest.useRealTimers(); print.mockReset().mockResolvedValue(undefined); });
+
+  test("retries a connect failure and prints on the next attempt", async () => {
+    print.mockRejectedValueOnce(busy("BLUETOOTH_CONNECT_FAILED"));
+    await expect(run(sendRawBluetooth("AA:BB:CC:DD:EE:FF", new Uint8Array([1])))).resolves.toBe("ok");
+    expect(print).toHaveBeenCalledTimes(2);
+  });
+
+  test("recognizes connect failures from APK 0.2.524 by their message", async () => {
+    print.mockRejectedValueOnce(busy("BLUETOOTH_PRINT_FAILED"));
+    await expect(run(sendRawBluetooth("AA:BB:CC:DD:EE:FF", new Uint8Array([1])))).resolves.toBe("ok");
+    expect(print).toHaveBeenCalledTimes(2);
+  });
+
+  test("gives up after three connect attempts", async () => {
+    print.mockRejectedValue(busy("BLUETOOTH_CONNECT_FAILED"));
+    const result = await run(sendRawBluetooth("AA:BB:CC:DD:EE:FF", new Uint8Array([1])));
+    expect(result).toBeInstanceOf(Error);
+    expect(print).toHaveBeenCalledTimes(3);
+  });
+
+  test.each([
+    ["interrupted mid-write", busy("BLUETOOTH_PRINT_FAILED", "La impresión se interrumpió. Revisa si salió el ticket antes de volver a imprimir.")],
+    ["Bluetooth unavailable", busy("BLUETOOTH_UNAVAILABLE", "Enciende Bluetooth en los ajustes de Android.")],
+    ["queue full", busy("QUEUE_FULL", "Hay demasiados tickets pendientes.")],
+  ])("never retries when %s", async (_label, error) => {
+    print.mockRejectedValueOnce(error);
+    const result = await run(sendRawBluetooth("AA:BB:CC:DD:EE:FF", new Uint8Array([1])));
+    expect(result).toBe(error);
+    expect(print).toHaveBeenCalledTimes(1);
+  });
+});

@@ -148,10 +148,38 @@ export async function sendRawBluetooth(address: string | null | undefined, bytes
   for (let offset = 0; offset < bytes.length; offset += 8192) {
     binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
   }
-  // The native plugin serializes jobs. Do not automatically retry: the printer
-  // may have received part of a ticket when the connection fails.
-  await plugin.print({ address: normalized, data: btoa(binary) });
+  const data = btoa(binary);
+  // The native plugin serializes jobs on THIS tablet. Retry ONLY when the
+  // connection failed before any byte was sent (another tablet holding the
+  // printer at that moment): a failure mid-write is never retried, because the
+  // printer may have received part of the ticket.
+  const startedAt = Date.now();
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await plugin.print({ address: normalized, data });
+      break;
+    } catch (error) {
+      const delay = CONNECT_RETRY_DELAYS_MS[attempt];
+      const withinBudget = Date.now() - startedAt < CONNECT_RETRY_BUDGET_MS;
+      if (delay === undefined || !withinBudget || !isConnectFailure(error)) throw error;
+      // Jitter: two tablets that collided must not retry in lockstep.
+      await new Promise((resolve) => setTimeout(resolve, delay + Math.floor(Math.random() * 600)));
+    }
+  }
   rememberBluetoothPrinter(normalized);
+}
+
+// Esperas entre intentos de conexión (3 intentos en total). Con el
+// presupuesto se evita encadenar timeouts largos si la impresora está apagada.
+const CONNECT_RETRY_DELAYS_MS = [1200, 2500];
+const CONNECT_RETRY_BUDGET_MS = 20_000;
+
+function isConnectFailure(error: unknown): boolean {
+  const err = error as { code?: string; message?: string } | null;
+  if (err?.code === "BLUETOOTH_CONNECT_FAILED") return true;
+  // APK 0.2.524 usa un solo código para todo; ahí el único fallo seguro de
+  // reintentar es el de conexión, que se reconoce por su mensaje.
+  return err?.code === "BLUETOOTH_PRINT_FAILED" && /^No se pudo conectar/.test(err?.message || "");
 }
 
 export async function discoverPrinters() {
