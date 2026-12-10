@@ -7,6 +7,8 @@ interface BluetoothPrinterPlugin {
   listPaired(): Promise<{ devices: PairedBluetoothPrinter[] }>;
   openSettings(): Promise<void>;
   print(options: { address: string; data: string }): Promise<void>;
+  // Método base de todo plugin Capacitor: consulta permisos SIN abrir diálogo.
+  checkPermissions(): Promise<Record<string, string>>;
 }
 const plugin = registerPlugin<BluetoothPrinterPlugin>("BluetoothPrinter");
 
@@ -28,11 +30,108 @@ export function normalizeBluetoothAddress(address: string | null | undefined): s
   return normalized;
 }
 
+// ── ¿Esta tablet puede imprimir a esa impresora? ──────────────────────────
+//
+// La impresora BT se configura para toda la sucursal, pero la vinculación
+// vive en UNA tablet. Las demás (otra caja, meseros, navegador, APK viejo)
+// no deben mandarle trabajos ni ganar el reclamo de comandas web por ella.
+// Es "de esta tablet" si aquí se configuró/imprimió con éxito (localStorage)
+// o si Android la tiene vinculada. Lo primero mantiene visibles los errores
+// reales de la tablet dueña (Bluetooth apagado, permiso revocado).
+
+const OWNED_KEY = "mb-bt-printers";
+const BONDED_TTL_MS = 60_000;
+let bondedCache: { at: number; addresses: Set<string> | null } | null = null;
+
+function readOwned(): Set<string> {
+  try {
+    const raw = typeof localStorage !== "undefined" ? localStorage.getItem(OWNED_KEY) : null;
+    const list: unknown = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(list) ? list.filter((a): a is string => typeof a === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+/** Marca la impresora como usada por esta tablet (al guardar, vincular o imprimir con éxito). */
+export function rememberBluetoothPrinter(address: string | null | undefined): void {
+  try {
+    const normalized = normalizeBluetoothAddress(address);
+    const owned = readOwned();
+    if (owned.has(normalized) || typeof localStorage === "undefined") return;
+    owned.add(normalized);
+    localStorage.setItem(OWNED_KEY, JSON.stringify([...owned]));
+  } catch {
+    /* dirección inválida o storage lleno: solo se pierde el atajo */
+  }
+}
+
+function androidMajorVersion(): number {
+  const ua = typeof navigator !== "undefined" ? navigator.userAgent || "" : "";
+  const match = /Android (\d+)/.exec(ua);
+  return match ? Number(match[1]) : 0;
+}
+
+// Vinculadas en Android sin abrir NUNCA el diálogo de permisos: en Android 12+
+// listPaired pediría "Dispositivos cercanos" si falta, así que primero se
+// consulta checkPermissions. Sin permiso tampoco podría imprimir → vacío.
+// null = no se pudo saber (Bluetooth apagado o error nativo).
+async function bondedAddressesSilently(): Promise<Set<string> | null> {
+  if (bondedCache && Date.now() - bondedCache.at < BONDED_TTL_MS) return bondedCache.addresses;
+  let addresses: Set<string> | null;
+  try {
+    if (androidMajorVersion() >= 12) {
+      const perms = await plugin.checkPermissions();
+      if (perms?.connect !== "granted") {
+        bondedCache = { at: Date.now(), addresses: new Set() };
+        return bondedCache.addresses;
+      }
+    }
+    const { devices } = await plugin.listPaired();
+    addresses = new Set(devices.filter((d) => !d.bleOnly).map((d) => d.address.toUpperCase()));
+  } catch {
+    addresses = null;
+  }
+  bondedCache = { at: Date.now(), addresses };
+  return addresses;
+}
+
+function updateBondedCache(devices: PairedBluetoothPrinter[]): void {
+  bondedCache = {
+    at: Date.now(),
+    addresses: new Set(devices.filter((d) => !d.bleOnly).map((d) => d.address.toUpperCase())),
+  };
+}
+
+/** Solo para tests: olvida la caché de vinculadas. */
+export function resetBluetoothUsabilityCache(): void {
+  bondedCache = null;
+}
+
+/**
+ * true si ESTA tablet debe imprimir a esa impresora BT. Nunca lanza ni abre
+ * diálogos: es seguro llamarlo en cada impresión.
+ */
+export async function isBluetoothPrinterUsableHere(address: string | null | undefined): Promise<boolean> {
+  if (!isAndroidBluetoothAvailable()) return false;
+  let normalized: string;
+  try {
+    normalized = normalizeBluetoothAddress(address);
+  } catch {
+    return false;
+  }
+  if (readOwned().has(normalized)) return true;
+  const bonded = await bondedAddressesSilently();
+  return Boolean(bonded?.has(normalized));
+}
+
 // Only invoked by the user's "Mostrar vinculadas" action; Android may ask
 // for Nearby devices permission. Normal print jobs never open a permission dialog.
 export async function listPairedBluetoothPrinters(): Promise<PairedBluetoothPrinter[]> {
   requireAndroid();
-  return (await plugin.listPaired()).devices;
+  const { devices } = await plugin.listPaired();
+  updateBondedCache(devices);
+  return devices;
 }
 
 export async function openBluetoothSettings(): Promise<void> {
@@ -52,6 +151,7 @@ export async function sendRawBluetooth(address: string | null | undefined, bytes
   // The native plugin serializes jobs. Do not automatically retry: the printer
   // may have received part of a ticket when the connection fails.
   await plugin.print({ address: normalized, data: btoa(binary) });
+  rememberBluetoothPrinter(normalized);
 }
 
 export async function discoverPrinters() {
@@ -61,5 +161,8 @@ export async function discoverPrinters() {
 
 export async function pairPrinter(address: string) {
   requireAndroid();
-  await plugin.pair({ address: normalizeBluetoothAddress(address) });
+  const normalized = normalizeBluetoothAddress(address);
+  await plugin.pair({ address: normalized });
+  bondedCache = null;
+  rememberBluetoothPrinter(normalized);
 }

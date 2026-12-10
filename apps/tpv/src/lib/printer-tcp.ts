@@ -1651,6 +1651,65 @@ function isPhysicalPrinter(p: PrinterRecord): boolean {
   return p.connectionType === "NETWORK" && Boolean(p.ip) && p.ip !== "0.0.0.0";
 }
 
+function matchesStations(p: PrinterRecord, stations: PrinterStation[]): boolean {
+  // Match por stations[] tiene prioridad cuando está definido (KDS
+  // multi-estación); si no, fallback al `type` single.
+  if (Array.isArray(p.stations) && p.stations.length > 0) {
+    return p.stations.some((s) => stations.includes(s as PrinterStation));
+  }
+  return stations.includes(p.type as PrinterStation);
+}
+
+/**
+ * Separa las impresoras que ESTA tablet puede usar de las Bluetooth vinculadas
+ * a otra tablet. La lista de impresoras es de la sucursal, pero una BT solo la
+ * alcanza el equipo donde está vinculada: las demás no deben mandarle trabajos
+ * (ni ganar el reclamo de comandas web por ella). Red/USB siempre son locales.
+ */
+async function splitByDeviceReach(
+  printers: PrinterRecord[],
+): Promise<{ local: PrinterRecord[]; elsewhere: PrinterRecord[] }> {
+  const bluetooth = printers.filter((p) => p.isActive && p.connectionType === "BLUETOOTH" && isPhysicalPrinter(p));
+  if (bluetooth.length === 0) return { local: printers, elsewhere: [] };
+  const { isBluetoothPrinterUsableHere } = await import("./printer-bluetooth");
+  const unreachable = new Set<PrinterRecord>();
+  await Promise.all(
+    bluetooth.map(async (p) => {
+      if (!(await isBluetoothPrinterUsableHere(p.bluetoothAddress))) unreachable.add(p);
+    }),
+  );
+  return {
+    local: printers.filter((p) => !unreachable.has(p)),
+    elsewhere: printers.filter((p) => unreachable.has(p)),
+  };
+}
+
+function hasKitchenGroups(p: PrinterRecord): boolean {
+  const ids = (p as unknown as { printerGroupIds?: string[] }).printerGroupIds ?? [];
+  return ids.length > 0 || (p.printerGroupRefs?.length ?? 0) > 0;
+}
+
+/**
+ * ¿Esta tablet puede sacar comandas de cocina? Se consulta ANTES de reclamar
+ * una comanda web: si la única impresora de cocina es Bluetooth vinculada a
+ * otra tablet, esta no debe reclamarla (la dejaría sin imprimir en ningún lado).
+ * Navegador con WebUSB → sí (la comanda sale por la térmica USB local).
+ */
+export async function canPrintKitchenHere(printers: PrinterRecord[]): Promise<boolean> {
+  if (!(await isNativePlatform())) {
+    try {
+      const usb = await import("./printer-usb");
+      if (usb.isWebUsbAvailable()) return true;
+    } catch {
+      /* sin WebUSB: se evalúan las impresoras de la sucursal */
+    }
+  }
+  const { local } = await splitByDeviceReach(printers);
+  return local.some(
+    (p) => p.isActive && isPhysicalPrinter(p) && (matchesStations(p, ["KITCHEN", "BAR"]) || hasKitchenGroups(p)),
+  );
+}
+
 async function sendToPrinter(printer: PrinterRecord, payload: PrintPayload): Promise<void> {
   if (printer.connectionType === "BLUETOOTH") {
     const { sendRawBluetooth } = await import("./printer-bluetooth");
@@ -1669,23 +1728,19 @@ async function dispatchToStations(
   stations: PrinterStation[],
   payload: PrintPayload
 ): Promise<{ ok: number; failed: Array<{ name: string; error: string }> }> {
-  const targets = printers.filter((p) => {
-    if (!p.isActive) return false;
-    if (!isPhysicalPrinter(p)) return false;
-    // Match por stations[] tiene prioridad cuando está definido (KDS
-    // multi-estación); si no, fallback al `type` single.
-    if (Array.isArray(p.stations) && p.stations.length > 0) {
-      return p.stations.some((s) => stations.includes(s as PrinterStation));
-    }
-    return stations.includes(p.type as PrinterStation);
-  });
+  const wanted = (p: PrinterRecord) => p.isActive && isPhysicalPrinter(p) && matchesStations(p, stations);
+  const { local, elsewhere } = await splitByDeviceReach(printers);
+  const targets = local.filter(wanted);
 
   if (targets.length === 0) {
+    const remote = elsewhere.filter(wanted);
     return {
       ok: 0,
       failed: [{
         name: "Impresoras",
-        error: `No hay impresoras ${stations.join("/")} activas configuradas`,
+        error: remote.length > 0
+          ? `${remote.map((p) => p.name).join(", ")}: Bluetooth vinculada a otra tablet; desde esta no se puede imprimir`
+          : `No hay impresoras ${stations.join("/")} activas configuradas`,
       }],
     };
   }
@@ -1842,6 +1897,10 @@ export async function printKitchenTickets(
     if (usbAgg) return usbAgg;
   }
 
+  // Ruteo por Printer Groups: solo impresoras que ESTA tablet alcanza (las BT
+  // vinculadas a otra tablet quedan fuera). dispatchToStations filtra solo.
+  const { local: reachable } = await splitByDeviceReach(printers);
+
   const itemsWithGroups = input.items.filter(
     (it) => Array.isArray(it.printerGroupIds) && it.printerGroupIds.length > 0,
   );
@@ -1872,7 +1931,7 @@ export async function printKitchenTickets(
 
     for (const item of input.items) {
       const groupIds = item.printerGroupIds ?? [];
-      for (const printer of printers) {
+      for (const printer of reachable) {
         if (
           !printer.isActive ||
           !isPhysicalPrinter(printer)
@@ -1924,7 +1983,7 @@ export async function printKitchenTickets(
 
     // Resolver printers de cada group para este item, deduplicados.
     const seen = new Set<string>();
-    for (const printer of printers) {
+    for (const printer of reachable) {
       if (!printer.isActive) continue;
       if (!isPhysicalPrinter(printer)) continue;
       // El PrinterRecord debe traer una referencia a sus groups
@@ -1954,7 +2013,7 @@ export async function printKitchenTickets(
 
   await Promise.all(
     Array.from(itemsByPrinter.entries()).map(async ([printerId, items]) => {
-      const printer = printers.find((p) => p.id === printerId);
+      const printer = reachable.find((p) => p.id === printerId);
       if (!printer) return;
       const payloads = buildKitchenPayloads(input, items);
       try {

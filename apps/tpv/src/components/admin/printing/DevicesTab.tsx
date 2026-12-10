@@ -17,7 +17,7 @@ import WebUsbPrinterCard from "./WebUsbPrinterCard";
 import { isWebUsbAvailable, hasUsablePairedPrinter, pairUsbPrinter } from "@/lib/printer-usb";
 import {
   isAndroidBluetoothAvailable, listPairedBluetoothPrinters, openBluetoothSettings,
-  discoverPrinters, pairPrinter, normalizeBluetoothAddress, type PairedBluetoothPrinter,
+  discoverPrinters, pairPrinter, normalizeBluetoothAddress, rememberBluetoothPrinter, type PairedBluetoothPrinter,
 } from "@/lib/printer-bluetooth";
 
 interface Printer {
@@ -176,6 +176,9 @@ export default function DevicesTab() {
         await api.post("/api/printers", payload, { timeout: 20000 });
         toast.success("Dispositivo creado", { id: tid });
       }
+      // Esta tablet es la dueña de la impresora BT: la sigue usando (y mostrando
+      // sus errores) aunque Android tarde en reportarla como vinculada.
+      if (!form.isKDS && form.connectionType === "BLUETOOTH") rememberBluetoothPrinter(form.bluetoothAddress);
       setIsFormOpen(false);
       setEditingId(null);
       setForm(EMPTY_FORM);
@@ -266,11 +269,15 @@ export default function DevicesTab() {
 
   useEffect(() => {
     if (!isFormOpen || form.isKDS || form.connectionType !== "BLUETOOTH" || !bluetoothAvailable) return;
-    setNearby([]);
-    void showPaired();
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      setNearby([]);
+      void showPaired();
+    });
     const refresh = () => { if (!document.hidden) void showPaired(); };
     document.addEventListener("visibilitychange", refresh);
-    return () => document.removeEventListener("visibilitychange", refresh);
+    return () => { cancelled = true; document.removeEventListener("visibilitychange", refresh); };
   }, [isFormOpen, form.isKDS, form.connectionType, bluetoothAvailable]);
 
   const bluetoothAction = async (device?: PairedBluetoothPrinter) => {

@@ -7,7 +7,7 @@ import { printTestTicket } from "@/lib/printer-tcp";
 jest.mock("@/lib/api", () => ({ __esModule: true, default: { get: jest.fn(), post: jest.fn() } }));
 jest.mock("@/lib/printer-bluetooth", () => ({
   isAndroidBluetoothAvailable: jest.fn().mockReturnValue(true),
-  discoverPrinters: jest.fn(), pairPrinter: jest.fn(), listPairedBluetoothPrinters: jest.fn(), openBluetoothSettings: jest.fn(),
+  discoverPrinters: jest.fn(), pairPrinter: jest.fn(), listPairedBluetoothPrinters: jest.fn(), openBluetoothSettings: jest.fn(), rememberBluetoothPrinter: jest.fn(),
   normalizeBluetoothAddress: (value: string) => {
     if (!value) throw new Error("Selecciona una impresora Bluetooth vinculada en Android.");
     return value;
@@ -32,7 +32,7 @@ test("Android setup selects a paired printer, saves its address and sends a test
   fireEvent.click(screen.getByRole("button", { name: /Nueva Impresora/i }));
   fireEvent.change(screen.getByPlaceholderText("Ej. Comandas Cocina"), { target: { value: "Caja Bluetooth" } });
   fireEvent.change(screen.getByLabelText("Conexión"), { target: { value: "BLUETOOTH" } });
-  expect(listPairedBluetoothPrinters).toHaveBeenCalled();
+  await waitFor(() => expect(listPairedBluetoothPrinters).toHaveBeenCalled());
   await screen.findByRole("option", { name: /POS-58/ });
   fireEvent.change(screen.getByLabelText("Impresora vinculada"), { target: { value: address } });
   jest.mocked(api.get).mockResolvedValue({ data: [{ id: "bt", name: "Caja Bluetooth", type: "CASHIER", connectionType: "BLUETOOTH", bluetoothAddress: address, ip: null, stations: [] }] });

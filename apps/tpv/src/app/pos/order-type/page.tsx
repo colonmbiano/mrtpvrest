@@ -24,6 +24,7 @@ import {
 import {
   printCustomerReceipt,
   printKitchenTickets,
+  canPrintKitchenHere,
   comboKitchenDetail,
   type TicketItem,
 } from "@/lib/printer-tcp";
@@ -251,6 +252,14 @@ export default function OrderTypePage() {
       if (src && !ONLINE_SOURCES.has(src)) return;
       if (printedWebOrders.current.has(key)) return;
       printedWebOrders.current.add(key);
+      // true solo si ESTA tablet ganó el reclamo: si luego falla la impresión
+      // hay que liberarlo para que el reintento (o la otra caja) la mande.
+      let claimedHere = false;
+      const releaseClaim = () => {
+        if (!claimedHere) return;
+        claimedHere = false;
+        api.post(`/api/orders/${id}/release-kitchen-print`, roundId ? { roundId } : undefined).catch(() => {});
+      };
       try {
         let full: any = null;
         try {
@@ -278,6 +287,16 @@ export default function OrderTypePage() {
           (full.items || []).filter((it: any) => !roundId || it.roundId === roundId),
         );
         if (items.length === 0) { printedWebOrders.current.delete(key); return; }
+        const folio = full.orderNumber ? `#${full.orderNumber}` : "";
+        const what = roundId ? `Ronda QR de la cuenta ${folio}` : `Pedido web ${folio}`;
+        // Sin impresora de cocina alcanzable desde esta tablet (p.ej. la de
+        // cocina es Bluetooth vinculada a otra): NO reclamar, para que la
+        // imprima la tablet que sí puede. Fuera del dedupe por si cambia.
+        if (!(await canPrintKitchenHere(printers))) {
+          printedWebOrders.current.delete(key);
+          toast.info(`${what} recibido — lo imprime la tablet con la impresora de cocina`);
+          return;
+        }
         // IMPRIME-UNA-VEZ (server-side): si hay varias tablets con la caja
         // abierta, solo la primera que reclama imprime; las demás reciben
         // claimed:false y se saltan. Fail-open: si el reclamo falla por red,
@@ -286,11 +305,10 @@ export default function OrderTypePage() {
         try {
           const claim = await api.post(`/api/orders/${id}/claim-kitchen-print`, roundId ? { roundId } : undefined);
           mayPrint = claim?.data?.claimed !== false;
+          claimedHere = claim?.data?.claimed === true;
         } catch {
           mayPrint = true;
         }
-        const folio = full.orderNumber ? `#${full.orderNumber}` : "";
-        const what = roundId ? `Ronda QR de la cuenta ${folio}` : `Pedido web ${folio}`;
         if (!mayPrint) {
           toast.info(`${what} lo imprime otra caja`);
           return; // otra pantalla se encarga; el id queda marcado, no se reintenta aquí
@@ -312,10 +330,12 @@ export default function OrderTypePage() {
           fetchOpenOrders();
         } else {
           printedWebOrders.current.delete(key);
+          releaseClaim();
           toast.warning(`${what} recibido — no se pudo imprimir, revisa la impresora`);
         }
       } catch {
         printedWebOrders.current.delete(key);
+        releaseClaim();
       }
     };
   }, [printers, kitchenConfig, fetchOpenOrders]);

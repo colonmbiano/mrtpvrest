@@ -11,7 +11,8 @@ const send = jest.fn().mockResolvedValue(undefined);
 const disconnect = jest.fn().mockResolvedValue({ client: 7 });
 
 const sendRawBluetooth = jest.fn().mockResolvedValue(undefined);
-jest.mock("../printer-bluetooth", () => ({ sendRawBluetooth }));
+const isBluetoothPrinterUsableHere = jest.fn().mockResolvedValue(true);
+jest.mock("../printer-bluetooth", () => ({ sendRawBluetooth, isBluetoothPrinterUsableHere }));
 
 jest.mock("capacitor-tcp-socket", () => ({
   TcpSocket: { connect, send, disconnect },
@@ -34,6 +35,7 @@ import {
   sanitizeIp,
   sendRawTcp,
   printTestTicket,
+  canPrintKitchenHere,
   buildShiftCloseTicket,
   CMD,
   payloadToBytes,
@@ -47,6 +49,7 @@ beforeEach(() => {
   send.mockClear();
   disconnect.mockClear();
   sendRawBluetooth.mockClear();
+  isBluetoothPrinterUsableHere.mockReset().mockResolvedValue(true);
 });
 
 const CASHIER: PrinterRecord = {
@@ -979,5 +982,52 @@ describe("Bluetooth Android routing", () => {
     expect(result.failed).toEqual([{ name: "Caja Bluetooth", error: "Enciende Bluetooth" }]);
     expect(sendRawBluetooth).toHaveBeenCalledTimes(1);
     expect(connect).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Bluetooth printers paired to another tablet", () => {
+  const btKitchen: PrinterRecord = {
+    ...CASHIER, id: "bt-k", name: "Cocina BT", type: "KITCHEN", ip: null,
+    connectionType: "BLUETOOTH", bluetoothAddress: "AA:BB:CC:DD:EE:01",
+  };
+  const lanKitchen: PrinterRecord = { ...CASHIER, id: "lan-k", name: "Cocina LAN", type: "KITCHEN" };
+  const kitchenInput = {
+    orderNumber: "7", orderType: "DINE_IN", tableNumber: "2",
+    items: [{ name: "Taco", quantity: 1, price: 25 }],
+  };
+
+  it("skips them and keeps printing to reachable printers", async () => {
+    isBluetoothPrinterUsableHere.mockResolvedValue(false);
+    const result = await printKitchenTickets([btKitchen, lanKitchen], kitchenInput);
+    expect(result).toEqual({ ok: 1, failed: [] });
+    expect(sendRawBluetooth).not.toHaveBeenCalled();
+    expect(connect).toHaveBeenCalledTimes(1);
+  });
+
+  it("explains that the only matching printer belongs to another tablet", async () => {
+    isBluetoothPrinterUsableHere.mockResolvedValue(false);
+    const result = await printKitchenTickets([btKitchen], kitchenInput);
+    expect(result.ok).toBe(0);
+    expect(result.failed[0]!.error).toMatch(/Cocina BT.*otra tablet/);
+    expect(sendRawBluetooth).not.toHaveBeenCalled();
+  });
+
+  it("does not route group items to them", async () => {
+    isBluetoothPrinterUsableHere.mockResolvedValue(false);
+    const result = await printKitchenTickets(
+      [{ ...btKitchen, printerGroupIds: ["g1"] }, { ...lanKitchen, printerGroupIds: ["g1"] }],
+      { ...kitchenInput, items: [{ name: "Taco", quantity: 1, price: 25, printerGroupIds: ["g1"] }] },
+    );
+    expect(result.ok).toBe(1);
+    expect(sendRawBluetooth).not.toHaveBeenCalled();
+  });
+
+  it("canPrintKitchenHere reflects whether this tablet reaches a kitchen printer", async () => {
+    isBluetoothPrinterUsableHere.mockResolvedValue(false);
+    await expect(canPrintKitchenHere([btKitchen])).resolves.toBe(false);
+    await expect(canPrintKitchenHere([btKitchen, lanKitchen])).resolves.toBe(true);
+    await expect(canPrintKitchenHere([CASHIER])).resolves.toBe(false);
+    isBluetoothPrinterUsableHere.mockResolvedValue(true);
+    await expect(canPrintKitchenHere([btKitchen])).resolves.toBe(true);
   });
 });
