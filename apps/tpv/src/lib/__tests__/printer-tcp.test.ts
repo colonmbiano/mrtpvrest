@@ -10,6 +10,9 @@ const connect = jest.fn().mockResolvedValue({ client: 7 });
 const send = jest.fn().mockResolvedValue(undefined);
 const disconnect = jest.fn().mockResolvedValue({ client: 7 });
 
+const sendRawBluetooth = jest.fn().mockResolvedValue(undefined);
+jest.mock("../printer-bluetooth", () => ({ sendRawBluetooth }));
+
 jest.mock("capacitor-tcp-socket", () => ({
   TcpSocket: { connect, send, disconnect },
 }));
@@ -30,6 +33,7 @@ import {
   isValidIPv4,
   sanitizeIp,
   sendRawTcp,
+  printTestTicket,
   buildShiftCloseTicket,
   CMD,
   payloadToBytes,
@@ -42,6 +46,7 @@ beforeEach(() => {
   connect.mockClear();
   send.mockClear();
   disconnect.mockClear();
+  sendRawBluetooth.mockClear();
 });
 
 const CASHIER: PrinterRecord = {
@@ -928,5 +933,51 @@ describe("buildShiftCloseTicket", () => {
     });
     expect(t).toContain("Pedido");
     expect(t).not.toContain("#null");
+  });
+});
+
+describe("Bluetooth Android routing", () => {
+  const bluetooth: PrinterRecord = { ...CASHIER, id: "bt", name: "Caja Bluetooth", ip: null, connectionType: "BLUETOOTH", bluetoothAddress: "AA:BB:CC:DD:EE:FF" };
+  it("sends receipts over Bluetooth without attempting TCP", async () => {
+    const result = await printCustomerReceipt([bluetooth], baseReceipt);
+    expect(result).toEqual({ ok: 1, failed: [] });
+    expect(sendRawBluetooth).toHaveBeenCalledWith(bluetooth.bluetoothAddress, expect.any(Uint8Array));
+    expect(connect).not.toHaveBeenCalled();
+  });
+  it("sends a Bluetooth test ticket without USB or an IP", async () => {
+    await printTestTicket({ ip: "", connectionType: "BLUETOOTH", bluetoothAddress: bluetooth.bluetoothAddress }, "CASHIER");
+    expect(sendRawBluetooth).toHaveBeenCalledTimes(1);
+    expect(connect).not.toHaveBeenCalled();
+  });
+  it("routes kitchen items by printer group over Bluetooth", async () => {
+    const result = await printKitchenTickets([{ ...bluetooth, type: "KITCHEN", printerGroupIds: ["g1"] }], {
+      orderNumber: "1", orderType: "DINE_IN", tableNumber: "1",
+      items: [{ name: "Taco", quantity: 1, price: 25, printerGroupIds: ["g1"] }],
+    });
+    expect(result.ok).toBe(1);
+    expect(sendRawBluetooth).toHaveBeenCalledTimes(1);
+    expect(connect).not.toHaveBeenCalled();
+  });
+  it("preserves separate tickets for assigned kitchen groups", async () => {
+    const result = await printKitchenTickets([{ ...bluetooth, type: "KITCHEN", printerGroupIds: ["g1"], printerGroupRefs: [{ id: "g1", name: "Cocina" }] }], {
+      orderNumber: "1", orderType: "DINE_IN", tableNumber: "1",
+      config: { separateByGroup: true },
+      items: [{ name: "Taco", quantity: 1, price: 25, printerGroupIds: ["g1"] }],
+    });
+    expect(result.ok).toBe(1);
+    expect(sendRawBluetooth).toHaveBeenCalledTimes(1);
+  });
+  it("does not send to inactive Bluetooth printers", async () => {
+    const result = await printCustomerReceipt([{ ...bluetooth, isActive: false }], baseReceipt);
+    expect(result.ok).toBe(0);
+    expect(sendRawBluetooth).not.toHaveBeenCalled();
+  });
+  it("reports an unavailable Bluetooth printer while still sending to working TCP printers", async () => {
+    sendRawBluetooth.mockRejectedValueOnce(new Error("Enciende Bluetooth"));
+    const result = await printCustomerReceipt([bluetooth, CASHIER], baseReceipt);
+    expect(result.ok).toBe(1);
+    expect(result.failed).toEqual([{ name: "Caja Bluetooth", error: "Enciende Bluetooth" }]);
+    expect(sendRawBluetooth).toHaveBeenCalledTimes(1);
+    expect(connect).toHaveBeenCalledTimes(1);
   });
 });

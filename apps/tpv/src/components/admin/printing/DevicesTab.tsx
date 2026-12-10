@@ -15,6 +15,10 @@ import { printTestTicket, isValidIPv4, type PrinterStation } from "@/lib/printer
 import { formatDisplayName } from "@/lib/formatDisplayName";
 import WebUsbPrinterCard from "./WebUsbPrinterCard";
 import { isWebUsbAvailable, hasUsablePairedPrinter, pairUsbPrinter } from "@/lib/printer-usb";
+import {
+  isAndroidBluetoothAvailable, listPairedBluetoothPrinters, openBluetoothSettings,
+  discoverPrinters, pairPrinter, normalizeBluetoothAddress, type PairedBluetoothPrinter,
+} from "@/lib/printer-bluetooth";
 
 interface Printer {
   id: string;
@@ -26,6 +30,7 @@ interface Printer {
   isVirtual?: boolean;
   stations?: string[];
   supportsCashDrawer?: boolean;
+  bluetoothAddress?: string | null;
 }
 
 interface FormState {
@@ -38,6 +43,7 @@ interface FormState {
   type: string;
   stations: string[];
   supportsCashDrawer: boolean;
+  bluetoothAddress: string;
 }
 
 const STATIONS: Array<{ code: string; label: string }> = [
@@ -56,6 +62,7 @@ const EMPTY_FORM: FormState = {
   type: "CASHIER",
   stations: STATIONS.map((s) => s.code),
   supportsCashDrawer: false,
+  bluetoothAddress: "",
 };
 
 const isKdsPrinter = (p: Printer) => Boolean(p.isVirtual) || p.ip === "0.0.0.0" || (p.stations?.length ?? 0) > 0;
@@ -74,6 +81,10 @@ export default function DevicesTab() {
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [testingId, setTestingId] = useState<string | null>(null);
+  const [bluetoothAvailable, setBluetoothAvailable] = useState(false);
+  const [paired, setPaired] = useState<PairedBluetoothPrinter[]>([]);
+  const [listingPaired, setListingPaired] = useState(false);
+  const [pairedMessage, setPairedMessage] = useState("");
 
   const fetchPrinters = async () => {
     setLoading(true);
@@ -89,7 +100,9 @@ export default function DevicesTab() {
 
   useEffect(() => {
     let cancelled = false;
-    queueMicrotask(() => { if (!cancelled) fetchPrinters(); });
+    queueMicrotask(() => {
+      if (!cancelled) { fetchPrinters(); setBluetoothAvailable(isAndroidBluetoothAvailable()); }
+    });
     return () => { cancelled = true; };
   }, []);
 
@@ -112,6 +125,7 @@ export default function DevicesTab() {
       type: p.type || (kds ? "KITCHEN" : "CASHIER"),
       stations: p.stations && p.stations.length > 0 ? p.stations : STATIONS.map((s) => s.code),
       supportsCashDrawer: Boolean(p.supportsCashDrawer),
+      bluetoothAddress: p.bluetoothAddress || "",
     });
     setIsFormOpen(true);
   };
@@ -123,9 +137,14 @@ export default function DevicesTab() {
     // pero si trae algo —o si es impresora NETWORK— debe ser IPv4 válida.
     const ip = sanitizeIpInput(form.ip);
     const ipRequired = !form.isKDS && form.connectionType === "NETWORK";
-    if ((ipRequired || ip.length > 0) && !isValidIPv4(ip)) {
+    if ((ipRequired || (form.isKDS && ip.length > 0)) && !isValidIPv4(ip)) {
       toast.error("IP inválida: usa solo números y puntos, ej. 192.168.1.84 (sin espacios ni letras)");
       return;
+    }
+    if (!form.isKDS && form.connectionType === "BLUETOOTH") {
+      if (!bluetoothAvailable) { toast.error("Actualiza la app Android del TPV para configurar Bluetooth."); return; }
+      try { normalizeBluetoothAddress(form.bluetoothAddress); }
+      catch (error) { toast.error((error as Error).message); return; }
     }
     setSaving(true);
     const tid = toast.loading(editingId ? "Actualizando dispositivo…" : "Guardando dispositivo…");
@@ -147,6 +166,7 @@ export default function DevicesTab() {
             type: form.type,
             stations: [],
             supportsCashDrawer: form.type === "CASHIER" ? form.supportsCashDrawer : false,
+            bluetoothAddress: form.connectionType === "BLUETOOTH" ? normalizeBluetoothAddress(form.bluetoothAddress) : null,
           };
 
       if (editingId) {
@@ -214,18 +234,14 @@ export default function DevicesTab() {
       }
       return;
     }
-    if (p.connectionType !== "NETWORK") {
-      toast.error(`Conexión ${p.connectionType} no soportada todavía`);
-      return;
-    }
-    if (!p.ip) {
+    if (p.connectionType === "NETWORK" && !p.ip) {
       toast.error("Dispositivo NETWORK sin IP configurada");
       return;
     }
     setTestingId(p.id);
     toast.success("Enviando impresión de prueba...");
     try {
-      await printTestTicket({ ip: p.ip, port: p.port }, (p.type as PrinterStation) || "KITCHEN");
+      await printTestTicket({ ip: p.ip || "", port: p.port, connectionType: p.connectionType, bluetoothAddress: p.bluetoothAddress }, (p.type as PrinterStation) || "KITCHEN");
       toast.success("Prueba enviada correctamente");
     } catch (err) {
       const e = err as { message?: string };
@@ -233,6 +249,47 @@ export default function DevicesTab() {
     } finally {
       setTestingId(null);
     }
+  };
+
+  const [nearby, setNearby] = useState<PairedBluetoothPrinter[]>([]);
+  const [busyBT, setBusyBT] = useState(false);
+  const showPaired = async () => {
+    setListingPaired(true);
+    try {
+      const devices = await listPairedBluetoothPrinters();
+      setPaired(devices);
+      setNearby(old => old.filter(d => !devices.some(p => p.address === d.address)));
+      setPairedMessage(devices.length ? "Elige un dispositivo vinculado." : "Sin equipos vinculados. Activa el modo de vinculación y pulsa Buscar cercanas.");
+    } catch (error) { setPaired([]); setPairedMessage((error as Error).message); }
+    finally { setListingPaired(false); }
+  };
+
+  useEffect(() => {
+    if (!isFormOpen || form.isKDS || form.connectionType !== "BLUETOOTH" || !bluetoothAvailable) return;
+    setNearby([]);
+    void showPaired();
+    const refresh = () => { if (!document.hidden) void showPaired(); };
+    document.addEventListener("visibilitychange", refresh);
+    return () => document.removeEventListener("visibilitychange", refresh);
+  }, [isFormOpen, form.isKDS, form.connectionType, bluetoothAvailable]);
+
+  const bluetoothAction = async (device?: PairedBluetoothPrinter) => {
+    setBusyBT(true);
+    setPairedMessage(device ? "Confirma la vinculación en Android." : "Buscando hasta 18 segundos…");
+    try {
+      if (device) {
+        await pairPrinter(device.address);
+        await showPaired();
+        setForm(f => ({ ...f, bluetoothAddress: device.address, name: f.name || device.name }));
+      } else {
+        setNearby([]);
+        const results = await discoverPrinters();
+        setNearby(results);
+        setPairedMessage(results.length ? "Elige tu impresora por nombre y dirección." : "Sin equipos nuevos. Revisa las vinculadas o activa el modo de vinculación de la impresora.");
+      }
+    } catch (e) {
+      setPairedMessage((e as {code?:string}).code === "UNIMPLEMENTED" ? "Actualiza el APK para buscar o usa los ajustes Bluetooth." : (e as Error).message);
+    } finally { setBusyBT(false); }
   };
 
   const toggleStation = (code: string) => {
@@ -302,7 +359,7 @@ export default function DevicesTab() {
                     ) : p.connectionType === "USB" ? (
                       <><Usb size={14} className="text-zinc-600" /><span>USB Local</span></>
                     ) : (
-                      <><Bluetooth size={14} className="text-zinc-600" /><span>Bluetooth</span></>
+                      <><Bluetooth size={14} className="text-zinc-600" /><span>Bluetooth · {p.bluetoothAddress || "Sin vincular"}</span></>
                     )}
                   </div>
                 </div>
@@ -315,10 +372,10 @@ export default function DevicesTab() {
                     {testingId === p.id ? "Conectando..." : kds && (!p.ip || p.ip === "0.0.0.0") ? "KDS por socket" : "Test de Impresión"}
                   </button>
                   <div className="flex gap-2">
-                    <button onClick={() => openEdit(p)} className="flex-1 h-12 bg-zinc-900 hover:bg-zinc-800 text-zinc-400 rounded-xl flex items-center justify-center transition-all">
+                    <button aria-label={`Editar ${p.name}`} onClick={() => openEdit(p)} className="flex-1 h-12 bg-zinc-900 hover:bg-zinc-800 text-zinc-400 rounded-xl flex items-center justify-center transition-all">
                       <Edit3 size={18} />
                     </button>
-                    <button onClick={() => handleDelete(p.id)} className="flex-1 h-12 bg-red-500/5 hover:bg-red-500/10 text-red-500/50 hover:text-red-500 rounded-xl flex items-center justify-center transition-all">
+                    <button aria-label={`Eliminar ${p.name}`} onClick={() => handleDelete(p.id)} className="flex-1 h-12 bg-red-500/5 hover:bg-red-500/10 text-red-500/50 hover:text-red-500 rounded-xl flex items-center justify-center transition-all">
                       <Trash2 size={18} />
                     </button>
                   </div>
@@ -365,8 +422,8 @@ export default function DevicesTab() {
             {!form.isKDS && (
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1.5">
-                  <label className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider ml-1">Rol</label>
-                  <select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })}
+                  <label htmlFor="printer-role" className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider ml-1">Rol</label>
+                  <select id="printer-role" value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })}
                     className="w-full h-14 bg-[var(--surface-1)] border border-white/5 rounded-2xl px-5 text-white font-bold focus:outline-none focus:border-[var(--brand)] appearance-none">
                     <option value="CASHIER">Caja / Recibos</option>
                     <option value="KITCHEN">Cocina</option>
@@ -376,14 +433,35 @@ export default function DevicesTab() {
                   </select>
                 </div>
                 <div className="space-y-1.5">
-                  <label className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider ml-1">Conexión</label>
-                  <select value={form.connectionType} onChange={(e) => setForm({ ...form, connectionType: e.target.value as FormState["connectionType"] })}
+                  <label htmlFor="printer-connection" className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider ml-1">Conexión</label>
+                  <select id="printer-connection" value={form.connectionType} onChange={(e) => setForm({ ...form, connectionType: e.target.value as FormState["connectionType"] })}
                     className="w-full h-14 bg-[var(--surface-1)] border border-white/5 rounded-2xl px-5 text-white font-bold focus:outline-none focus:border-[var(--brand)] appearance-none">
                     <option value="NETWORK">Ethernet / WiFi</option>
                     <option value="USB">USB Local</option>
-                    <option value="BLUETOOTH">Bluetooth</option>
+                    <option value="BLUETOOTH">Bluetooth · app Android</option>
                   </select>
                 </div>
+              </div>
+            )}
+
+            {!form.isKDS && form.connectionType === "BLUETOOTH" && (
+              <div className="space-y-3">
+                <p className="text-sm">Enciende tu impresora. Admite impresoras ESC/POS con Bluetooth clásico (SPP).</p>
+                {!bluetoothAvailable && <p role="status">Abre el TPV en la app Android actualizada. El navegador no admite esta conexión.</p>}
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className="rounded-xl bg-orange-500 p-3 text-black" disabled={!bluetoothAvailable || busyBT || listingPaired} onClick={() => bluetoothAction()}>Buscar cercanas</button>
+                  <button type="button" disabled={!bluetoothAvailable || busyBT} className="rounded-xl border border-white/10 p-3 disabled:opacity-50" onClick={() => openBluetoothSettings().catch(error => toast.error(error.message))}>Abrir ajustes Bluetooth</button>
+                  <button type="button" disabled={!bluetoothAvailable || listingPaired || busyBT} className="rounded-xl border border-white/10 p-3 disabled:opacity-50" onClick={showPaired}>{listingPaired ? "Consultando…" : "Mostrar vinculadas"}</button>
+                </div>
+                {nearby.map(d => <button key={d.address} type="button" disabled={busyBT || d.bleOnly} className="block rounded-xl border p-3" onClick={() => bluetoothAction(d)}>{d.bleOnly ? "Solo BLE · incompatible" : "Vincular"} · {d.name} · {d.address}</button>)}
+                <label htmlFor="bluetooth-printer" className="block text-sm">Impresora vinculada</label>
+                <select id="bluetooth-printer" value={form.bluetoothAddress} disabled={!bluetoothAvailable} onChange={e => setForm({ ...form, bluetoothAddress: e.target.value })} className="w-full h-14 bg-[var(--surface-1)] border border-white/10 rounded-2xl px-4 text-white" required>
+                  <option value="">Selecciona tu impresora</option>
+                  {form.bluetoothAddress && !paired.some(p => p.address === form.bluetoothAddress) && <option value={form.bluetoothAddress}>{form.bluetoothAddress} (guardada)</option>}
+                  {paired.map(p => <option key={p.address} disabled={p.bleOnly} value={p.address}>{p.bleOnly ? "Solo BLE · incompatible · " : ""}{p.name} · {p.address}</option>)}
+                </select>
+                {pairedMessage && <p role="status" className="text-sm">{pairedMessage}</p>}
+                <p className="text-sm">Guarda la configuración y envía un ticket de prueba. La impresora debe estar libre en otros equipos.</p>
               </div>
             )}
 
@@ -444,10 +522,10 @@ export default function DevicesTab() {
             )}
 
             <div className="flex gap-3 pt-2">
-              <button type="button" onClick={() => setIsFormOpen(false)} disabled={saving} className="flex-1 h-14 rounded-2xl bg-zinc-900 text-zinc-400 font-bold hover:text-white disabled:opacity-40">
+              <button type="button" onClick={() => setIsFormOpen(false)} disabled={saving || busyBT} className="flex-1 h-14 rounded-2xl bg-zinc-900 text-zinc-400 font-bold hover:text-white disabled:opacity-40">
                 Cancelar
               </button>
-              <button type="submit" disabled={saving} className="flex-[2] h-14 rounded-2xl bg-iris-500 text-iris-fg font-black uppercase tracking-widest text-xs active:scale-95 transition-transform disabled:opacity-60 flex items-center justify-center gap-2">
+              <button type="submit" disabled={saving || busyBT || (!form.isKDS && form.connectionType === "BLUETOOTH" && (!bluetoothAvailable || listingPaired || !paired.some(d => !d.bleOnly && d.address === form.bluetoothAddress)))} className="flex-[2] h-14 rounded-2xl bg-iris-500 text-iris-fg font-black uppercase tracking-widest text-xs active:scale-95 transition-transform disabled:opacity-60 flex items-center justify-center gap-2">
                 {saving ? "Guardando…" : editingId ? "Guardar cambios" : "Guardar"}
               </button>
             </div>

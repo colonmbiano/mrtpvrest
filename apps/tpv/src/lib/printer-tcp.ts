@@ -465,8 +465,15 @@ export async function sendRawTcp(target: PrintTarget, payload: PrintPayload): Pr
  * Imprime un ticket de prueba en la estación dada.
  * Es la función que dispara el botón "Test de Impresión" del admin.
  */
-export async function printTestTicket(target: PrintTarget, station: PrinterStation): Promise<void> {
+export async function printTestTicket(
+  target: PrintTarget & { connectionType?: string; bluetoothAddress?: string | null },
+  station: PrinterStation,
+): Promise<void> {
   const payload = buildTestTicket(station);
+  if (target.connectionType === "BLUETOOTH") {
+    const { sendRawBluetooth } = await import("./printer-bluetooth");
+    return sendRawBluetooth(target.bluetoothAddress, payloadToBytes(payload));
+  }
   // Chrome/Edge (WebUSB): prueba contra la térmica USB local. Lanza en error
   // para que el botón "Test de impresión" del admin muestre el motivo.
   const usbRes = await tryBrowserUsb(payload);
@@ -486,6 +493,7 @@ export interface PrinterRecord {
   ip: string | null;
   port: number | null;
   connectionType: "USB" | "NETWORK" | "BLUETOOTH" | string;
+  bluetoothAddress?: string | null;
   isActive: boolean;
   isVirtual?: boolean;
   // Estaciones que cubre. Cuando vacío, se usa solo `type` como
@@ -1636,6 +1644,21 @@ export function buildShiftCloseTicket(input: ShiftCloseTicketInput): string {
 
 // ── Orquestadores: enviar a impresoras de la sucursal ────────────────────
 
+function isPhysicalPrinter(p: PrinterRecord): boolean {
+  if (p.connectionType === "BLUETOOTH") {
+    return !p.isVirtual && Boolean(p.bluetoothAddress?.trim());
+  }
+  return p.connectionType === "NETWORK" && Boolean(p.ip) && p.ip !== "0.0.0.0";
+}
+
+async function sendToPrinter(printer: PrinterRecord, payload: PrintPayload): Promise<void> {
+  if (printer.connectionType === "BLUETOOTH") {
+    const { sendRawBluetooth } = await import("./printer-bluetooth");
+    return sendRawBluetooth(printer.bluetoothAddress, payloadToBytes(payload));
+  }
+  return sendRawTcp({ ip: printer.ip || "", port: printer.port }, payload);
+}
+
 /**
  * Envía un payload a TODAS las impresoras activas de los tipos dados.
  * Las fallas individuales NO abortan el resto — cada impresora es
@@ -1648,8 +1671,7 @@ async function dispatchToStations(
 ): Promise<{ ok: number; failed: Array<{ name: string; error: string }> }> {
   const targets = printers.filter((p) => {
     if (!p.isActive) return false;
-    if (p.connectionType !== "NETWORK") return false;
-    if (!p.ip || p.ip === "0.0.0.0") return false;
+    if (!isPhysicalPrinter(p)) return false;
     // Match por stations[] tiene prioridad cuando está definido (KDS
     // multi-estación); si no, fallback al `type` single.
     if (Array.isArray(p.stations) && p.stations.length > 0) {
@@ -1663,7 +1685,7 @@ async function dispatchToStations(
       ok: 0,
       failed: [{
         name: "Impresoras",
-        error: `No hay impresoras ${stations.join("/")} activas con IP configurada`,
+        error: `No hay impresoras ${stations.join("/")} activas configuradas`,
       }],
     };
   }
@@ -1673,11 +1695,11 @@ async function dispatchToStations(
   await Promise.all(
     targets.map(async (p) => {
       try {
-        await sendRawTcp({ ip: p.ip as string, port: p.port }, payload);
+        await sendToPrinter(p, payload);
         ok += 1;
       } catch (e) {
         const err = e as { message?: string };
-        failed.push({ name: p.name, error: err?.message || "fallo TCP" });
+        failed.push({ name: p.name, error: err?.message || "Fallo de impresión" });
       }
     })
   );
@@ -1853,9 +1875,7 @@ export async function printKitchenTickets(
       for (const printer of printers) {
         if (
           !printer.isActive ||
-          printer.connectionType !== "NETWORK" ||
-          !printer.ip ||
-          printer.ip === "0.0.0.0"
+          !isPhysicalPrinter(printer)
         ) {
           continue;
         }
@@ -1881,14 +1901,14 @@ export async function printKitchenTickets(
           const payloads = buildKitchenPayloads(input, items, { assignmentName });
           try {
             for (const payload of payloads) {
-              await sendRawTcp({ ip: printer.ip as string, port: printer.port }, payload);
+              await sendToPrinter(printer, payload);
             }
             okTotal += 1;
           } catch (e) {
             const err = e as { message?: string };
             failed.push({
               name: `${printer.name} - ${assignmentName}`,
-              error: err?.message || "fallo TCP",
+              error: err?.message || "Fallo de impresión",
             });
           }
         }),
@@ -1906,8 +1926,7 @@ export async function printKitchenTickets(
     const seen = new Set<string>();
     for (const printer of printers) {
       if (!printer.isActive) continue;
-      if (printer.connectionType !== "NETWORK") continue;
-      if (!printer.ip || printer.ip === "0.0.0.0") continue;
+      if (!isPhysicalPrinter(printer)) continue;
       // El PrinterRecord debe traer una referencia a sus groups
       // (printerGroups[].printerGroup.id) — si el caller no la
       // proveyó, este printer no participa del enrutamiento por groups.
@@ -1940,12 +1959,12 @@ export async function printKitchenTickets(
       const payloads = buildKitchenPayloads(input, items);
       try {
         for (const payload of payloads) {
-          await sendRawTcp({ ip: printer.ip as string, port: printer.port }, payload);
+          await sendToPrinter(printer, payload);
         }
         okTotal += 1;
       } catch (e) {
         const err = e as { message?: string };
-        failed.push({ name: printer.name, error: err?.message || "fallo TCP" });
+        failed.push({ name: printer.name, error: err?.message || "Fallo de impresión" });
       }
     }),
   );
