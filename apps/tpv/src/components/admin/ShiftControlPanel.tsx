@@ -85,7 +85,7 @@ export default function ShiftControlPanel({ shiftId, onChange }: Props) {
     finally { setBusy(null); }
   }
 
-  return <section className="space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--surf2)] p-4">
+  return <section className="min-w-0 space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--surf2)] p-4 break-words">
     <div className="flex items-center justify-between gap-2"><h3 className="font-bold">Revisión del cierre</h3>
       <button type="button" disabled={loading || busy !== null} onClick={() => void load()} className="text-sm underline disabled:opacity-50">Actualizar</button></div>
     {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
@@ -108,13 +108,13 @@ export default function ShiftControlPanel({ shiftId, onChange }: Props) {
     {review && review.driverReceipts.length === 0 && <p className="text-sm">Repartidores: sin entregas de efectivo pendientes de corte.</p>}
     {review?.warnings.map((w) => <p key={w.code} className="text-sm text-amber-400">{w.label}: {w.count}{w.amount != null ? ` · $${w.amount.toFixed(2)}` : ""}</p>)}
     {!!review?.unverifiedPayments.length && (
-      <div className="flex items-center justify-between gap-2 rounded-xl border border-sky-500/30 bg-sky-500/10 p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-500/30 bg-sky-500/10 p-3">
         <span className="text-xs font-bold text-sky-300">💳 ¿Tus transferencias SPEI o cobros Point caen en Mercado Pago?</span>
         <button
           type="button"
           disabled={busy !== null}
           onClick={() => void autoVerifyMercadoPago()}
-          className="shrink-0 rounded-lg border border-sky-400/40 bg-sky-500/20 px-3 py-1.5 text-xs font-bold text-sky-200 hover:bg-sky-500/30 disabled:opacity-50"
+          className="max-w-full rounded-lg border border-sky-400/40 bg-sky-500/20 px-3 py-1.5 text-xs font-bold text-sky-200 hover:bg-sky-500/30 disabled:opacity-50"
         >
           {busy === "mp-auto" ? "Verificando…" : "⚡ Auto-conciliar con Mercado Pago"}
         </button>
