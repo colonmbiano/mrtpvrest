@@ -1256,9 +1256,12 @@ export default function CashierLayout({ children }: { children: React.ReactNode 
       : false) || !!currentEmployee?.permissions?.includes("reopen_table");
 
   const handleCorrectPaymentMethod = useCallback(
-    async (o: { id: string }, method: string) => {
-      const reason = (await requestControlText("Motivo del cambio de método de pago (mínimo 5 caracteres):"))?.trim();
-      if (!reason || reason.length < 5) return;
+    async (o: { id: string }, method: string, reason: string) => {
+      reason = reason.trim();
+      if (reason.length < 5) {
+        toast.error("Escribe el motivo de la corrección (mínimo 5 caracteres)");
+        throw new Error("REASON_REQUIRED");
+      }
       try {
         const { data } = await api.put(
           `/api/orders/${o.id}/correct-payment-method`,
