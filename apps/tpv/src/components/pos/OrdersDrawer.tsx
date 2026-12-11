@@ -121,7 +121,7 @@ interface OrdersDrawerProps {
   canCorrectPaymentMethod?: boolean;
   /** Aplica el nuevo método al pedido ya cobrado. El caller llama al backend
    *  (PUT /orders/:id/correct-payment-method) y refresca el cache de cobrados. */
-  onCorrectPaymentMethod?: (order: DrawerOrder, method: string) => Promise<void>;
+  onCorrectPaymentMethod?: (order: DrawerOrder, method: string, reason: string) => Promise<void>;
   /** Solo modo "Cobradas": habilita REEMBOLSAR un ticket ya cobrado (total o
    *  parcial) cuando hubo un error de cobro. Mismo permiso que corregir el
    *  método (reopen_table / rol privilegiado). */
@@ -355,6 +355,9 @@ const OrdersDrawer: React.FC<OrdersDrawerProps> = ({
   // abierto, y el id que está guardando contra el backend (spinner).
   const [correctingId, setCorrectingId] = useState<string | null>(null);
   const [correctingSaveId, setCorrectingSaveId] = useState<string | null>(null);
+  const [correctionReason, setCorrectionReason] = useState("");
+  const [correctingMethod, setCorrectingMethod] = useState<string | null>(null);
+  const correctionInFlight = React.useRef(false);
   // Modo "Cobradas": id del ticket con el panel de reembolso abierto, el monto y
   // el motivo capturados, y el id que está procesando contra el backend.
   const [refundingId, setRefundingId] = useState<string | null>(null);
@@ -1146,6 +1149,8 @@ const OrdersDrawer: React.FC<OrdersDrawerProps> = ({
                               onClick={(e) => {
                                 e.stopPropagation();
                                 hapticMedium();
+                                if (correctionInFlight.current) return;
+                                setCorrectionReason("");
                                 setCorrectingId((cur) =>
                                   cur === order.id ? null : order.id,
                                 );
@@ -1349,6 +1354,19 @@ const OrdersDrawer: React.FC<OrdersDrawerProps> = ({
                               <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-white/40 mb-1.5 px-0.5">
                                 Cambiar método a…
                               </p>
+                              <textarea
+                                aria-label="Motivo de la corrección"
+                                placeholder="Motivo del cambio (mínimo 5 caracteres)"
+                                value={correctionReason}
+                                maxLength={500}
+                                rows={2}
+                                disabled={correctingSaveId !== null}
+                                onPointerDown={(e) => e.stopPropagation()}
+                                onClick={(e) => e.stopPropagation()}
+                                onChange={(e) => setCorrectionReason(e.target.value)}
+                                className="mb-2 w-full rounded-lg border border-white/20 bg-black/20 p-2 text-sm text-white placeholder:text-white/50"
+                              />
+                              <p className="mb-2 text-[11px] text-white/60">Escribe el motivo y elige el método correcto. No se realizará un nuevo cobro.</p>
                               <div className="flex items-stretch gap-2">
                                 {CORRECTION_METHODS.filter(
                                   (m) =>
@@ -1361,24 +1379,30 @@ const OrdersDrawer: React.FC<OrdersDrawerProps> = ({
                                     <button
                                       key={m.key}
                                       type="button"
-                                      disabled={busy}
+                                      disabled={correctingSaveId !== null || correctionReason.trim().length < 5}
                                       onPointerDown={(e) => e.stopPropagation()}
                                       onClick={async (e) => {
                                         e.stopPropagation();
                                         hapticMedium();
-                                        setCorrectingSaveId(order.id);
+                                        if (correctionInFlight.current || correctionReason.trim().length < 5) return;
+                                          correctionInFlight.current = true;
+                                          setCorrectingMethod(m.key);
+                                          setCorrectingSaveId(order.id);
                                         try {
-                                          await onCorrectPaymentMethod(order, m.key);
+                                          await onCorrectPaymentMethod(order, m.key, correctionReason.trim());
+                                            setCorrectionReason("");
                                           setCorrectingId(null);
                                         } catch {
                                           // El caller muestra el error (toast).
                                         } finally {
-                                          setCorrectingSaveId(null);
+                                          correctionInFlight.current = false;
+                                            setCorrectingMethod(null);
+                                            setCorrectingSaveId(null);
                                         }
                                       }}
                                       className="flex-1 h-9 rounded-lg bg-white/5 border border-white/10 text-white text-[11px] font-semibold flex items-center justify-center gap-1.5 active:scale-95 transition-transform disabled:opacity-40"
                                     >
-                                      {busy ? (
+                                      {busy && correctingMethod === m.key ? (
                                         <Loader2 size={14} className="animate-spin" />
                                       ) : (
                                         <Icon size={14} strokeWidth={2.5} />
