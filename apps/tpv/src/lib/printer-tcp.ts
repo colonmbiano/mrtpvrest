@@ -2001,8 +2001,28 @@ export async function printKitchenTickets(
     }
   }
 
-  // Si la resolución por groups no encontró targets, fallback legacy.
+  // Si la resolución por groups no encontró targets, revisamos primero si el
+  // grupo tenía impresoras asignadas pero están desactivadas: mostramos el
+  // motivo real en vez de caer al mensaje confuso "No hay impresoras KITCHEN/BAR".
   if (itemsByPrinter.size === 0) {
+    const requestedGroups = new Set(
+      input.items.flatMap((it) => it.printerGroupIds ?? []),
+    );
+    const inactiveMatching = printers.filter((p) => {
+      if (p.isActive || !isPhysicalPrinter(p)) return false;
+      const gids = (p as unknown as { printerGroupIds?: string[] }).printerGroupIds ?? [];
+      return gids.some((gid) => requestedGroups.has(gid));
+    });
+    if (inactiveMatching.length > 0) {
+      const names = inactiveMatching.map((p) => p.name).join(", ");
+      return {
+        ok: 0,
+        failed: [{
+          name: names,
+          error: `${names}: impresora desactivada — actívala en Impresoras → Dispositivos`,
+        }],
+      };
+    }
     const payload = buildKitchenTicket(input);
     return dispatchToStations(printers, ["KITCHEN", "BAR"], payload);
   }

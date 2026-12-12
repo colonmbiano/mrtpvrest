@@ -17,7 +17,16 @@ import api from "@/lib/api";
 import { Plus, Edit3, Trash2, Layers, Printer as PrinterIcon, Tag, ArrowRightLeft } from "lucide-react";
 import { formatDisplayName } from "@/lib/formatDisplayName";
 
-interface Printer { id: string; name: string; type: string; ip: string | null; categories?: string[] }
+interface Printer {
+  id: string;
+  name: string;
+  type: string;
+  ip: string | null;
+  connectionType?: string;
+  bluetoothAddress?: string | null;
+  isActive?: boolean;
+  categories?: string[];
+}
 interface Category { id: string; name: string }
 interface MemberRow { printerId: string; printer?: { name?: string } }
 interface CategoryLink { categoryId: string; category?: { name?: string } }
@@ -94,6 +103,10 @@ export default function RoutingTab() {
     setIsFormOpen(true);
   };
 
+  const notifyPrintersChanged = () => {
+    if (typeof window !== "undefined") window.dispatchEvent(new Event("printers-changed"));
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (saving) return;
@@ -107,6 +120,7 @@ export default function RoutingTab() {
       toast.success(editingId ? "Grupo actualizado" : "Grupo creado", { id: tid });
       setIsFormOpen(false); setEditingId(null); setForm(EMPTY_FORM);
       fetchAll();
+      notifyPrintersChanged();
     } catch (err: unknown) {
       const e = err as { response?: { data?: { error?: string } }; message?: string };
       toast.error("Error: " + (e.response?.data?.error || e.message || "fallo"), { id: tid });
@@ -122,6 +136,7 @@ export default function RoutingTab() {
       await api.delete(`/api/printer-groups/${g.id}`, { timeout: 15000 });
       toast.success(`"${g.name}" eliminado`);
       fetchAll();
+      notifyPrintersChanged();
     } catch (err: unknown) {
       const e = err as { response?: { data?: { error?: string } } };
       toast.error("No se pudo eliminar: " + (e.response?.data?.error || ""));
@@ -137,6 +152,7 @@ export default function RoutingTab() {
       const { data } = await api.post<{ migrated: number }>("/api/printer-groups/migrate-legacy", {}, { timeout: 30000 });
       toast.success(`Migradas ${data.migrated} impresora(s) a grupos`, { id: tid });
       fetchAll();
+      notifyPrintersChanged();
     } catch (err: unknown) {
       const e = err as { response?: { data?: { error?: string } } };
       toast.error("Error: " + (e.response?.data?.error || "fallo"), { id: tid });
@@ -153,6 +169,7 @@ export default function RoutingTab() {
     try {
       await api.post(`/api/printer-groups/by-item/${item.id}`, { groupIds: next });
       await loadItems(overrideCat);
+      notifyPrintersChanged();
     } catch (err: unknown) {
       const e = err as { response?: { data?: { error?: string } } };
       toast.error("Error: " + (e.response?.data?.error || "fallo"));
@@ -211,8 +228,28 @@ export default function RoutingTab() {
                     <p className="text-[9px] font-semibold uppercase tracking-widest text-zinc-500 mb-1.5 flex items-center gap-1.5"><PrinterIcon size={10} /> Impresoras ({g.members.length})</p>
                     <div className="flex flex-wrap gap-1.5">
                       {g.members.length === 0 ? <span className="text-[10px] text-zinc-600 italic">Sin impresoras</span> :
-                        g.members.map((m) => <span key={m.printerId} className="text-[10px] font-bold text-zinc-300 bg-white/5 border border-white/10 rounded-lg px-2 py-1">{m.printer?.name ?? "?"}</span>)}
+                        g.members.map((m) => {
+                          const meta = printers.find((p) => p.id === m.printerId);
+                          const inactive = meta?.isActive === false;
+                          return (
+                            <span
+                              key={m.printerId}
+                              className={`text-[10px] font-bold rounded-lg px-2 py-1 border ${
+                                inactive
+                                  ? "text-amber-300 bg-amber-500/15 border-amber-500/40"
+                                  : "text-zinc-300 bg-white/5 border-white/10"
+                              }`}
+                            >
+                              {m.printer?.name ?? "?"}{inactive ? " · Inactiva" : ""}
+                            </span>
+                          );
+                        })}
                     </div>
+                    {g.members.length > 0 && g.members.every((m) => printers.find((p) => p.id === m.printerId)?.isActive === false) && (
+                      <p className="mt-1.5 text-[10px] font-semibold text-amber-300">
+                        Todas las impresoras de este grupo están inactivas · actívalas en Dispositivos.
+                      </p>
+                    )}
                   </div>
                   <div>
                     <p className="text-[9px] font-semibold uppercase tracking-widest text-zinc-500 mb-1.5 flex items-center gap-1.5"><Tag size={10} /> Categorías ({g.categories.length})</p>
@@ -298,14 +335,23 @@ export default function RoutingTab() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {printers.map((p) => {
                       const active = form.printerIds.includes(p.id);
+                      const inactive = p.isActive === false;
+                      const connLabel = p.connectionType === "BLUETOOTH"
+                        ? `Bluetooth · ${p.bluetoothAddress || "sin MAC"}`
+                        : p.connectionType === "USB"
+                          ? "USB Local"
+                          : (p.ip || "sin IP");
                       return (
                         <button key={p.id} type="button" onClick={() => toggleId("printerIds", p.id)}
                           className="flex items-center gap-3 p-3 rounded-xl border transition-all active:scale-95 text-left"
-                          style={{ background: active ? "var(--brand-soft)" : "var(--surface-1)", borderColor: active ? "var(--brand)" : "rgba(255,255,255,0.05)" }}>
-                          <span className="w-3 h-3 rounded-full" style={{ background: active ? "var(--brand)" : "rgba(255,255,255,0.10)" }} />
+                          style={{ background: active ? "var(--brand-soft)" : "var(--surface-1)", borderColor: active ? "var(--brand)" : inactive ? "rgba(245,158,11,0.35)" : "rgba(255,255,255,0.05)" }}>
+                          <span className="w-3 h-3 rounded-full shrink-0" style={{ background: active ? "var(--brand)" : "rgba(255,255,255,0.10)" }} />
                           <div className="flex flex-col flex-1 min-w-0">
-                            <span className="text-sm font-semibold text-white truncate">{formatDisplayName(p.name)}</span>
-                            <span className="text-[10px] text-zinc-500 truncate">{p.type} · {p.ip || "sin IP"}</span>
+                            <span className="text-sm font-semibold text-white truncate flex items-center gap-1.5">
+                              <span className="truncate">{formatDisplayName(p.name)}</span>
+                              {inactive && <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 shrink-0">Inactiva</span>}
+                            </span>
+                            <span className="text-[10px] text-zinc-500 truncate">{p.type} · {connLabel}</span>
                           </div>
                         </button>
                       );

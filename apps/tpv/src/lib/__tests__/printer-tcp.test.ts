@@ -1030,4 +1030,21 @@ describe("Bluetooth printers paired to another tablet", () => {
     isBluetoothPrinterUsableHere.mockResolvedValue(true);
     await expect(canPrintKitchenHere([btKitchen])).resolves.toBe(true);
   });
+
+  it("explains when the printer assigned to a group is inactive instead of blaming KITCHEN/BAR role", async () => {
+    const inactiveGrill: PrinterRecord = {
+      ...CASHIER, id: "g-off", name: "Cocina", type: "GRILL", ip: "192.168.1.84",
+      isActive: false, printerGroupIds: ["g-cocina"],
+    };
+    const result = await printKitchenTickets([inactiveGrill], {
+      orderNumber: "8", orderType: "DINE_IN", tableNumber: "3",
+      items: [{ name: "Taco", quantity: 2, price: 35, printerGroupIds: ["g-cocina"] }],
+    });
+    expect(result.ok).toBe(0);
+    expect(result.failed).toEqual([{
+      name: "Cocina",
+      error: "Cocina: impresora desactivada — actívala en Impresoras → Dispositivos",
+    }]);
+    expect(connect).not.toHaveBeenCalled();
+  });
 });
