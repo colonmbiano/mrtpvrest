@@ -10,7 +10,7 @@
 import React, { useEffect, useState } from "react";
 import { toast } from "sonner";
 import api from "@/lib/api";
-import { Monitor, Printer as PrinterIcon, Network, Usb, Bluetooth, Trash2, Edit3, Plus } from "lucide-react";
+import { Monitor, Printer as PrinterIcon, Network, Usb, Bluetooth, Trash2, Edit3, Plus, Power } from "lucide-react";
 import { printTestTicket, isValidIPv4, type PrinterStation } from "@/lib/printer-tcp";
 import { formatDisplayName } from "@/lib/formatDisplayName";
 import WebUsbPrinterCard from "./WebUsbPrinterCard";
@@ -31,6 +31,7 @@ interface Printer {
   stations?: string[];
   supportsCashDrawer?: boolean;
   bluetoothAddress?: string | null;
+  isActive?: boolean;
 }
 
 interface FormState {
@@ -44,6 +45,7 @@ interface FormState {
   stations: string[];
   supportsCashDrawer: boolean;
   bluetoothAddress: string;
+  isActive: boolean;
 }
 
 const STATIONS: Array<{ code: string; label: string }> = [
@@ -63,6 +65,7 @@ const EMPTY_FORM: FormState = {
   stations: STATIONS.map((s) => s.code),
   supportsCashDrawer: false,
   bluetoothAddress: "",
+  isActive: true,
 };
 
 const isKdsPrinter = (p: Printer) => Boolean(p.isVirtual) || p.ip === "0.0.0.0" || (p.stations?.length ?? 0) > 0;
@@ -81,6 +84,7 @@ export default function DevicesTab() {
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [testingId, setTestingId] = useState<string | null>(null);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
   const [bluetoothAvailable, setBluetoothAvailable] = useState(false);
   const [paired, setPaired] = useState<PairedBluetoothPrinter[]>([]);
   const [listingPaired, setListingPaired] = useState(false);
@@ -126,6 +130,7 @@ export default function DevicesTab() {
       stations: p.stations && p.stations.length > 0 ? p.stations : STATIONS.map((s) => s.code),
       supportsCashDrawer: Boolean(p.supportsCashDrawer),
       bluetoothAddress: p.bluetoothAddress || "",
+      isActive: p.isActive !== false,
     });
     setIsFormOpen(true);
   };
@@ -157,6 +162,7 @@ export default function DevicesTab() {
             port: form.port || 9100,
             type: form.stations[0] || "KITCHEN",
             stations: form.stations,
+            isActive: form.isActive,
           }
         : {
             name: form.name,
@@ -167,6 +173,7 @@ export default function DevicesTab() {
             stations: [],
             supportsCashDrawer: form.type === "CASHIER" ? form.supportsCashDrawer : false,
             bluetoothAddress: form.connectionType === "BLUETOOTH" ? normalizeBluetoothAddress(form.bluetoothAddress) : null,
+            isActive: form.isActive,
           };
 
       if (editingId) {
@@ -205,6 +212,46 @@ export default function DevicesTab() {
       if (typeof window !== "undefined") window.dispatchEvent(new Event("printers-changed"));
     } catch {
       toast.error("Error eliminando dispositivo");
+    }
+  };
+
+  const handleToggleActive = async (p: Printer) => {
+    if (togglingId) return;
+    const nextActive = p.isActive === false;
+    setTogglingId(p.id);
+    const tid = toast.loading(nextActive ? "Activando dispositivo…" : "Desactivando dispositivo…");
+    try {
+      const kds = isKdsPrinter(p);
+      const payload: Record<string, unknown> = kds
+        ? {
+            name: p.name,
+            connectionType: "NETWORK",
+            ip: p.ip || "0.0.0.0",
+            port: p.port || 9100,
+            type: p.type || "KITCHEN",
+            stations: p.stations || [],
+            isActive: nextActive,
+          }
+        : {
+            name: p.name,
+            connectionType: p.connectionType || "NETWORK",
+            ip: p.connectionType === "NETWORK" ? (p.ip || null) : null,
+            port: p.port || 9100,
+            type: p.type || "CASHIER",
+            stations: [],
+            supportsCashDrawer: p.type === "CASHIER" ? Boolean(p.supportsCashDrawer) : false,
+            bluetoothAddress: p.connectionType === "BLUETOOTH" ? p.bluetoothAddress || null : null,
+            isActive: nextActive,
+          };
+      await api.put(`/api/printers/${p.id}`, payload, { timeout: 20000 });
+      toast.success(nextActive ? "Dispositivo activado" : "Dispositivo desactivado", { id: tid });
+      fetchPrinters();
+      if (typeof window !== "undefined") window.dispatchEvent(new Event("printers-changed"));
+    } catch (err: unknown) {
+      const e = err as { response?: { data?: { error?: string } }; message?: string };
+      toast.error("Error: " + (e?.response?.data?.error || e?.message || "no se pudo cambiar el estado"), { id: tid });
+    } finally {
+      setTogglingId(null);
     }
   };
 
@@ -348,15 +395,37 @@ export default function DevicesTab() {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {printers.map((p) => {
             const kds = isKdsPrinter(p);
+            const active = p.isActive !== false;
             return (
-              <div key={p.id} className="group relative bg-[var(--surface-1)] p-6 rounded-[2rem] border border-white/5 hover:border-iris-glow transition-all">
-                <div className="flex justify-between items-start mb-6">
-                  <div className={`w-14 h-14 rounded-2xl flex items-center justify-center ${kds ? "bg-emerald-500/10 text-emerald-500" : "bg-iris-soft text-iris-500"}`}>
+              <div
+                key={p.id}
+                className={`group relative bg-[var(--surface-1)] p-6 rounded-[2rem] border transition-all ${
+                  active ? "border-white/5 hover:border-iris-glow" : "border-amber-500/30 opacity-75"
+                }`}
+              >
+                <div className="flex justify-between items-start gap-2 mb-6">
+                  <div className={`w-14 h-14 rounded-2xl flex items-center justify-center shrink-0 ${kds ? "bg-emerald-500/10 text-emerald-500" : "bg-iris-soft text-iris-500"}`}>
                     {kds ? <Monitor size={24} /> : <PrinterIcon size={24} />}
                   </div>
-                  <span className={`text-[10px] font-semibold uppercase tracking-widest px-3 py-1.5 rounded-xl ${kds ? "bg-emerald-500/10 text-emerald-500" : "bg-iris-soft text-iris-500"}`}>
-                    {kds && p.stations && p.stations.length > 0 ? p.stations.join(" · ") : p.type}
-                  </span>
+                  <div className="flex flex-wrap items-center justify-end gap-1.5">
+                    <span className={`text-[10px] font-semibold uppercase tracking-widest px-3 py-1.5 rounded-xl ${kds ? "bg-emerald-500/10 text-emerald-500" : "bg-iris-soft text-iris-500"}`}>
+                      {kds && p.stations && p.stations.length > 0 ? p.stations.join(" · ") : p.type}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={togglingId === p.id}
+                      onClick={() => handleToggleActive(p)}
+                      aria-label={active ? `Desactivar ${p.name}` : `Activar ${p.name}`}
+                      className={`inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-widest px-3 py-1.5 rounded-xl border transition-all active:scale-95 disabled:opacity-50 ${
+                        active
+                          ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20"
+                          : "bg-amber-500/15 border-amber-500/40 text-amber-300 hover:bg-amber-500/25"
+                      }`}
+                    >
+                      <Power size={12} />
+                      {togglingId === p.id ? "…" : active ? "Activa" : "Inactiva"}
+                    </button>
+                  </div>
                 </div>
                 <div className="mb-8">
                   <h3 className="text-lg font-black text-white tracking-tight mb-1">{formatDisplayName(p.name)}</h3>
@@ -369,6 +438,11 @@ export default function DevicesTab() {
                       <><Bluetooth size={14} className="text-zinc-600" /><span>Bluetooth · {p.bluetoothAddress || "Sin vincular"}</span></>
                     )}
                   </div>
+                  {!active && (
+                    <p className="mt-2 text-[11px] font-semibold text-amber-300/90">
+                      Desactivada · no recibe tickets ni comandas
+                    </p>
+                  )}
                 </div>
                 <div className="flex flex-col gap-3">
                   <button
@@ -519,6 +593,24 @@ export default function DevicesTab() {
                 </div>
               </button>
             )}
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={form.isActive}
+              onClick={() => setForm({ ...form, isActive: !form.isActive })}
+              className="w-full flex items-center justify-between p-4 rounded-2xl bg-[var(--surface-1)] border border-white/5"
+            >
+              <div className="text-left">
+                <span className="block text-sm font-bold text-zinc-200">Dispositivo activo</span>
+                <span className="block text-[11px] text-zinc-500">
+                  {form.isActive ? "Recibe tickets y comandas normalmente" : "Pausado · no recibe tickets ni comandas"}
+                </span>
+              </div>
+              <div className={`w-11 h-6 rounded-full relative transition-colors shrink-0 ${form.isActive ? "bg-emerald-500" : "bg-zinc-700"}`}>
+                <div className={`absolute top-1 w-4 h-4 rounded-full bg-white transition-all ${form.isActive ? "right-1" : "left-1"}`} />
+              </div>
+            </button>
 
             {editingId && (
               <button type="button" onClick={() => { const p = printers.find((x) => x.id === editingId); if (p) handleTest(p); }}

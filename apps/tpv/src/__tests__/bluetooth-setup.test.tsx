@@ -4,7 +4,7 @@ import api from "@/lib/api";
 import { discoverPrinters, pairPrinter, listPairedBluetoothPrinters, isAndroidBluetoothAvailable } from "@/lib/printer-bluetooth";
 import { printTestTicket } from "@/lib/printer-tcp";
 
-jest.mock("@/lib/api", () => ({ __esModule: true, default: { get: jest.fn(), post: jest.fn() } }));
+jest.mock("@/lib/api", () => ({ __esModule: true, default: { get: jest.fn(), post: jest.fn(), put: jest.fn() } }));
 jest.mock("@/lib/printer-bluetooth", () => ({
   isAndroidBluetoothAvailable: jest.fn().mockReturnValue(true),
   discoverPrinters: jest.fn(), pairPrinter: jest.fn(), listPairedBluetoothPrinters: jest.fn(), openBluetoothSettings: jest.fn(), rememberBluetoothPrinter: jest.fn(),
@@ -22,6 +22,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   jest.mocked(api.get).mockResolvedValue({ data: [] });
   jest.mocked(api.post).mockResolvedValue({ data: { id: "bt" } });
+  jest.mocked(api.put).mockResolvedValue({ data: { id: "p1", isActive: true } });
   jest.mocked(isAndroidBluetoothAvailable).mockReturnValue(true);
   jest.mocked(listPairedBluetoothPrinters).mockResolvedValue([{ name: "POS-58", address }]);
 });
@@ -66,4 +67,16 @@ test("discovers, pairs and selects a classic printer", async () => {
   fireEvent.click(await screen.findByText(/Vincular · POS/));
   expect(pairPrinter).toHaveBeenCalledWith(address);
   await waitFor(() => expect(screen.getByLabelText("Impresora vinculada")).toHaveValue(address));
+});
+
+test("shows inactive printers clearly and toggles isActive from the card", async () => {
+  jest.mocked(api.get).mockResolvedValue({
+    data: [{ id: "p1", name: "Cocina", type: "KITCHEN", connectionType: "NETWORK", ip: "192.168.1.84", port: 9100, stations: [], isActive: false }],
+  });
+  render(<DevicesTab />);
+  expect(await screen.findByText(/Desactivada · no recibe tickets ni comandas/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Activar Cocina" }));
+  await waitFor(() => expect(api.put).toHaveBeenCalledWith("/api/printers/p1", expect.objectContaining({
+    name: "Cocina", type: "KITCHEN", connectionType: "NETWORK", ip: "192.168.1.84", isActive: true,
+  }), expect.anything()));
 });
