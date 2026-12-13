@@ -432,3 +432,34 @@
     min-height: 44px;
   }
 }
+
+/* Android WebView: avoid nested backdrop-filter compositor layers that may
+   paint above dialogs or retain stale frames during scroll/keyboard resize. */
+html[data-tpv-android="true"] [class*="backdrop-blur"],
+html[data-tpv-android="true"] .glass {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+html[data-tpv-android="true"] .glass {
+  background: var(--surface-1);
+}
+
+/* Shared control prompt: top-layer dialog, opaque form, scrollable viewport.
+   The z-index also provides a fallback on older WebViews without showModal. */
+.tpv-control-dialog {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  background: rgba(0, 0, 0, 0.9);
+  color: var(--text-primary);
+  overflow-y: auto;
+  z-index: 2147483647;
+}
+.tpv-control-dialog::backdrop { background: rgba(0, 0, 0, 0.85); }

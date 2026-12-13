@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { createPortal } from 'react-dom';
 import {
   ArrowLeft, ChevronRight, AlarmClock, ShieldAlert, Lock,
   CreditCard, Wifi, Wallet, Plus, Bike, Receipt, ShoppingBag,
@@ -409,7 +410,7 @@ export default function CierreTurno() {
             )}
           </div>
 
-          <div className="rounded-3xl p-6 flex flex-col gap-3 bg-white/5 backdrop-blur-md border border-white/10">
+          <div className="rounded-3xl p-6 flex flex-col gap-3 bg-[var(--surface-1)] border border-white/10">
             <Line label="Ventas totales" value={fmtMoney(cs.totalSales || 0)} strong />
             <Line label="Efectivo" value={fmtMoney(cs.totalCash || 0)} />
             <Line label="Tarjeta" value={fmtMoney(cs.totalCard || 0)} />
@@ -486,8 +487,9 @@ export default function CierreTurno() {
           </div>
         </div>
 
-        {showPinModal && (
-          <PinModal onClose={() => setShowPinModal(false)} onSubmit={onRevealPin} />
+        {showPinModal && createPortal(
+          <PinModal onClose={() => setShowPinModal(false)} onSubmit={onRevealPin} />,
+          document.body,
         )}
       </div>
     );
@@ -511,7 +513,7 @@ export default function CierreTurno() {
       />
 
       {/* HEADER */}
-      <header className="relative z-10 flex items-center justify-between px-6 md:px-8 py-4 bg-white/5 backdrop-blur-md border-b border-white/10">
+      <header className="relative z-10 flex items-center justify-between px-6 md:px-8 py-4 bg-[var(--surface-1)] border-b border-white/10">
         <div className="flex items-center gap-3.5">
           <button
             onClick={() => router.back()}
@@ -533,7 +535,7 @@ export default function CierreTurno() {
         </div>
 
         <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2.5 pl-1.5 pr-3.5 py-1.5 rounded-full bg-white/5 backdrop-blur-md border border-white/10">
+          <div className="flex items-center gap-2.5 pl-1.5 pr-3.5 py-1.5 rounded-full bg-[var(--surface-1)] border border-white/10">
             <div className="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-semibold text-[var(--brand-fg)] bg-[var(--brand)]">
               {userInitial}
             </div>
@@ -543,7 +545,7 @@ export default function CierreTurno() {
             </div>
           </div>
           {shift && (
-            <div className="hidden md:flex items-center gap-2 px-3.5 py-2 rounded-full bg-white/5 backdrop-blur-md border border-white/10">
+            <div className="hidden md:flex items-center gap-2 px-3.5 py-2 rounded-full bg-[var(--surface-1)] border border-white/10">
               <AlarmClock size={14} className="text-[var(--brand)]" />
               <span className="text-xs font-bold text-white">
                 {new Date(shift.openedAt).toLocaleTimeString('es-MX', { timeZone: "America/Mexico_City", hour: '2-digit', minute: '2-digit' })} → {new Date().toLocaleTimeString('es-MX', { timeZone: "America/Mexico_City", hour: '2-digit', minute: '2-digit' })} · {elapsed(shift.openedAt)}
@@ -554,9 +556,9 @@ export default function CierreTurno() {
       </header>
 
       {/* CONTENT */}
-      <div className="relative z-10 flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[1fr_360px] lg:grid-cols-[1fr_420px] gap-6 p-6 md:p-8 overflow-auto">
+      <div className="relative z-10 flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_minmax(300px,420px)] items-start auto-rows-max gap-5 p-4 md:p-6 overflow-y-auto overflow-x-hidden">
         {/* LEFT */}
-        <div className="flex flex-col gap-5">
+        <div className="min-w-0 flex flex-col gap-5 [&>*]:shrink-0">
           {shift?.id ? (
             <ShiftControlPanel key={`${shift.id}:${reviewRevision}`} shiftId={shift.id} onChange={updateCloseReview} />
           ) : shift?._offline ? (
@@ -565,7 +567,7 @@ export default function CierreTurno() {
             </p>
           ) : null}
           {/* TOTAL EN CAJA */}
-          <div className="rounded-3xl p-6 md:p-8 flex flex-col gap-5 bg-white/5 backdrop-blur-md border border-white/10">
+          <div className="rounded-3xl p-6 md:p-8 flex flex-col gap-5 bg-[var(--surface-1)] border border-white/10">
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <div className="flex flex-col">
                 <h2 className="text-base font-semibold text-white">Total en caja</h2>
@@ -596,7 +598,6 @@ export default function CierreTurno() {
                 value={countedTotal}
                 onChange={(e) => setCountedTotal(e.target.value)}
                 placeholder="0.00"
-                autoFocus
                 className="w-full h-24 rounded-3xl bg-[var(--bg)] border border-white/10 pl-14 pr-6 text-5xl font-black text-emerald-400 outline-none tabular-nums focus:border-emerald-400/40 transition-colors"
                 style={{ fontFamily: 'inherit' }}
               />
@@ -604,7 +605,7 @@ export default function CierreTurno() {
           </div>
 
           {/* GASTOS Y COMPRAS DEL TURNO */}
-          <div className="rounded-3xl p-6 flex flex-col gap-4 bg-white/5 backdrop-blur-md border border-white/10">
+          <div className="rounded-3xl p-6 flex flex-col gap-4 bg-[var(--surface-1)] border border-white/10">
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 <Receipt size={15} className="text-[var(--brand)]" />
@@ -659,7 +660,7 @@ export default function CierreTurno() {
           </div>
 
           {/* INGRESOS DE EFECTIVO DEL TURNO (cambio/feria a la gaveta) */}
-          <div className="rounded-3xl p-6 flex flex-col gap-4 bg-white/5 backdrop-blur-md border border-white/10">
+          <div className="rounded-3xl p-6 flex flex-col gap-4 bg-[var(--surface-1)] border border-white/10">
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 <Wallet size={15} className="text-emerald-400" />
@@ -710,7 +711,7 @@ export default function CierreTurno() {
           </div>
 
           {/* NOTAS */}
-          <div className="rounded-3xl p-5 flex flex-col gap-2 bg-white/5 backdrop-blur-md border border-white/10">
+          <div className="rounded-3xl p-5 flex flex-col gap-2 bg-[var(--surface-1)] border border-white/10">
             <label className="text-[11px] font-semibold tracking-[0.14em] text-white/55">
               NOTAS / OBSERVACIONES
             </label>
@@ -726,7 +727,7 @@ export default function CierreTurno() {
         </div>
 
         {/* RIGHT: confirmación */}
-        <aside className="flex flex-col rounded-3xl overflow-hidden bg-white/5 backdrop-blur-md border border-white/10 sticky top-4 self-start">
+        <aside className="min-w-0 flex flex-col rounded-3xl overflow-hidden bg-[var(--surface-1)] border border-white/10 self-start">
           <div className="flex flex-col gap-1.5 px-6 py-6 border-b border-white/10">
             <span className="text-[10px] font-semibold tracking-[0.25em] text-white/40">RESUMEN DEL CORTE</span>
             <span className="text-sm font-medium text-white/55">Total que se queda en caja</span>
@@ -846,16 +847,20 @@ export default function CierreTurno() {
 
       {/* Modal de gastos/compras — al cerrar, refrescamos el turno para que
           los nuevos movimientos aparezcan en el corte. */}
-      <PurchasesExpensesModal
-        isOpen={showExpenses}
-        onClose={() => { setShowExpenses(false); loadShift(); }}
-      />
+      {showExpenses && createPortal(
+        <PurchasesExpensesModal
+          isOpen={showExpenses}
+          onClose={() => { setShowExpenses(false); loadShift(); }}
+        />,
+        document.body,
+      )}
 
-      {showCashIn && (
+      {showCashIn && createPortal(
         <CashInModal
           onClose={() => setShowCashIn(false)}
           onSubmit={addCashIn}
-        />
+        />,
+        document.body,
       )}
     </div>
   );
@@ -909,7 +914,7 @@ function PinModal({
   };
 
   return (
-    <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-6">
+    <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/90 p-6 overflow-y-auto">
       <div className="w-full max-w-xs rounded-3xl p-6 flex flex-col gap-4 bg-[var(--surface-1)] border border-white/10">
         <div className="flex items-center justify-between">
           <h3 className="text-base font-semibold">PIN de administrador</h3>
@@ -981,7 +986,7 @@ function CashInModal({
   };
 
   return (
-    <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/70 backdrop-blur-sm p-6" onClick={onClose}>
+    <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/90 p-6 overflow-y-auto" onClick={onClose}>
       <div className="w-full max-w-sm rounded-3xl p-6 flex flex-col gap-4 bg-[var(--surface-1)] border border-white/10" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">

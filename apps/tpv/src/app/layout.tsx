@@ -37,6 +37,7 @@ export const viewport: Viewport = {
 const NUMBER_WHEEL_GUARD_SCRIPT = `
 (function(){
   try {
+    if (/Android/i.test(navigator.userAgent)) document.documentElement.dataset.tpvAndroid = 'true';
     document.addEventListener('wheel', function(){
       var el = document.activeElement;
       if (el && el.tagName === 'INPUT' && el.type === 'number') el.blur();
