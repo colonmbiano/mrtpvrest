@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage, type StateStorage } from 'zustand/middleware';
-import { get, set, del } from 'idb-keyval';
+import { get, set, del, createStore } from 'idb-keyval';
 import { acknowledgeLocalOrder, projectOrderTransaction, pruneLocalOrders, reconcileLocalOrderQueue, type LocalOrders } from '@/lib/local-order-model';
 
 export type TransactionType =
@@ -59,11 +59,46 @@ interface OfflineState {
 // uno nuevo, y exponemos flushOfflinePersistence para que apiOrQueue NO
 // confirme una venta hasta que el outbox ya quedó durable en IndexedDB.
 let idbWriteChain: Promise<void> = Promise.resolve();
+let storageRecovered = false;
+let customStore: ReturnType<typeof createStore> | undefined;
+let reopenOnRead = false;
+let hydrationAttempt: Promise<void> | undefined;
+
+export const useOfflineStorageHealth = create<{ status: 'recovering' | 'ready' | 'error' }>(() => ({
+  status: 'recovering',
+}));
+
+// idb-keyval puede conservar una promesa de apertura rechazada. Un intento
+// posterior abre una conexión nueva a LA MISMA base, sin borrar sus datos.
+async function readSnapshot(name: string): Promise<string | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    if (reopenOnRead) customStore = createStore('keyval-store', 'keyval');
+    const read = customStore ? get<string>(name, customStore) : get<string>(name);
+    const value = await Promise.race([
+      read,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('IndexedDB no respondió al leer')), 8000);
+      }),
+    ]);
+    reopenOnRead = false;
+    return value ?? null;
+  } catch (error) {
+    reopenOnRead = true;
+    throw error;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+function writeSnapshot(name: string, value: string): Promise<void> {
+  return customStore ? set(name, value, customStore) : set(name, value);
+}
 
 function enqueueIdbWrite(name: string, value: string): Promise<void> {
   idbWriteChain = idbWriteChain
     .catch(() => undefined)
-    .then(() => set(name, value));
+    .then(() => writeSnapshot(name, value));
   return idbWriteChain;
 }
 
@@ -73,7 +108,7 @@ export function flushOfflinePersistence(): Promise<void> {
 
 const idbStorage: StateStorage = {
   getItem: async (name: string): Promise<string | null> => {
-    const idbValue = (await get<string>(name)) || null;
+    const idbValue = await readSnapshot(name);
 
     // Hasta la migración a IndexedDB, Zustand persistía esta cola bajo la
     // misma llave en localStorage. Recuperamos ese estado una sola vez y lo
@@ -92,7 +127,7 @@ const idbStorage: StateStorage = {
     const merged = mergeOfflinePersistedStates(idbValue, legacyValue);
     if (!merged) return idbValue;
 
-    await set(name, merged);
+    await writeSnapshot(name, merged);
     try {
       window.localStorage.removeItem(name);
     } catch {
@@ -103,10 +138,19 @@ const idbStorage: StateStorage = {
   setItem: (name: string, value: string): void => {
     // Zustand no espera esta promesa; el caller crítico la observa mediante
     // flushOfflinePersistence. Evitar un rejection global sin consumir.
-    void enqueueIdbWrite(name, value).catch(() => undefined);
+    // Nunca sobrescribir datos pendientes con el estado inicial vacío.
+    if (!storageRecovered) return;
+    void enqueueIdbWrite(name, value).then(
+      () => useOfflineStorageHealth.setState({ status: 'ready' }),
+      (error) => {
+        useOfflineStorageHealth.setState({ status: 'error' });
+        console.error('Error al escribir IndexedDB del TPV:', error);
+      },
+    );
   },
   removeItem: async (name: string): Promise<void> => {
-    await del(name);
+    if (!storageRecovered) throw new Error('El almacenamiento local aún no se ha recuperado');
+    await (customStore ? del(name, customStore) : del(name));
   },
 };
 
@@ -209,6 +253,19 @@ const useOfflineStore = create<OfflineState>()(
     }),
     {
       name: 'tpv-offline-store',
+      skipHydration: true,
+      onRehydrateStorage: () => {
+        storageRecovered = false;
+        useOfflineStorageHealth.setState({ status: 'recovering' });
+        return (_state, error) => {
+          storageRecovered = !error;
+          if (error) {
+            reopenOnRead = true;
+            console.error('Error al recuperar IndexedDB del TPV:', error);
+          }
+          useOfflineStorageHealth.setState({ status: error ? 'error' : 'ready' });
+        };
+      },
       storage: createJSONStorage(() => idbStorage),
       partialize: (state) => ({ queue: state.queue, orders: state.orders, lastSync: state.lastSync }),
       merge: (persisted, current) => {
@@ -223,5 +280,23 @@ const useOfflineStore = create<OfflineState>()(
     }
   )
 );
+
+// Una sola hidratación a la vez, incluso si varios botones y el sync
+// solicitan recuperar la cola. No iniciar otra mientras migra localStorage.
+export function recoverOfflineStorage(): Promise<void> {
+  if (hydrationAttempt) return hydrationAttempt;
+  if (useOfflineStore.persist.hasHydrated()) return Promise.resolve();
+  hydrationAttempt = Promise.resolve().then(async () => {
+    await useOfflineStore.persist.rehydrate();
+    if (!useOfflineStore.persist.hasHydrated()) {
+      throw new Error('No se pudo recuperar el almacenamiento local. Reintenta sin borrar los datos de la aplicación.');
+    }
+  }).finally(() => { hydrationAttempt = undefined; });
+  return hydrationAttempt;
+}
+
+// Arrancar únicamente en el navegador. Los siguientes intentos de envío o
+// sync volverán a abrir IndexedDB si este primer intento falla.
+if (typeof window !== 'undefined') void recoverOfflineStorage().catch(() => undefined);
 
 export default useOfflineStore;
