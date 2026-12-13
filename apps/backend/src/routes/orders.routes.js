@@ -580,7 +580,7 @@ router.post('/tpv', authenticate, requireTenantAccess, requireRole('CASHIER', 'W
     // próximo tick reintenta). Devolvemos la orden existente sin crear duplicado.
     if (clientOrderId) {
       const existing = await prisma.order.findUnique({
-        where: { clientOrderId: String(clientOrderId) },
+        where: { clientOrderId: String(clientOrderId), restaurantId, locationId: req.locationId },
         include: {
           items: { include: { menuItem: { include: { category: true } }, modifiers: true } },
           rounds: true,
@@ -629,7 +629,7 @@ router.post('/tpv', authenticate, requireTenantAccess, requireRole('CASHIER', 'W
         // de la cola offline (la comanda ya salio a cocina, no hay vuelta
         // atras). En cualquier otro caso devolvemos 409 con la cuenta
         // existente para que el TPV pregunte en vez de encimar.
-        if (req.body.appendToOpenTab === true || req.body.clientOrderId || req.headers['idempotency-key']) {
+        if (req.body.rewardPrepare !== true && (req.body.appendToOpenTab === true || req.body.clientOrderId || req.headers['idempotency-key'])) {
           if (table.status !== 'OCCUPIED') {
             await prisma.table.update({
               where: { id: tableId },
@@ -2120,6 +2120,7 @@ router.put('/:id/status', authenticate, requireTenantAccess, validateBody(update
             user: req.user, reason: cancelReason });
         } else if (fresh.paymentStatus === 'PAID') await assertOpenPaymentPeriod(tx, fresh, restaurantId);
         const cancelled = await tx.order.update({ where: { id: existing.id, restaurantId }, data: updateData });
+        await require('../services/reward-redemption.service').reverseReward(tx, { rid: restaurantId, orderId: existing.id, actorId: req.user.id, reason: cancelReason });
         await audit.record(req, audit.AUDIT_EVENTS.ORDER_CANCEL, {
           resource: `order:${existing.id}`, reason: cancelReason,
           before: { status: fresh.status }, after: { status: 'CANCELLED', total: fresh.total,
@@ -2203,7 +2204,9 @@ router.put('/:id/status', authenticate, requireTenantAccess, validateBody(update
 router.put('/:id/payment', authenticate, requireTenantAccess, requireRole('CASHIER', 'MANAGER', 'ADMIN', 'OWNER', 'SUPER_ADMIN'), validateBody(updatePaymentSchema), async (req, res) => {
   try {
     const restaurantId = req.user?.restaurantId || req.restaurantId;
-    const { paymentMethod, payments, tip, keepStatus, expectedTotal } = req.body;
+    const { paymentMethod, payments, tip, keepStatus, expectedTotal, rewardCode, rewardExpectedTotal } = req.body;
+    const rewards = rewardCode ? require('../services/reward-redemption.service') : null;
+    if (rewardCode && (!Number.isFinite(rewardExpectedTotal) || rewardExpectedTotal < 0 || keepStatus || !['CASH','CARD','TRANSFER','MIXED'].includes(paymentMethod || (payments ? 'MIXED' : '')))) return res.status(400).json({ error: 'Canje inválido: confirma el total actualizado en caja.' });
     const now = new Date();
 
     // Replay idempotente del outbox offline: si la orden ya fue cobrada, devolver
@@ -2239,6 +2242,7 @@ router.put('/:id/payment', authenticate, requireTenantAccess, requireRole('CASHI
     if (preChargeLocked) return sendBlock(res, preChargeLocked);
 
     if (existingOrder && existingOrder.paymentStatus === 'PAID') {
+      if (rewards) await rewards.verifyPaidReplay(prisma, { rid: restaurantId, orderId: req.params.id, code: rewardCode, req });
       return res.json(existingOrder);
     }
 
@@ -2273,7 +2277,7 @@ router.put('/:id/payment', authenticate, requireTenantAccess, requireRole('CASHI
     // El desglose se guarda en payment_transactions dentro de la MISMA
     // $transaction que cierra la orden (entran o no entran juntos).
     let tenderResult = null;
-    if (Array.isArray(payments) && payments.length > 0) {
+    if (!rewards && Array.isArray(payments) && payments.length > 0) {
       const current = await prisma.order.findFirst({
         where: { id: req.params.id, restaurantId },
         select: { id: true, total: true },
@@ -2301,6 +2305,7 @@ router.put('/:id/payment', authenticate, requireTenantAccess, requireRole('CASHI
       const chargeLocked = marketplaceChargeBlock(target);
       if (chargeLocked) throw Object.assign(new Error(chargeLocked.body.error), { marketplaceBlock: chargeLocked });
       if (target?.paymentStatus === 'PAID') {
+        if (rewards) await rewards.verifyPaidReplay(tx, { rid: restaurantId, orderId: req.params.id, code: rewardCode, req });
         return tx.order.findFirst({ where: { id: req.params.id, restaurantId } });
       }
       if (req.body.deliveryDriverId) {
@@ -2314,6 +2319,14 @@ router.put('/:id/payment', authenticate, requireTenantAccess, requireRole('CASHI
           throw controlError('Revisa primero la asignación del repartidor antes de cambiar el responsable.', 'RESPONSIBLE_ALREADY_ASSIGNED');
         }
         detailData.deliveryDriverId = employee.id;
+      }
+      const rewardQuote = rewards ? await rewards.quote(tx, { rid: restaurantId, orderId: req.params.id, code: rewardCode, req, lock: true }) : null;
+      if (rewardQuote) {
+        if (Math.abs(rewardQuote.total - rewardExpectedTotal) > 0.005) throw controlError('El total con premio cambió. Valida el cupón de nuevo.', 'REWARD_TOTAL_CHANGED', 409);
+        if (Array.isArray(payments) && payments.length) {
+          try { tenderResult = normalizeTenders(payments, rewardQuote.total, { tip }); }
+          catch (e) { throw controlError(e.message, e.code || 'TENDER_MISMATCH', 400); }
+        }
       }
       const previous = target ? await previousDriverSettlement(tx, target) : null;
       if (previous && (paymentMethod !== 'CASH' || tenderResult)) {
@@ -2347,11 +2360,12 @@ router.put('/:id/payment', authenticate, requireTenantAccess, requireRole('CASHI
         where: { id: req.params.id, restaurantId, status: { not: 'CANCELLED' }, paymentStatus: { not: 'PAID' },
           // Compare-and-set: un cambio concurrente de importe o un segundo
           // cobro no puede cerrar silenciosamente otra cuenta.
-          ...(expectedTotal != null ? { total: expectedTotal } : {}),
+          ...(rewardQuote ? { total: rewardQuote.originalTotal } : expectedTotal != null ? { total: expectedTotal } : {}),
         },
         data: {
           paymentMethod: resolvedMethod,
           paymentStatus: 'PAID',
+          ...(rewardQuote ? { discount: rewardQuote.discount, total: rewardQuote.total } : {}),
           // Cobro desde el kanban (keepStatus): marca pagado sin forzar la
           // entrega — un pedido puede pagarse por anticipado. Sin el flag, el
           // cobro cierra la orden en DELIVERED (comportamiento del TPV).
@@ -2368,6 +2382,7 @@ router.put('/:id/payment', authenticate, requireTenantAccess, requireRole('CASHI
         },
       });
       await consumePaidOrder(tx, paid.id, restaurantId);
+      if (rewardQuote) await rewards.recordRedemption(tx, { rid: restaurantId, orderId: paid.id, q: rewardQuote, req });
       return paid;
     }, { timeout: 30000 });
 
@@ -3397,12 +3412,13 @@ router.put('/:id/void-payment', authenticate, requireTenantAccess, requirePermis
           items: { include: { menuItem: { select: { name: true, categoryId: true } } } },
         },
       });
+      await require('../services/reward-redemption.service').reverseReward(tx, { rid: restaurantId, orderId: id, actorId: req.user.id, reason, reopen: true });
       await audit.record(req, audit.AUDIT_EVENTS.PAYMENT_VOID, {
         resource: `order:${id}`, reason,
         before: { paymentMethod: current.paymentMethod, paymentStatus: current.paymentStatus, shiftId: current.shiftId },
         after: { paymentStatus: 'PENDING' },
       }, tx);
-      return order;
+      return tx.order.findFirst({ where: { id, restaurantId }, include: { user: { select: { name: true, phone: true } }, items: { include: { menuItem: { select: { name: true, categoryId: true } } } } } });
     });
 
     const io = req.app.get('io');
@@ -3645,6 +3661,7 @@ router.post('/:id/refund', authenticate, requireTenantAccess, requirePermission(
           throw err;
         }
 
+        if (isFull) await require('../services/reward-redemption.service').reverseReward(tx, { rid: restaurantId, orderId: id, actorId: req.user.id, reason });
         if (isCashRefund && driverHeldCash) {
           // El efectivo está en la caja del repartidor: sale como EXPENSE que
           // compensa el INCOME del cobro y baja su balance en el próximo corte.

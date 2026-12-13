@@ -123,6 +123,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { href: "/admin/promociones", label: "Promociones IA", subtitle: "Campañas y rendimiento" },
       { href: "/admin/promociones-3x2", label: "Promos NxM", subtitle: "3x2 y descuentos por volumen" },
       { href: "/admin/banners", label: "Banners", subtitle: "Promociones visuales" },
+      { href: "/admin/ruleta", label: "Ruleta de premios", subtitle: "Conecta, cupones y estadísticas" },
       { href: "/admin/whatsapp", label: "WhatsApp", subtitle: "Bot, campañas y contactos" },
       { href: "/admin/inbox", label: "Bandeja de entrada", subtitle: "Conversaciones y handoff humano" },
       { href: "/admin/plantillas", label: "Plantillas WA", subtitle: "Mensajes aprobados por Meta" },
