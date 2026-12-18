@@ -2,8 +2,8 @@ import "./globals.css";
 import type { ReactNode } from "react";
 
 export const metadata = {
-  title: "MRTPV Retail · Smart Retail Flow",
-  description: "TPV retail para tiendas de ropa",
+  title: "MRTPV Retail · Punto de Venta",
+  description: "TPV retail multigiro con inventario, listas de precio y caja en tiempo real",
 };
 
 export const viewport = {

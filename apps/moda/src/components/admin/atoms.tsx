@@ -156,11 +156,11 @@ export function StatusBadge({ status, label }: { status: string; label?: string 
 export function DataCard({ title, action, children, className = "" }: { title: string; action?: ReactNode; children: ReactNode; className?: string }) {
   return (
     <section className={cx("rounded-[20px] border bg-[var(--surf-1)]", className)} style={{ borderColor: "var(--bd-1)", boxShadow: "var(--shadow-soft)" }}>
-      <div className="flex items-center justify-between gap-3 px-5 pt-4">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 px-4 sm:px-5 pt-4">
         <h2 className="text-[15px] font-bold text-[var(--tx-hi)]">{title}</h2>
         {action}
       </div>
-      <div className="p-5 pt-3">{children}</div>
+      <div className="p-4 sm:p-5 pt-3">{children}</div>
     </section>
   );
 }
@@ -201,8 +201,10 @@ export function TablePagination({ info, page = 1, totalPages = 1, onPage }: { in
 // ── ToggleSwitch ─────────────────────────────────────────────────────────────
 export function ToggleSwitch({ on, onChange, label }: { on: boolean; onChange?: (v: boolean) => void; label?: string }) {
   return (
-    <button type="button" role="switch" aria-checked={on} aria-label={label} onClick={() => onChange?.(!on)} className="relative h-6 w-11 shrink-0 rounded-full transition-colors" style={{ background: on ? "var(--brand-primary)" : "var(--bd-2)" }}>
-      <span className="absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all" style={{ left: on ? "22px" : "2px" }} />
+    <button type="button" role="switch" aria-checked={on} aria-label={label} onClick={() => onChange?.(!on)} className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center">
+      <span className="relative h-6 w-11 rounded-full transition-colors block" style={{ background: on ? "var(--brand-primary)" : "var(--bd-2)" }}>
+        <span className="absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all" style={{ left: on ? "22px" : "2px" }} />
+      </span>
     </button>
   );
 }
@@ -210,15 +212,15 @@ export function ToggleSwitch({ on, onChange, label }: { on: boolean; onChange?: 
 // ── SectionTabs ──────────────────────────────────────────────────────────────
 export function SectionTabs({ tabs, active, onChange }: { tabs: Array<{ key: string; label: string; sub?: string; icon: LucideIcon }>; active: string; onChange: (k: string) => void }) {
   return (
-    <div className="grid gap-3" style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0,1fr))` }}>
+    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3">
       {tabs.map(({ key, label, sub, icon: Icon }) => {
         const a = key === active;
         return (
-          <button key={key} type="button" onClick={() => onChange(key)} className="flex items-center gap-3 rounded-[16px] border bg-[var(--surf-1)] px-4 py-3 text-left transition-colors" style={{ borderColor: a ? "var(--brand-primary)" : "var(--bd-1)", boxShadow: a ? "0 0 0 3px var(--iris-soft)" : "none" }}>
+          <button key={key} type="button" onClick={() => onChange(key)} className="flex min-h-[56px] items-center gap-3 rounded-[16px] border bg-[var(--surf-1)] px-3.5 py-2.5 text-left transition-colors" style={{ borderColor: a ? "var(--brand-primary)" : "var(--bd-1)", boxShadow: a ? "0 0 0 3px var(--iris-soft)" : "none" }}>
             <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl" style={{ background: a ? "var(--iris-soft)" : "var(--surf-2)", color: a ? "var(--brand-dark)" : "var(--tx-mut)" }}><Icon size={17} /></span>
-            <span className="min-w-0">
-              <span className="block truncate text-[13px] font-bold text-[var(--tx-hi)]">{label}</span>
-              {sub && <span className="block truncate text-[11px] text-[var(--tx-mut)]">{sub}</span>}
+            <span className="min-w-0 flex-1">
+              <span className="block text-[13px] font-bold text-[var(--tx-hi)] leading-tight">{label}</span>
+              {sub && <span className="block text-[11px] text-[var(--tx-mut)] leading-tight mt-0.5">{sub}</span>}
             </span>
           </button>
         );

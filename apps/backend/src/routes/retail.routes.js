@@ -160,7 +160,7 @@ const productSchema = z.object({
 });
 
 // Unidad de venta del SKU. Debe coincidir con UNITS en apps/moda/src/lib/giro.ts.
-const UNITS = ['PZA', 'MTS', 'KG', 'LTS', 'CAJA', 'BULTO', 'CUBETA', 'PAQUETE'];
+const UNITS = ['PZA', 'MTS', 'KG', 'LTS', 'M3', 'CAJA', 'BULTO', 'CUBETA', 'PAQUETE'];
 
 const skuSchema = z.object({
   productId: z.string().min(1),
@@ -209,6 +209,9 @@ const saleSchema = z.object({
   customerName: z.string().optional(),
   customerPhone: z.string().optional(),
   notes: z.string().optional(),
+  isDelivery: z.boolean().optional(),
+  deliveryFee: z.number().nonnegative().optional(),
+  deliveryAddress: z.string().max(300).optional(),
   discount: z.number().optional(),
   tax: z.number().optional(),
   allowNegativeStock: z.boolean().optional(),
@@ -322,7 +325,13 @@ async function createRetailSale(input, req) {
   }, { subtotal: 0, cost: 0 });
   const saleDiscount = Math.min(Math.max(toNumber(body.discount), 0), totals.subtotal);
   const tax = Math.max(toNumber(body.tax), 0);
-  const total = Number((totals.subtotal - saleDiscount + tax).toFixed(2));
+  const deliveryFee = body.isDelivery ? Number(Math.max(toNumber(body.deliveryFee), 0).toFixed(2)) : 0;
+  const deliveryAddress = body.isDelivery && body.deliveryAddress ? body.deliveryAddress.trim() : null;
+  const deliveryNote = body.isDelivery
+    ? `[ENVÍO $${deliveryFee.toFixed(2)}${deliveryAddress ? ` · ${deliveryAddress}` : ''}]`
+    : null;
+  const combinedNotes = [body.notes ? body.notes.trim() : null, deliveryNote].filter(Boolean).join('\n') || null;
+  const total = Number((totals.subtotal - saleDiscount + tax + deliveryFee).toFixed(2));
 
   // Descuento requiere permiso REAL (apply_discount): el actor lo tiene, es admin,
   // o trae un override token de supervisor. El clamp [0,subtotal] solo evitaba un
@@ -365,7 +374,7 @@ async function createRetailSale(input, req) {
         total,
         customerName: body.customerName || null,
         customerPhone: body.customerPhone || null,
-        notes: body.notes || null,
+        notes: combinedNotes,
         // Solo si la lista trajo precios de ESTE tenant: guardar un id ajeno
         // dejaría el ticket citando una lista que no explica su total (y la FK
         // lo rechazaría). listItems ya se filtró por restaurantId.
@@ -586,7 +595,7 @@ router.get('/catalog', async (req, res) => {
     // El giro viaja con el catálogo (retail multigiro · Fase 1): es la primera
     // llamada del POS y ya va en cada arranque, así que la app lo obtiene sin
     // un round-trip extra. Ver apps/moda/src/lib/giro.ts.
-    const [products, config, priceLists] = await Promise.all([
+    const [products, restaurant, config, location, priceLists] = await Promise.all([
       prisma.retailProduct.findMany({
         where: { restaurantId, isActive: true },
         orderBy: [{ category: 'asc' }, { name: 'asc' }],
@@ -616,10 +625,47 @@ router.get('/catalog', async (req, res) => {
           },
         },
       }),
+      prisma.restaurant.findUnique({
+        where: { id: restaurantId },
+        select: { name: true, logoUrl: true },
+      }),
       prisma.restaurantConfig.findUnique({
         where: { restaurantId },
-        select: { retailGiro: true },
+        select: {
+          retailGiro: true,
+          address: true,
+          phone: true,
+          whatsappNumber: true,
+          deliveryFee: true,
+          deliveryMode: true,
+          currency: true,
+          timezone: true,
+        },
       }),
+      locationId
+        ? prisma.location.findFirst({
+          where: { id: locationId, restaurantId },
+          select: {
+            id: true,
+            name: true,
+            address: true,
+            phone: true,
+            hasDelivery: true,
+            ticketConfig: {
+              select: {
+                businessName: true,
+                header: true,
+                subheader: true,
+                address: true,
+                phone: true,
+                rfc: true,
+                businessType: true,
+                footer: true,
+              },
+            },
+          },
+        })
+        : Promise.resolve(null),
       prisma.retailPriceList.findMany({
         where: { restaurantId },
         orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
@@ -627,11 +673,30 @@ router.get('/catalog', async (req, res) => {
       }),
     ]);
 
+    const tc = location?.ticketConfig || null;
+    const storeInfo = {
+      businessName: tc?.businessName || restaurant?.name || 'MRTPV Retail',
+      branchName: location?.name || '',
+      header: tc?.header || restaurant?.name || '',
+      subheader: tc?.subheader || '',
+      address: tc?.address || location?.address || config?.address || '',
+      phone: tc?.phone || location?.phone || config?.whatsappNumber || config?.phone || '',
+      whatsappNumber: config?.whatsappNumber || config?.phone || tc?.phone || '',
+      rfc: tc?.rfc || '',
+      footer: tc?.footer || 'Gracias por su preferencia',
+      hasDelivery: location ? Boolean(location.hasDelivery) : true,
+      deliveryFee: Number(config?.deliveryFee || 0),
+      deliveryMode: config?.deliveryMode || 'FLAT',
+      currency: config?.currency || 'MXN',
+      timezone: config?.timezone || 'America/Mexico_City',
+    };
+
     // Un tenant sin fila de config todavía opera como ropa (default del schema).
     res.json({
       products,
       giro: config?.retailGiro || 'ROPA',
       priceLists,
+      storeInfo,
       serverTime: new Date().toISOString(),
     });
   } catch (e) {
@@ -1164,6 +1229,36 @@ router.get('/stock', async (req, res) => {
     });
     res.json(rows);
   } catch (e) {
+    res.status(e.status || 500).json({ error: e.message });
+  }
+});
+
+// Configurar existencia mínima por SKU y sucursal (alertas de stock bajo).
+const minQtySchema = z.object({
+  locationId: z.string().optional(),
+  skuId: z.string().min(1),
+  minQty: z.number().nonnegative(),
+});
+
+router.put('/stock/min-qty', requireRole(...ADMIN_ROLES), async (req, res) => {
+  try {
+    const restaurantId = restaurantIdFrom(req);
+    if (!restaurantId) return res.status(400).json({ error: 'Restaurante no identificado' });
+    const data = minQtySchema.parse(req.body);
+    const locationId = locationIdFrom(req, data.locationId);
+    if (!locationId) return res.status(400).json({ error: 'Sucursal requerida' });
+    await Promise.all([
+      assertLocation(restaurantId, locationId),
+      assertOwnedSku(restaurantId, data.skuId),
+    ]);
+    const row = await prisma.retailStockByLocation.upsert({
+      where: { locationId_skuId: { locationId, skuId: data.skuId } },
+      create: { restaurantId, locationId, skuId: data.skuId, qty: 0, minQty: data.minQty },
+      update: { minQty: data.minQty },
+    });
+    res.json(row);
+  } catch (e) {
+    if (e instanceof z.ZodError) return res.status(400).json({ error: 'Payload de stock minimo invalido', details: e.errors });
     res.status(e.status || 500).json({ error: e.message });
   }
 });

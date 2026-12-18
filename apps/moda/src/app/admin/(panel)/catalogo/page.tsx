@@ -3,14 +3,15 @@
 import { FormEvent, ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import {
   Search, Filter, ChevronDown, PackagePlus, Pencil, ArrowLeftRight, ClipboardCheck,
-  AlertTriangle, Shirt, Wrench, Car, Boxes, DollarSign, RefreshCw, X, Plus, Layers, Trash2,
+  AlertTriangle, Shirt, Wrench, Car, Boxes, DollarSign, RefreshCw, X, Plus, Layers, Trash2, Camera,
 } from "lucide-react";
 import api from "@/lib/admin-api";
 import { money, num } from "@/lib/admin-format";
 import { StatCard, DataCard, StatusBadge } from "@/components/admin/atoms";
 import AdminTopbar from "@/components/admin/AdminTopbar";
+import BarcodeScannerModal from "@/components/BarcodeScannerModal";
 import {
-  DEFAULT_GIRO, giroConfig, isGiro, UNITS,
+  DEFAULT_GIRO, giroConfig, isGiro, UNITS, unitLabel,
   canEnterByPackage, packagesToBase, baseToPackages, isBulkUnit, round3,
   type Giro, type SkuAttrKey,
 } from "@/lib/giro";
@@ -64,7 +65,8 @@ export default function CatalogoPage() {
   const [mode, setMode] = useState<"new" | "existing">("new");
   const [existingId, setExistingId] = useState("");
   const [editSku, setEditSku] = useState<RetailSku | null>(null);
-  const [editForm, setEditForm] = useState({ price: "", cost: "", barcode: "", isActive: true });
+  const [editForm, setEditForm] = useState({ price: "", cost: "", barcode: "", unitOfMeasure: "PZA", minQty: "0", isActive: true });
+  const [scanTarget, setScanTarget] = useState<null | "create" | "edit">(null);
   const [tForm, setTForm] = useState({ skuId: "", toLocationId: "", qty: "1" });
   const [cForm, setCForm] = useState({ skuId: "", qty: "" });
   // Mayoreo (Fase 3). El backend ya resolvía el escalón al cobrar, pero los tiers
@@ -148,10 +150,41 @@ export default function CatalogoPage() {
       setModal(null); setForm({ ...emptyProduct }); setMode("new"); setExistingId(""); await load();
     } catch (err) { alert(errMsg(err)); } finally { setSaving(false); }
   }
-  function openEdit(s: RetailSku) { setEditSku(s); setEditForm({ price: String(s.price ?? ""), cost: String(s.cost ?? ""), barcode: s.barcode || "", isActive: s.isActive }); setModal("edit"); }
+  function openEdit(r: StockRow) {
+    const s = r.sku;
+    setEditSku(s);
+    setEditForm({
+      price: String(s.price ?? ""),
+      cost: String(s.cost ?? ""),
+      barcode: s.barcode || "",
+      unitOfMeasure: s.unitOfMeasure || "PZA",
+      minQty: String(r.minQty ?? 0),
+      isActive: s.isActive,
+    });
+    setModal("edit");
+  }
   async function saveEdit(e: FormEvent) {
     e.preventDefault(); if (!editSku) return; setSaving(true);
-    try { await api.put(`/api/retail/v1/catalog/skus/${editSku.id}`, { price: Number(editForm.price), cost: Number(editForm.cost || 0), barcode: editForm.barcode || null, isActive: editForm.isActive }); setModal(null); setEditSku(null); await load(); }
+    try {
+      await api.put(`/api/retail/v1/catalog/skus/${editSku.id}`, {
+        price: Number(editForm.price),
+        cost: Number(editForm.cost || 0),
+        barcode: editForm.barcode || null,
+        unitOfMeasure: editForm.unitOfMeasure || "PZA",
+        isActive: editForm.isActive,
+      });
+      if (activeLocationId) {
+        const minVal = Number(editForm.minQty);
+        if (Number.isFinite(minVal) && minVal >= 0) {
+          await api.put("/api/retail/v1/stock/min-qty", {
+            locationId: activeLocationId,
+            skuId: editSku.id,
+            minQty: minVal,
+          });
+        }
+      }
+      setModal(null); setEditSku(null); await load();
+    }
     catch (err) { alert(errMsg(err)); } finally { setSaving(false); }
   }
   // ── Mayoreo ───────────────────────────────────────────────────────────────
@@ -212,14 +245,14 @@ export default function CatalogoPage() {
       <AdminTopbar title="Catálogo & Stock" subtitle="Gestiona tu inventario de productos, categorías y niveles de stock." searchPlaceholder="Buscar productos, SKU, categoría…" />
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
-        <label className="flex h-10 min-w-[200px] flex-1 items-center gap-2 rounded-xl border bg-[var(--surf-1)] px-3 sm:max-w-xs" style={{ borderColor: "var(--bd-1)" }}>
+        <label className="flex h-11 min-w-[200px] flex-1 items-center gap-2 rounded-xl border bg-[var(--surf-1)] px-3 sm:max-w-xs" style={{ borderColor: "var(--bd-1)" }}>
           <Search size={16} className="text-[var(--tx-dim)]" />
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar productos…" className="min-w-0 flex-1 bg-transparent text-[13px] outline-none text-[var(--tx-hi)] placeholder:text-[var(--tx-dim)]" />
         </label>
-        <span className="inline-flex h-10 items-center gap-2 rounded-xl border bg-[var(--surf-1)] px-3 text-[13px] font-semibold text-[var(--tx-mut)]" style={{ borderColor: "var(--bd-1)" }}><Filter size={15} /> Filtros</span>
+        <span className="hidden sm:inline-flex h-11 items-center gap-2 rounded-xl border bg-[var(--surf-1)] px-3 text-[13px] font-semibold text-[var(--tx-mut)]" style={{ borderColor: "var(--bd-1)" }}><Filter size={15} /> Filtros</span>
         <Select value={categoryFilter} onChange={setCategoryFilter} label="Categoría" options={[{ v: "all", t: "Todas" }, ...categories.map((c) => ({ v: c, t: c }))]} />
-        <Select value={stockFilter} onChange={setStockFilter} label="Estado de stock" options={[{ v: "all", t: "Todos" }, { v: "disponible", t: "Disponible" }, { v: "stock_bajo", t: "Stock bajo" }, { v: "sin_stock", t: "Sin stock" }]} />
-        <button type="button" onClick={() => { setForm({ ...emptyProduct }); setMode("new"); setExistingId(""); setModal("product"); }} className="ml-auto inline-flex h-10 items-center gap-2 rounded-xl px-4 text-[13px] font-bold text-white" style={{ background: "var(--brand-primary)" }}><PackagePlus size={16} /> Nuevo producto</button>
+        <Select value={stockFilter} onChange={setStockFilter} label="Estado" options={[{ v: "all", t: "Todos" }, { v: "disponible", t: "Disponible" }, { v: "stock_bajo", t: "Stock bajo" }, { v: "sin_stock", t: "Sin stock" }]} />
+        <button type="button" onClick={() => { setForm({ ...emptyProduct }); setMode("new"); setExistingId(""); setModal("product"); }} className="w-full sm:w-auto sm:ml-auto inline-flex h-11 items-center justify-center gap-2 rounded-xl px-4 text-[13px] font-bold text-white" style={{ background: "var(--brand-primary)" }}><PackagePlus size={16} /> Nuevo producto</button>
       </div>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -232,39 +265,93 @@ export default function CatalogoPage() {
         <StatCard icon={DollarSign} tone="blue" title="Valor inventario" value={loading ? "—" : money(stats.value)} />
       </div>
 
-      <DataCard title="Inventario de productos" className="mt-4" action={<button type="button" onClick={load} disabled={loading} className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--tx-mut)] disabled:opacity-50"><RefreshCw size={13} className={loading ? "animate-spin" : ""} /> Actualizar</button>}>
-        <div className="overflow-x-auto">
+      <DataCard title="Inventario de productos" className="mt-4" action={<button type="button" onClick={load} disabled={loading} className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-2 text-[12px] font-semibold text-[var(--tx-mut)] disabled:opacity-50"><RefreshCw size={13} className={loading ? "animate-spin" : ""} /> Actualizar</button>}>
+        {/* Vista móvil en tarjetas (< md): cero desbordamiento horizontal y controles >= 44px */}
+        <div className="md:hidden space-y-2.5">
+          {rows.map((r) => {
+            const st = stockStatus(Number(r.qty), Number(r.minQty));
+            const u = unitLabel(r.sku.unitOfMeasure);
+            return (
+              <div key={r.id} className="rounded-2xl border p-3.5 space-y-2.5" style={{ borderColor: "var(--bd-1)", background: "var(--surf-1)" }}>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[14px] font-bold text-[var(--tx-hi)]">{r.sku.product.name}</div>
+                    <div className="font-mono text-[11px] text-[var(--tx-mut)]">{r.sku.sku} · {r.sku.product.category || "Sin categoría"}</div>
+                  </div>
+                  <div className="flex flex-col items-end gap-1 shrink-0">
+                    <StatusBadge status={st} label={statusLabel[st]} />
+                    {!r.sku.isActive && <StatusBadge status="inactivo" label="Pendiente" />}
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-2 rounded-xl p-2.5 text-center" style={{ background: "var(--surf-2)" }}>
+                  <div>
+                    <div className="text-[10px] uppercase text-[var(--tx-dim)]">Precio</div>
+                    <div className="tnum text-[13px] font-bold text-[var(--tx-hi)]">{money(r.sku.price)}</div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] uppercase text-[var(--tx-dim)]">Stock</div>
+                    <div className="tnum text-[13px] font-bold text-[var(--tx-hi)]">{num(r.qty)} {u}</div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] uppercase text-[var(--tx-dim)]">Mínimo</div>
+                    <div className="tnum text-[13px] font-semibold text-[var(--tx-mut)]">{num(r.minQty)} {u}</div>
+                  </div>
+                </div>
+                <div className="grid grid-cols-4 gap-1.5">
+                  <button type="button" onClick={() => openEdit(r)} className="flex h-11 items-center justify-center gap-1 rounded-xl border text-[12px] font-semibold text-[var(--tx-hi)]" style={{ borderColor: "var(--bd-1)" }}><Pencil size={14} /> Editar</button>
+                  {giroConfig(giro).wholesale ? (
+                    <button type="button" onClick={() => openTiers(r.sku)} className="flex h-11 items-center justify-center gap-1 rounded-xl border text-[12px] font-semibold text-[var(--tx-mut)]" style={{ borderColor: "var(--bd-1)" }}><Layers size={14} /> Mayoreo</button>
+                  ) : <span />}
+                  <button type="button" onClick={() => { setCForm({ skuId: r.skuId, qty: String(r.qty) }); setModal("count"); }} className="flex h-11 items-center justify-center gap-1 rounded-xl border text-[12px] font-semibold text-[var(--tx-mut)]" style={{ borderColor: "var(--bd-1)" }}><ClipboardCheck size={14} /> Conteo</button>
+                  <button type="button" onClick={() => { setTForm({ skuId: r.skuId, toLocationId: locations.find((l) => l.id !== activeLocationId)?.id || "", qty: "1" }); setModal("transfer"); }} className="flex h-11 items-center justify-center gap-1 rounded-xl border text-[12px] font-semibold text-[var(--tx-mut)]" style={{ borderColor: "var(--bd-1)" }}><ArrowLeftRight size={14} /> Trasp.</button>
+                </div>
+              </div>
+            );
+          })}
+          {!loading && rows.length === 0 && <div className="py-10 text-center text-[13px] text-[var(--tx-mut)]">Sin productos. Crea el primero con “Nuevo producto”.</div>}
+        </div>
+
+        {/* Vista escritorio en tabla (>= md) */}
+        <div tabIndex={0} role="region" aria-label="Inventario de productos" className="hidden md:block overflow-x-auto">
           <table className="w-full min-w-[820px] text-left">
             <thead>
               <tr className="border-b text-[11px] font-semibold uppercase tracking-wide text-[var(--tx-dim)]" style={{ borderColor: "var(--bd-1)" }}>
-                <th className="py-2.5 pr-3">Producto</th><th className="py-2.5 pr-3">SKU</th><th className="py-2.5 pr-3">Categoría</th><th className="py-2.5 pr-3">Precio</th><th className="py-2.5 pr-3">Stock</th><th className="py-2.5 pr-3">Estado</th><th className="py-2.5">Acciones</th>
+                <th className="py-2.5 pr-3">Producto</th><th className="py-2.5 pr-3">SKU</th><th className="py-2.5 pr-3">Categoría</th><th className="py-2.5 pr-3">Precio</th><th className="py-2.5 pr-3">Stock / Mín.</th><th className="py-2.5 pr-3">Estado</th><th className="py-2.5">Acciones</th>
               </tr>
             </thead>
             <tbody>
               {rows.map((r) => {
                 const st = stockStatus(Number(r.qty), Number(r.minQty));
+                const u = unitLabel(r.sku.unitOfMeasure);
                 return (
                   <tr key={r.id} className="border-b text-[13px]" style={{ borderColor: "var(--bd-1)" }}>
                     <td className="py-3 pr-3">
                       <div className="flex items-center gap-2.5">
                         <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg" style={{ background: "var(--surf-2)", color: "var(--tx-dim)" }}>{(() => { const I = giroIcon(giro); return <I size={16} />; })()}</span>
-                        <span className="min-w-0"><span className="block truncate font-semibold text-[var(--tx-hi)]">{r.sku.product.name}</span><span className="block truncate text-[11px] text-[var(--tx-mut)]">{variantLabelFor(giro, r.sku)}</span></span>
+                        <span className="min-w-0">
+                          <span className="block truncate font-semibold text-[var(--tx-hi)]">{r.sku.product.name}</span>
+                          <span className="block truncate text-[11px] text-[var(--tx-mut)]">{variantLabelFor(giro, r.sku)}{!r.sku.isActive ? " · Pendiente de habilitar" : ""}</span>
+                        </span>
                       </div>
                     </td>
                     <td className="py-3 pr-3 font-mono text-[12px] text-[var(--tx-mut)]">{r.sku.sku}</td>
                     <td className="py-3 pr-3 text-[var(--tx-mut)]">{r.sku.product.category || "—"}</td>
                     <td className="tnum py-3 pr-3 font-semibold text-[var(--tx-hi)]">{money(r.sku.price)}</td>
-                    <td className="tnum py-3 pr-3 text-[var(--tx-hi)]">{num(r.qty)} uds.</td>
-                    <td className="py-3 pr-3"><StatusBadge status={st} label={statusLabel[st]} /></td>
+                    <td className="tnum py-3 pr-3 text-[var(--tx-hi)]">{num(r.qty)} {u}{Number(r.minQty) > 0 ? <span className="block text-[11px] text-[var(--tx-dim)]">mín. {num(r.minQty)}</span> : null}</td>
+                    <td className="py-3 pr-3">
+                      <div className="flex flex-wrap gap-1">
+                        <StatusBadge status={st} label={statusLabel[st]} />
+                        {!r.sku.isActive && <StatusBadge status="inactivo" label="Pendiente" />}
+                      </div>
+                    </td>
                     <td className="py-3">
                       <div className="flex items-center gap-1">
-                        <button type="button" onClick={() => openEdit(r.sku)} aria-label="Editar SKU" className="grid h-8 w-8 place-items-center rounded-lg border text-[var(--tx-mut)] hover:bg-[var(--surf-2)]" style={{ borderColor: "var(--bd-1)" }}><Pencil size={14} /></button>
-                        {/* Solo en giros con mayoreo: en ropa el botón sería ruido. */}
+                        <button type="button" onClick={() => openEdit(r)} aria-label="Editar SKU" className="grid h-9 w-9 place-items-center rounded-lg border text-[var(--tx-mut)] hover:bg-[var(--surf-2)]" style={{ borderColor: "var(--bd-1)" }}><Pencil size={14} /></button>
                         {giroConfig(giro).wholesale && (
-                          <button type="button" onClick={() => openTiers(r.sku)} aria-label="Precios de mayoreo" title="Precios de mayoreo" className="grid h-8 w-8 place-items-center rounded-lg border text-[var(--tx-mut)] hover:bg-[var(--surf-2)]" style={{ borderColor: "var(--bd-1)" }}><Layers size={14} /></button>
+                          <button type="button" onClick={() => openTiers(r.sku)} aria-label="Precios de mayoreo" title="Precios de mayoreo" className="grid h-9 w-9 place-items-center rounded-lg border text-[var(--tx-mut)] hover:bg-[var(--surf-2)]" style={{ borderColor: "var(--bd-1)" }}><Layers size={14} /></button>
                         )}
-                        <button type="button" onClick={() => { setTForm({ skuId: r.skuId, toLocationId: locations.find((l) => l.id !== activeLocationId)?.id || "", qty: "1" }); setModal("transfer"); }} aria-label="Traspasar" className="grid h-8 w-8 place-items-center rounded-lg border text-[var(--tx-mut)] hover:bg-[var(--surf-2)]" style={{ borderColor: "var(--bd-1)" }}><ArrowLeftRight size={14} /></button>
-                        <button type="button" onClick={() => { setCForm({ skuId: r.skuId, qty: String(r.qty) }); setModal("count"); }} aria-label="Conteo" className="grid h-8 w-8 place-items-center rounded-lg border text-[var(--tx-mut)] hover:bg-[var(--surf-2)]" style={{ borderColor: "var(--bd-1)" }}><ClipboardCheck size={14} /></button>
+                        <button type="button" onClick={() => { setTForm({ skuId: r.skuId, toLocationId: locations.find((l) => l.id !== activeLocationId)?.id || "", qty: "1" }); setModal("transfer"); }} aria-label="Traspasar" className="grid h-9 w-9 place-items-center rounded-lg border text-[var(--tx-mut)] hover:bg-[var(--surf-2)]" style={{ borderColor: "var(--bd-1)" }}><ArrowLeftRight size={14} /></button>
+                        <button type="button" onClick={() => { setCForm({ skuId: r.skuId, qty: String(r.qty) }); setModal("count"); }} aria-label="Conteo" className="grid h-9 w-9 place-items-center rounded-lg border text-[var(--tx-mut)] hover:bg-[var(--surf-2)]" style={{ borderColor: "var(--bd-1)" }}><ClipboardCheck size={14} /></button>
                       </div>
                     </td>
                   </tr>
@@ -274,7 +361,7 @@ export default function CatalogoPage() {
             </tbody>
           </table>
         </div>
-        <div className="pt-2 text-[12px] text-[var(--tx-mut)]">Mostrando {num(rows.length)} de {num(stats.skuCount)} SKUs</div>
+        <div className="pt-3 text-[12px] text-[var(--tx-mut)]">Mostrando {num(rows.length)} de {num(stock.length)} SKUs registrados ({num(stats.skuCount)} activos para venta)</div>
       </DataCard>
 
       <div className="mt-4">
@@ -306,22 +393,24 @@ export default function CatalogoPage() {
             {mode === "new" ? (
               <>
                 <Field label="Producto"><input className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required placeholder={giroConfig(giro).productPlaceholder} /></Field>
-                <div className="grid grid-cols-2 gap-3">
-                  <Field label="Categoría"><input className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} placeholder="Camisas" /></Field>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <Field label="Categoría"><input className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} placeholder="Cementos y morteros" /></Field>
                   <Field label="Marca"><input className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.brand} onChange={(e) => setForm({ ...form, brand: e.target.value })} /></Field>
                 </div>
               </>
             ) : (
               <Field label="Producto existente"><select className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={existingId} onChange={(e) => setExistingId(e.target.value)} required><option value="">Selecciona producto</option>{products.map((p) => <option key={p.id} value={p.id}>{p.name}{p.category ? ` / ${p.category}` : ""} ({p.skus.length} SKU)</option>)}</select></Field>
             )}
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Field label="SKU"><input className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} required placeholder={giroConfig(giro).skuPlaceholder} /></Field>
-              <Field label="Código de barras"><input className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.barcode} onChange={(e) => setForm({ ...form, barcode: e.target.value })} /></Field>
+              <Field label="Código de barras">
+                <div className="flex gap-2">
+                  <input className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.barcode} onChange={(e) => setForm({ ...form, barcode: e.target.value })} />
+                  <button type="button" onClick={() => setScanTarget("create")} aria-label="Escanear código con cámara" className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border text-[var(--brand-dark)]" style={{ borderColor: "var(--bd-1)", background: "var(--iris-soft)" }}><Camera size={17} /></button>
+                </div>
+              </Field>
             </div>
-            {/* Atributos del giro: mismas 4 columnas de RetailSku, reetiquetadas.
-                Ropa → Talla/Color/Material; ferretería → Medida/Rosca/Material/
-                Presentación; refaccionaria → Posición/Lado/Línea/Marca. */}
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {giroConfig(giro).attrs.map((a) => (
                 <Field key={a.key} label={a.label}>
                   <input
@@ -331,28 +420,24 @@ export default function CatalogoPage() {
                     onChange={(e) => setForm({ ...form, [a.key]: e.target.value })}
                     placeholder={a.suggest?.[0] || ""}
                   />
-                  {/* Sugerencias, no restricción: la columna es texto libre y un
-                      inventario real siempre tiene medidas fuera del catálogo. */}
                   {a.suggest?.length ? (
                     <datalist id={`sug-${a.key}`}>{a.suggest.map((s) => <option key={s} value={s} />)}</datalist>
                   ) : null}
                 </Field>
               ))}
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="Precio"><input type="number" min="0" step="0.01" className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} required /></Field>
-              <Field label="Costo"><input type="number" min="0" step="0.01" className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.cost} onChange={(e) => setForm({ ...form, cost: e.target.value })} /></Field>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Field label="Precio"><input type="number" min="0" step="0.01" inputMode="decimal" className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} required /></Field>
+              <Field label="Costo"><input type="number" min="0" step="0.01" inputMode="decimal" className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.cost} onChange={(e) => setForm({ ...form, cost: e.target.value })} /></Field>
             </div>
-            {/* Inventario genérico (Fase 1). La unidad se muestra en todos los
-                giros; el resto solo donde el giro lo declara. */}
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <Field label="Unidad">
                 <select className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.unitOfMeasure} onChange={(e) => setForm({ ...form, unitOfMeasure: e.target.value })}>
-                  {UNITS.map((u) => <option key={u} value={u}>{u}</option>)}
+                  {UNITS.map((u) => <option key={u} value={u}>{unitLabel(u)}</option>)}
                 </select>
               </Field>
               {giroConfig(giro).unitOfMeasure ? (
-                <Field label="Piezas por caja"><input type="number" min="0" step="0.001" className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.unitsPerPackage} onChange={(e) => setForm({ ...form, unitsPerPackage: e.target.value })} placeholder="100" /></Field>
+                <Field label="Piezas por caja"><input type="number" min="0" step="0.001" inputMode="decimal" className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.unitsPerPackage} onChange={(e) => setForm({ ...form, unitsPerPackage: e.target.value })} placeholder="100" /></Field>
               ) : null}
               <Field label="Ubicación"><input className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.binLocation} onChange={(e) => setForm({ ...form, binLocation: e.target.value })} placeholder="P3-A2" /></Field>
             </div>
@@ -365,18 +450,44 @@ export default function CatalogoPage() {
         <Modal title={`Editar ${editSku.sku}`} onClose={() => setModal(null)}>
           <form onSubmit={saveEdit} className="space-y-3">
             <div className="rounded-xl border px-3 py-2 text-[12px] text-[var(--tx-mut)]" style={{ borderColor: "var(--bd-1)", background: "var(--surf-2)" }}>{variantLabelFor(giro, editSku)}</div>
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="Precio"><input type="number" min="0" step="0.01" className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={editForm.price} onChange={(e) => setEditForm({ ...editForm, price: e.target.value })} required /></Field>
-              <Field label="Costo"><input type="number" min="0" step="0.01" className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={editForm.cost} onChange={(e) => setEditForm({ ...editForm, cost: e.target.value })} /></Field>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Field label="Precio"><input type="number" min="0" step="0.01" inputMode="decimal" className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={editForm.price} onChange={(e) => setEditForm({ ...editForm, price: e.target.value })} required /></Field>
+              <Field label="Costo"><input type="number" min="0" step="0.01" inputMode="decimal" className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={editForm.cost} onChange={(e) => setEditForm({ ...editForm, cost: e.target.value })} /></Field>
             </div>
-            <Field label="Código de barras"><input className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={editForm.barcode} onChange={(e) => setEditForm({ ...editForm, barcode: e.target.value })} /></Field>
-            <label className="flex items-center justify-between gap-3 rounded-xl border px-3.5 py-3" style={{ borderColor: "var(--bd-1)" }}>
-              <span className="text-[13px] font-semibold text-[var(--tx-hi)]">SKU activo</span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Field label="Unidad de medida">
+                <select className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={editForm.unitOfMeasure} onChange={(e) => setEditForm({ ...editForm, unitOfMeasure: e.target.value })}>
+                  {UNITS.map((u) => <option key={u} value={u}>{unitLabel(u)}</option>)}
+                </select>
+              </Field>
+              <Field label={`Existencia mínima (${unitLabel(editForm.unitOfMeasure)})`}>
+                <input type="number" min="0" step={isBulkUnit(editForm.unitOfMeasure) ? "0.001" : "1"} inputMode="decimal" className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={editForm.minQty} onChange={(e) => setEditForm({ ...editForm, minQty: e.target.value })} />
+              </Field>
+            </div>
+            <Field label="Código de barras">
+              <div className="flex gap-2">
+                <input className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={editForm.barcode} onChange={(e) => setEditForm({ ...editForm, barcode: e.target.value })} />
+                <button type="button" onClick={() => setScanTarget("edit")} aria-label="Escanear código con cámara" className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border text-[var(--brand-dark)]" style={{ borderColor: "var(--bd-1)", background: "var(--iris-soft)" }}><Camera size={17} /></button>
+              </div>
+            </Field>
+            <label className="flex min-h-[48px] items-center justify-between gap-3 rounded-xl border px-3.5 py-3" style={{ borderColor: "var(--bd-1)" }}>
+              <span className="text-[13px] font-semibold text-[var(--tx-hi)]">SKU activo (habilitado para venta)</span>
               <input type="checkbox" checked={editForm.isActive} onChange={(e) => setEditForm({ ...editForm, isActive: e.target.checked })} className="h-5 w-5 accent-[var(--brand-primary)]" />
             </label>
             <ModalActions saving={saving} onCancel={() => setModal(null)} label="Guardar cambios" />
           </form>
         </Modal>
+      )}
+      {scanTarget && (
+        <BarcodeScannerModal
+          title="Escanear código del producto"
+          onScan={(code) => {
+            if (scanTarget === "create") setForm((f) => ({ ...f, barcode: code }));
+            else setEditForm((f) => ({ ...f, barcode: code }));
+            setScanTarget(null);
+          }}
+          onClose={() => setScanTarget(null)}
+        />
       )}
 
       {modal === "tiers" && tierSku && (
@@ -448,10 +559,10 @@ export default function CatalogoPage() {
 
 function Select({ value, onChange, label, options }: { value: string; onChange: (v: string) => void; label: string; options: Array<{ v: string; t: string }> }) {
   return (
-    <label className="inline-flex h-10 items-center gap-2 rounded-xl border bg-[var(--surf-1)] px-3 text-[13px] text-[var(--tx-mut)]" style={{ borderColor: "var(--bd-1)" }}>
+    <label className="inline-flex h-11 items-center gap-2 rounded-xl border bg-[var(--surf-1)] px-3 text-[13px] text-[var(--tx-mut)]" style={{ borderColor: "var(--bd-1)" }}>
       <span className="text-[var(--tx-dim)]">{label}</span>
-      <select value={value} onChange={(e) => onChange(e.target.value)} className="bg-transparent font-semibold text-[var(--tx-hi)] outline-none">{options.map((o) => <option key={o.v} value={o.v}>{o.t}</option>)}</select>
-      <ChevronDown size={13} className="text-[var(--tx-dim)]" />
+      <select value={value} onChange={(e) => onChange(e.target.value)} className="appearance-none bg-transparent pr-1 font-semibold text-[var(--tx-hi)] outline-none">{options.map((o) => <option key={o.v} value={o.v}>{o.t}</option>)}</select>
+      <ChevronDown size={14} className="pointer-events-none text-[var(--tx-dim)]" />
     </label>
   );
 }

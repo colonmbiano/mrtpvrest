@@ -31,6 +31,47 @@ export interface BackendSku {
 
 /** Lista de precios por tipo de cliente (Público, Contratista, …). */
 export interface PriceList { id: string; name: string; isDefault: boolean }
+
+/** Datos reales del negocio y sucursal para recibos, cotizaciones y envío. */
+export interface StoreInfo {
+  businessName: string;
+  branchName: string;
+  header: string;
+  subheader: string;
+  address: string;
+  phone: string;
+  whatsappNumber: string;
+  rfc: string;
+  footer: string;
+  hasDelivery: boolean;
+  deliveryFee: number;
+  deliveryMode: string;
+  currency: string;
+  timezone: string;
+}
+
+const STORE_INFO_KEY = "moda-store-info";
+
+export function getStoreInfo(): StoreInfo | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(STORE_INFO_KEY);
+    return raw ? (JSON.parse(raw) as StoreInfo) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setStoreInfo(info: StoreInfo | null): void {
+  if (typeof window === "undefined") return;
+  if (!info) {
+    window.localStorage.removeItem(STORE_INFO_KEY);
+    return;
+  }
+  try {
+    window.localStorage.setItem(STORE_INFO_KEY, JSON.stringify(info));
+  } catch { /* cuota llena */ }
+}
 export interface BackendProduct {
   id: string;
   name: string;
@@ -421,6 +462,7 @@ export function getLinkedName(): { location: string; restaurant: string } {
 
 export function unlink(): void {
   clearTenant();
+  setStoreInfo(null);
   if (typeof window !== "undefined") {
     window.localStorage.removeItem("moda-location-name");
     window.localStorage.removeItem("moda-restaurant-name");
@@ -434,18 +476,20 @@ export function unlink(): void {
 // retailGiro): es la primera llamada del POS y ya viaja en cada arranque, así
 // que no hace falta un round-trip extra. Se cachea en localStorage para que la
 // UI no arranque en ropa y salte a ferretería al resolver el fetch.
-export async function fetchCatalog(): Promise<{ products: UiProduct[]; priceLists: PriceList[] }> {
+export async function fetchCatalog(): Promise<{ products: UiProduct[]; priceLists: PriceList[]; storeInfo: StoreInfo | null }> {
   const { locationId } = getTenant();
   const qs = locationId ? `?locationId=${encodeURIComponent(locationId)}` : "";
-  const data = await apiFetch<{ products: BackendProduct[]; giro?: string; priceLists?: PriceList[] }>(
+  const data = await apiFetch<{ products: BackendProduct[]; giro?: string; priceLists?: PriceList[]; storeInfo?: StoreInfo | null }>(
     `/api/retail/v1/catalog${qs}`,
   );
   // Un backend anterior a la Fase 1 no manda `giro`: se conserva el cacheado.
   const giro: Giro = isGiro(data.giro) ? data.giro : getGiro();
   setTenant({ giro });
+  if (data.storeInfo) setStoreInfo(data.storeInfo);
   return {
     products: mapCatalogToProducts(data.products || [], giro),
     priceLists: data.priceLists || [],
+    storeInfo: data.storeInfo || getStoreInfo(),
   };
 }
 
@@ -457,6 +501,11 @@ export async function createSale(input: {
   lines: SaleLineInput[];
   payments: SalePaymentInput[];
   customerName?: string;
+  customerPhone?: string;
+  notes?: string;
+  isDelivery?: boolean;
+  deliveryFee?: number;
+  deliveryAddress?: string;
   discount?: number;
   tax?: number;
   /** Lista de precios con la que se cotizó. El backend la re-resuelve y rechaza
@@ -479,11 +528,16 @@ export async function createSale(input: {
       clientSaleId,
       lines: input.lines,
       payments: input.payments,
-      customerName: input.customerName,
+      customerName: input.customerName || undefined,
+      customerPhone: input.customerPhone || undefined,
+      notes: input.notes || undefined,
+      isDelivery: input.isDelivery || undefined,
+      deliveryFee: input.isDelivery ? Number(input.deliveryFee || 0) : undefined,
+      deliveryAddress: input.isDelivery && input.deliveryAddress ? input.deliveryAddress : undefined,
       discount: input.discount,
       tax: input.tax,
       priceListId: input.priceListId || undefined,
-      device: { deviceKey: getDeviceKey(), platform: "WINDOWS", name: "Caja MRTPV Retail" },
+      device: { deviceKey: getDeviceKey(), platform: "WEB", name: "Caja MRTPV Retail" },
     }),
   });
 }

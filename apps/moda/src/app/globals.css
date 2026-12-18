@@ -6,20 +6,26 @@
 :root{--body:#dfe5e2;--app:#f6f8f7;--card:#ffffff;--titlebar:#eef2f0;--line:#e8edea;--ink-900:#1b2520;--ink-700:#374640;--ink-500:#6b7a72;--ink-400:#93a199}
 [data-theme="dark"]{--body:#0a0f0d;--app:#0f1714;--card:#18211d;--titlebar:#0d1411;--line:#26322b;--ink-900:#eef3f0;--ink-700:#c4cfc9;--ink-500:#8f9d94;--ink-400:#6d7a71}
 
-html,body{height:100%;margin:0}
-body{background:var(--body);font-family:Inter,sans-serif}
+html,body{height:100%;height:100dvh;margin:0}
+html{scroll-padding-bottom:calc(4.5rem + env(safe-area-inset-bottom, 0px))}
+body{background:var(--body);font-family:Inter,sans-serif;overflow-wrap:break-word}
+h1,h2,h3{text-wrap:balance}
+img,video{max-inline-size:100%;block-size:auto}
 .tnum{font-variant-numeric:tabular-nums;font-family:'DM Mono',monospace}
 ::-webkit-scrollbar{width:10px;height:10px}
 ::-webkit-scrollbar-thumb{background:#cfd8d3;border-radius:8px;border:2px solid transparent;background-clip:content-box}
 
+/* Accesibilidad táctil en dispositivos móviles (WCAG 2.5.5) */
+@media (pointer: coarse) {
+  .touch-target { min-height: 44px; min-width: 44px; }
+}
+
 /* ── Responsive móvil/tablet (<1024px) ──────────────────────────────────────
-   El diseño es desktop-first (grids fijos por pantalla). Bajo lg apilamos los
-   layouts de nivel-pantalla (hijos directos de <main>) a una sola columna y
-   soltamos las alturas fijas para que el contenido fluya y la página scrollee. */
+   En pantallas <1024px los grids multi-columna de pantalla y sub-contenedores
+   de escritorio pasan a flujo vertical limpio con scroll natural. */
 @media (max-width: 1023px) {
   main > .grid { grid-template-columns: 1fr !important; height: auto !important; }
   main > .grid > * { min-width: 0; }
-  /* Cards con altura fija + scroll interno de desktop → fluidas en móvil. */
   main .h-full { height: auto !important; }
   main .overflow-hidden { overflow: visible !important; }
   main .overflow-y-auto { overflow-y: visible !important; }

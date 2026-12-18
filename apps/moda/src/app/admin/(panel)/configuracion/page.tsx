@@ -280,14 +280,21 @@ function UsuariosTab({ toast }: { toast: (k: "ok" | "err", m: string) => void })
               const initials = (u.name || "?").split(" ").map((x) => x[0]).slice(0, 2).join("").toUpperCase();
               const active = u.isActive !== false;
               return (
-                <li key={u.id} className="flex items-center gap-3 rounded-xl px-1 py-2">
-                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-[11px] font-bold" style={{ background: "var(--iris-soft)", color: "var(--brand-dark)" }}>{initials}</span>
-                  <span className="min-w-0 flex-1"><span className="block truncate text-[13px] font-semibold text-[var(--tx-hi)]">{u.name}</span><span className="block truncate text-[11px] text-[var(--tx-mut)]">{u.phone || "Sin teléfono"}</span></span>
-                  <StatusBadge status={ROLE_LABEL[u.role] || u.role} />
-                  <StatusBadge status={active ? "activo" : "inactivo"} label={active ? "Activo" : "Inactivo"} />
-                  <span className="shrink-0" title={active ? "Desactivar" : "Activar"} style={{ opacity: toggling === u.id ? 0.5 : 1 }}>
-                    <ToggleSwitch on={active} onChange={toggling === u.id ? undefined : () => toggleActive(u)} label={`Activar ${u.name}`} />
-                  </span>
+                <li key={u.id} className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 rounded-xl border px-3 py-2.5 sm:border-0 sm:px-1 sm:py-2" style={{ borderColor: "var(--bd-1)" }}>
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-[11px] font-bold" style={{ background: "var(--iris-soft)", color: "var(--brand-dark)" }}>{initials}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[13px] font-semibold text-[var(--tx-hi)]">{u.name}</span>
+                      <span className="block truncate text-[11px] text-[var(--tx-mut)]">{u.phone || "Sin teléfono"}</span>
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <StatusBadge status={ROLE_LABEL[u.role] || u.role} />
+                    <StatusBadge status={active ? "activo" : "inactivo"} label={active ? "Activo" : "Inactivo"} />
+                    <span className="shrink-0" title={active ? "Desactivar" : "Activar"} style={{ opacity: toggling === u.id ? 0.5 : 1 }}>
+                      <ToggleSwitch on={active} onChange={toggling === u.id ? undefined : () => toggleActive(u)} label={`Activar ${u.name}`} />
+                    </span>
+                  </div>
                 </li>
               );
             })}

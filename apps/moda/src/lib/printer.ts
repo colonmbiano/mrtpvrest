@@ -55,31 +55,61 @@ const sep = (width = 48) => "-".repeat(width) + "\n";
 
 export interface ReceiptInput {
   folio: string;
-  items: { name: string; qty: number; price: number; color?: string; size?: string }[];
+  items: { name: string; qty: number; price: number; color?: string; size?: string; unit?: string }[];
   subtotal: number;
   desc?: number;
+  deliveryFee?: number;
+  deliveryAddress?: string;
+  customerName?: string;
+  customerPhone?: string;
   total: number;
   method?: string;
   cashier?: string;
+  isQuote?: boolean;
+  quoteValidUntil?: string;
 }
 
 export interface PrinterConfig {
   ip: string;
   port: number;
   storeName: string;
+  branchName: string;
+  subheader: string;
   address: string;
   rfcTel: string;
+  footer: string;
 }
 
 export function getPrinterConfig(): PrinterConfig {
   const g = (k: string, d = "") =>
     (typeof window !== "undefined" && window.localStorage.getItem(k)) || d;
+  let storeInfo: Record<string, unknown> | null = null;
+  if (typeof window !== "undefined") {
+    try {
+      const raw = window.localStorage.getItem("moda-store-info");
+      if (raw) storeInfo = JSON.parse(raw);
+    } catch { /* ignore */ }
+  }
+  const linkedRest = g("moda-restaurant-name");
+  const linkedLoc = g("moda-location-name");
+  const storeName = String(storeInfo?.businessName || linkedRest || g("moda-store-name", "MRTPV Retail"));
+  const branchName = String(storeInfo?.branchName || linkedLoc || "");
+  const subheader = String(storeInfo?.subheader || "");
+  const address = String(storeInfo?.address || g("moda-store-address", ""));
+  const rfc = String(storeInfo?.rfc || "").trim();
+  const phone = String(storeInfo?.phone || storeInfo?.whatsappNumber || "").trim();
+  const rfcTelParts = [rfc ? `RFC ${rfc}` : "", phone ? `Tel/WA ${phone}` : ""].filter(Boolean);
+  const rfcTel = rfcTelParts.length ? rfcTelParts.join(" · ") : g("moda-store-rfctel", "");
+  const footer = String(storeInfo?.footer || "Gracias por su preferencia");
   return {
     ip: g("moda-printer-ip"),
     port: Number(g("moda-printer-port", "9100")) || 9100,
-    storeName: g("moda-store-name", "MODA+"),
-    address: g("moda-store-address", "Av. Masaryk 100, Polanco"),
-    rfcTel: g("moda-store-rfctel", "RFC MPL230114AB1 · Tel 55 1234 0000"),
+    storeName,
+    branchName,
+    subheader,
+    address,
+    rfcTel,
+    footer,
   };
 }
 
@@ -95,25 +125,38 @@ export function buildReceipt(sale: ReceiptInput, cfg = getPrinterConfig()): stri
   const now = new Date().toLocaleString("es-MX", { dateStyle: "short", timeStyle: "short" });
   let r = CMD.INIT + CMD.ALIGN_C;
   r += CMD.BOLD_ON + CMD.BIG + ascii(cfg.storeName) + "\n" + CMD.NORMAL + CMD.BOLD_OFF;
-  r += "SMART RETAIL FLOW\n";
-  r += ascii(cfg.address) + "\n" + ascii(cfg.rfcTel) + "\n";
+  if (cfg.branchName) r += ascii(cfg.branchName) + "\n";
+  if (cfg.subheader) r += ascii(cfg.subheader) + "\n";
+  if (cfg.address) r += ascii(cfg.address) + "\n";
+  if (cfg.rfcTel) r += ascii(cfg.rfcTel) + "\n";
+  if (sale.isQuote) r += CMD.BOLD_ON + "*** COTIZACION (NO ES COMPROBANTE DE PAGO) ***\n" + CMD.BOLD_OFF;
   r += CMD.ALIGN_L + sep();
-  r += row("Folio", sale.folio) + row("Cajero", sale.cashier || "-") + row("Fecha", now);
+  r += row(sale.isQuote ? "Cotizacion" : "Folio", sale.folio);
+  if (sale.customerName) r += row("Cliente", sale.customerName);
+  if (sale.customerPhone) r += row("Tel", sale.customerPhone);
+  r += row("Atendio", sale.cashier || "-") + row("Fecha", now);
+  if (sale.quoteValidUntil) r += row("Vigencia", sale.quoteValidUntil);
   r += sep();
   for (const it of sale.items) {
     r += ascii(it.name) + "\n";
-    const variant = [it.color, it.size].filter(Boolean).join("/");
-    r += row(`${it.qty} x ${money(it.price)}${variant ? " " + variant : ""}`, money(it.price * it.qty));
+    const unitStr = it.unit === "M3" ? "m3" : (it.unit || "");
+    const variant = [it.color !== "Único" ? it.color : "", it.size !== "Única" ? it.size : ""].filter(Boolean).join("/");
+    r += row(`${it.qty}${unitStr ? " " + unitStr : ""} x ${money(it.price)}${variant ? " " + variant : ""}`, money(it.price * it.qty));
   }
   r += sep();
   r += row("Subtotal", money(sale.subtotal));
   if (sale.desc) r += row("Descuento", "-" + money(sale.desc));
+  if (sale.deliveryFee && sale.deliveryFee > 0) r += row("Envio a domicilio", money(sale.deliveryFee));
   r += CMD.BOLD_ON + CMD.BIG + row("TOTAL", money(sale.total), 24) + CMD.NORMAL + CMD.BOLD_OFF;
   r += row("IVA 16% incluido", money(iva));
-  r += row(sale.method || "Efectivo", money(sale.total));
+  if (!sale.isQuote) r += row(sale.method || "Efectivo", money(sale.total));
+  if (sale.deliveryAddress) {
+    r += sep();
+    r += "Entrega: " + ascii(sale.deliveryAddress) + "\n";
+  }
   r += sep();
   r += CMD.ALIGN_C + code128(sale.folio) + "\n" + sale.folio + "\n\n";
-  r += "Gracias por tu compra\nCambios en 30 dias con ticket\n";
+  r += ascii(cfg.footer) + "\n";
   r += CMD.feed(4) + CMD.CUT;
   return r;
 }

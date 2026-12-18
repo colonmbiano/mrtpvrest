@@ -11,14 +11,14 @@ export default function AdminTopbar({ title, subtitle, searchPlaceholder = "Busc
   const initial = (name.trim()[0] || "R").toUpperCase();
 
   return (
-    <header className="mb-5 flex items-center gap-3">
-      <button type="button" onClick={drawer.open} aria-label="Abrir menú" className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border bg-[var(--surf-1)] text-[var(--tx-hi)] lg:hidden" style={{ borderColor: "var(--bd-1)" }}>
-        <Menu size={18} />
+    <header className="mb-5 flex items-start sm:items-center gap-3">
+      <button type="button" onClick={drawer.open} aria-label="Abrir menú" className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border bg-[var(--surf-1)] text-[var(--tx-hi)] lg:hidden" style={{ borderColor: "var(--bd-1)" }}>
+        <Menu size={20} />
       </button>
 
       <div className="min-w-0 flex-1">
-        <h1 className="truncate text-[26px] font-extrabold leading-tight tracking-tight text-[var(--tx-hi)] md:text-[30px]" style={{ fontFamily: "var(--font-syne), Syne, sans-serif" }}>{title}</h1>
-        {subtitle && <p className="mt-0.5 truncate text-[13px] text-[var(--tx-mut)]">{subtitle}</p>}
+        <h1 className="text-[22px] sm:text-[26px] font-extrabold leading-tight tracking-tight text-[var(--tx-hi)] md:text-[30px]" style={{ fontFamily: "var(--font-syne), Syne, sans-serif" }}>{title}</h1>
+        {subtitle && <p className="mt-0.5 text-[12px] sm:text-[13px] text-[var(--tx-mut)] leading-snug">{subtitle}</p>}
       </div>
 
       <label className="hidden h-11 max-w-[360px] flex-1 items-center gap-2.5 rounded-xl border bg-[var(--surf-1)] px-3.5 xl:flex" style={{ borderColor: "var(--bd-1)" }}>
@@ -27,15 +27,10 @@ export default function AdminTopbar({ title, subtitle, searchPlaceholder = "Busc
         <span className="hidden shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[10px] text-[var(--tx-dim)] 2xl:inline" style={{ borderColor: "var(--bd-1)" }}>⌘K</span>
       </label>
 
-      <button type="button" aria-label="Notificaciones" className="relative grid h-11 w-11 shrink-0 place-items-center rounded-xl border bg-[var(--surf-1)] text-[var(--tx-mut)] hover:text-[var(--tx-hi)]" style={{ borderColor: "var(--bd-1)" }}>
-        <Bell size={18} />
-        <span className="absolute -right-1 -top-1 grid h-4 min-w-4 place-items-center rounded-full px-1 text-[9px] font-bold text-white" style={{ background: "var(--brand-primary)" }}>3</span>
-      </button>
-
-      <button type="button" className="flex shrink-0 items-center gap-2 rounded-xl border bg-[var(--surf-1)] py-1.5 pl-1.5 pr-2.5" style={{ borderColor: "var(--bd-1)" }}>
+      <button type="button" aria-label="Perfil" className="flex h-11 shrink-0 items-center gap-2 rounded-xl border bg-[var(--surf-1)] px-2 sm:pl-1.5 sm:pr-2.5" style={{ borderColor: "var(--bd-1)" }}>
         <span className="grid h-8 w-8 place-items-center rounded-lg text-[13px] font-bold text-white" style={{ background: "var(--brand-primary)" }}>{initial}</span>
         <span className="hidden text-[13px] font-semibold text-[var(--tx-hi)] sm:inline">{name}</span>
-        <ChevronDown size={15} className="text-[var(--tx-dim)]" />
+        <ChevronDown size={15} className="hidden sm:block text-[var(--tx-dim)]" />
       </button>
     </header>
   );

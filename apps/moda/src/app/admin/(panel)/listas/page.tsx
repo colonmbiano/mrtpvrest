@@ -344,9 +344,9 @@ export default function ListasPage() {
               ) : (
                 <button type="button" onClick={() => makeDefault(selected)} disabled={saving} className="inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-semibold text-[var(--tx-mut)] disabled:opacity-50" style={{ borderColor: "var(--bd-1)" }}><Star size={12} /> Hacer predeterminada</button>
               )}
-              <button type="button" onClick={() => { setListForm({ name: selected.name, isDefault: selected.isDefault }); setModal("rename"); }} aria-label="Renombrar lista" title="Renombrar" className="grid h-7 w-7 place-items-center rounded-lg border text-[var(--tx-mut)] hover:bg-[var(--surf-2)]" style={{ borderColor: "var(--bd-1)" }}><Pencil size={13} /></button>
-              <button type="button" onClick={() => deleteList(selected)} disabled={saving} aria-label="Eliminar lista" title="Eliminar" className="grid h-7 w-7 place-items-center rounded-lg border text-[var(--tx-mut)] hover:text-red-500 disabled:opacity-50" style={{ borderColor: "var(--bd-1)" }}><Trash2 size={13} /></button>
-              <button type="button" onClick={load} disabled={loading} aria-label="Actualizar" className="grid h-7 w-7 place-items-center rounded-lg border text-[var(--tx-mut)] disabled:opacity-50" style={{ borderColor: "var(--bd-1)" }}><RefreshCw size={13} className={loading ? "animate-spin" : ""} /></button>
+              <button type="button" onClick={() => { setListForm({ name: selected.name, isDefault: selected.isDefault }); setModal("rename"); }} aria-label="Renombrar lista" title="Renombrar" className="grid h-10 w-10 sm:h-8 sm:w-8 place-items-center rounded-lg border text-[var(--tx-mut)] hover:bg-[var(--surf-2)]" style={{ borderColor: "var(--bd-1)" }}><Pencil size={14} /></button>
+              <button type="button" onClick={() => deleteList(selected)} disabled={saving} aria-label="Eliminar lista" title="Eliminar" className="grid h-10 w-10 sm:h-8 sm:w-8 place-items-center rounded-lg border text-[var(--tx-mut)] hover:text-red-500 disabled:opacity-50" style={{ borderColor: "var(--bd-1)" }}><Trash2 size={14} /></button>
+              <button type="button" onClick={load} disabled={loading} aria-label="Actualizar" className="grid h-10 w-10 sm:h-8 sm:w-8 place-items-center rounded-lg border text-[var(--tx-mut)] disabled:opacity-50" style={{ borderColor: "var(--bd-1)" }}><RefreshCw size={14} className={loading ? "animate-spin" : ""} /></button>
             </div>
           }
         >
@@ -359,26 +359,76 @@ export default function ListasPage() {
           </div>
 
           <div className="mb-3 flex flex-wrap items-center gap-2">
-            <label className="flex h-10 min-w-[200px] flex-1 items-center gap-2 rounded-xl border bg-[var(--surf-1)] px-3 sm:max-w-xs" style={{ borderColor: "var(--bd-1)" }}>
+            <label className="flex h-11 min-w-[200px] flex-1 items-center gap-2 rounded-xl border bg-[var(--surf-1)] px-3 sm:max-w-xs" style={{ borderColor: "var(--bd-1)" }}>
               <Search size={16} className="text-[var(--tx-dim)]" />
               <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar SKU, producto…" className="min-w-0 flex-1 bg-transparent text-[13px] outline-none text-[var(--tx-hi)] placeholder:text-[var(--tx-dim)]" />
             </label>
-            <label className="inline-flex h-10 items-center gap-2 rounded-xl border bg-[var(--surf-1)] px-3 text-[13px] text-[var(--tx-mut)]" style={{ borderColor: "var(--bd-1)" }}>
+            <label className="inline-flex h-11 items-center gap-2 rounded-xl border bg-[var(--surf-1)] px-3 text-[13px] text-[var(--tx-mut)]" style={{ borderColor: "var(--bd-1)" }}>
               <span className="text-[var(--tx-dim)]">Categoría</span>
-              <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)} className="bg-transparent font-semibold text-[var(--tx-hi)] outline-none">
+              <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)} className="appearance-none bg-transparent pr-1 font-semibold text-[var(--tx-hi)] outline-none">
                 <option value="all">Todas</option>
                 {categories.map((c) => <option key={c} value={c}>{c}</option>)}
               </select>
-              <ChevronDown size={13} className="text-[var(--tx-dim)]" />
+              <ChevronDown size={14} className="pointer-events-none text-[var(--tx-dim)]" />
             </label>
             <button type="button" onClick={() => { setBulkForm({ pct: "", roundPeso: true }); setModal("bulk"); }} disabled={rows.length === 0}
-              className="ml-auto inline-flex h-10 items-center gap-2 rounded-xl border px-3.5 text-[13px] font-semibold text-[var(--tx-hi)] disabled:opacity-50" style={{ borderColor: "var(--bd-1)" }}>
+              className="w-full sm:w-auto sm:ml-auto inline-flex h-11 items-center justify-center gap-2 rounded-xl border px-3.5 text-[13px] font-semibold text-[var(--tx-hi)] disabled:opacity-50" style={{ borderColor: "var(--bd-1)" }}>
               <Percent size={15} /> Aplicar % sobre catálogo
             </button>
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[760px] text-left">
+          {rows.length === 0 ? (
+            <div className="py-10 px-4 text-center text-[13px] text-[var(--tx-mut)]">
+              {allRows.length === 0
+                ? "Aún no hay SKUs activos en el catálogo. Captura precios y activa tus productos en Catálogo & Stock para asignarlos a esta lista."
+                : "Ningún SKU coincide con los filtros."}
+            </div>
+          ) : (
+            <>
+              {/* Tarjetas móvil (< md) */}
+              <div className="md:hidden space-y-2.5">
+                {rows.map((r) => {
+                  const item = items[r.id];
+                  const catalog = Number(r.price);
+                  const cost = Number(r.cost || 0);
+                  const effective = item ? item.price : catalog;
+                  const m = marginPct(effective, cost);
+                  const busy = busySkus.has(r.id);
+                  return (
+                    <div key={r.id} className="rounded-2xl border p-3.5 space-y-2" style={{ borderColor: "var(--bd-1)" }}>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-[14px] font-bold text-[var(--tx-hi)]">{r.product.name}</div>
+                          <div className="font-mono text-[11px] text-[var(--tx-mut)]">{r.sku} · Catálogo {money(catalog)}</div>
+                        </div>
+                        {m != null && <span className="tnum text-[11px] font-semibold text-[var(--tx-mut)]">{m.toFixed(0)}%</span>}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="number" min="0" step="0.01" inputMode="decimal"
+                          className="h-11 flex-1 rounded-xl border bg-[var(--surf-1)] px-3 text-right text-[14px] font-semibold tnum text-[var(--tx-hi)] outline-none focus:border-[var(--brand-primary)] disabled:opacity-50"
+                          style={{ borderColor: item ? "var(--brand-primary)" : "var(--bd-1)" }}
+                          placeholder={`Hereda ${catalog.toFixed(2)}`}
+                          disabled={busy}
+                          value={drafts[r.id] ?? (item ? String(item.price) : "")}
+                          onChange={(e) => setDrafts((d) => ({ ...d, [r.id]: e.target.value }))}
+                          onBlur={() => commit(r)}
+                          onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+                        />
+                        {item && (
+                          <button type="button" onClick={() => clearPrice(r, item.id)} disabled={busy} aria-label="Volver a catálogo" className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border text-[var(--tx-mut)]" style={{ borderColor: "var(--bd-1)" }}>
+                            <X size={16} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Tabla escritorio (>= md) */}
+              <div tabIndex={0} role="region" aria-label="Precios por lista" className="hidden md:block overflow-x-auto">
+                <table className="w-full min-w-[760px] text-left">
               <thead>
                 <tr className="border-b text-[11px] font-semibold uppercase tracking-wide text-[var(--tx-dim)]" style={{ borderColor: "var(--bd-1)" }}>
                   <th className="py-2.5 pr-3">Producto</th>
@@ -451,14 +501,11 @@ export default function ListasPage() {
                     </tr>
                   );
                 })}
-                {rows.length === 0 && (
-                  <tr><td colSpan={6} className="py-10 text-center text-[13px] text-[var(--tx-mut)]">
-                    {allRows.length === 0 ? "Aún no hay SKUs en el catálogo." : "Ningún SKU coincide con el filtro."}
-                  </td></tr>
-                )}
               </tbody>
             </table>
-          </div>
+              </div>
+            </>
+          )}
           <div className="pt-2 text-[12px] text-[var(--tx-mut)]">
             {num(withPrice)} con precio propio · {num(rows.length - withPrice)} heredan catálogo
             {rows.length !== allRows.length && <> · mostrando {num(rows.length)} de {num(allRows.length)}</>}
