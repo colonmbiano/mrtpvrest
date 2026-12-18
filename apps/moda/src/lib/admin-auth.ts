@@ -4,6 +4,7 @@
 
 export const ADMIN_KEYS = {
   token: "moda-admin-token",
+  refresh: "moda-admin-refresh",
   user: "moda-admin-user",
   restaurantId: "moda-admin-restaurantId",
   locationId: "moda-admin-locationId",
@@ -45,6 +46,17 @@ export function setAdminToken(token: string | null): void {
   if (typeof window === "undefined") return;
   if (token) localStorage.setItem(ADMIN_KEYS.token, token);
   else localStorage.removeItem(ADMIN_KEYS.token);
+}
+
+export function getAdminRefreshToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return localStorage.getItem(ADMIN_KEYS.refresh);
+}
+
+export function setAdminRefreshToken(token: string | null): void {
+  if (typeof window === "undefined") return;
+  if (token) localStorage.setItem(ADMIN_KEYS.refresh, token);
+  else localStorage.removeItem(ADMIN_KEYS.refresh);
 }
 
 export function clearAdminSession(): void {

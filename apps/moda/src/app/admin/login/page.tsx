@@ -4,7 +4,7 @@ import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Eye, EyeOff, LockKeyhole, Mail, ShoppingBag, ArrowRight, AlertCircle } from "lucide-react";
 import api from "@/lib/admin-api";
-import { ADMIN_KEYS, setAdminToken } from "@/lib/admin-auth";
+import { ADMIN_KEYS, setAdminRefreshToken, setAdminToken } from "@/lib/admin-auth";
 
 interface Loc {
   id: string;
@@ -25,11 +25,12 @@ export default function AdminLoginPage() {
     setLoading(true);
     setError("");
     try {
-      const { data } = await api.post<{ accessToken: string; user: { restaurantId?: string } & Record<string, unknown> }>(
+      const { data } = await api.post<{ accessToken: string; refreshToken?: string; user: { restaurantId?: string } & Record<string, unknown> }>(
         "/api/auth/login",
         { email, password },
       );
       setAdminToken(data.accessToken);
+      setAdminRefreshToken(data.refreshToken || null);
       localStorage.setItem(ADMIN_KEYS.user, JSON.stringify(data.user));
       if (data.user?.restaurantId) localStorage.setItem(ADMIN_KEYS.restaurantId, data.user.restaurantId);
 

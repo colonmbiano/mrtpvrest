@@ -7,6 +7,7 @@
 
 import { getApiUrl } from "./config";
 import { ADMIN_KEYS, getAdminToken } from "./admin-auth";
+import { refreshAdminSession } from "./admin-api";
 
 const MAX_SIDE = 1200;
 const QUALITY = 0.82;
@@ -68,21 +69,27 @@ export async function uploadProductImage(file: File): Promise<string> {
   const body = new FormData();
   body.append("image", blob, "producto.jpg");
 
-  const headers: Record<string, string> = {};
-  const token = getAdminToken();
-  if (token) headers["Authorization"] = `Bearer ${token}`;
-  const restaurantId = typeof window !== "undefined" ? localStorage.getItem(ADMIN_KEYS.restaurantId) : null;
-  if (restaurantId) headers["x-restaurant-id"] = restaurantId;
+  const send = () => {
+    const headers: Record<string, string> = {};
+    const token = getAdminToken();
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+    const restaurantId = typeof window !== "undefined" ? localStorage.getItem(ADMIN_KEYS.restaurantId) : null;
+    if (restaurantId) headers["x-restaurant-id"] = restaurantId;
+    return fetch(`${getApiUrl()}/api/upload/image`, { method: "POST", headers, body });
+  };
 
   let res: Response;
   try {
-    res = await fetch(`${getApiUrl()}/api/upload/image`, { method: "POST", headers, body });
+    res = await send();
+    // Sesión vencida a mitad del alta: se renueva y se reintenta una vez.
+    if (res.status === 401 && (await refreshAdminSession())) res = await send();
   } catch {
     throw new Error("Sin conexión. La foto no se subió.");
   }
   const data = (await res.json().catch(() => null)) as { url?: string; error?: string } | null;
   if (!res.ok || !data?.url) {
     if (res.status === 403) throw new Error("Tu usuario no tiene permiso para subir fotos.");
+    if (res.status === 401) throw new Error("Tu sesión venció. Vuelve a entrar para subir la foto.");
     throw new Error(data?.error || "No se pudo subir la foto.");
   }
   return data.url;

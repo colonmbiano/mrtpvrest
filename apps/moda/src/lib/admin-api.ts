@@ -4,7 +4,7 @@
 // para reusar tal cual la pantalla de catálogo portada del admin web.
 
 import { getApiUrl } from "./config";
-import { ADMIN_KEYS, clearAdminSession, getAdminToken } from "./admin-auth";
+import { ADMIN_KEYS, clearAdminSession, getAdminRefreshToken, getAdminToken, setAdminRefreshToken, setAdminToken } from "./admin-auth";
 
 type Method = "GET" | "POST" | "PUT" | "DELETE";
 
@@ -13,7 +13,44 @@ interface AxiosLikeError {
   message: string;
 }
 
-async function request<T>(method: Method, path: string, data?: unknown): Promise<{ data: T }> {
+// El access token dura 15 min. Sin renovarlo, el dueño salía al login a mitad de
+// un alta (y perdía el formulario). Al primer 401 se renueva con el refresh token
+// una sola vez — compartido entre peticiones simultáneas, porque el backend rota
+// el refresh y un segundo intento con el viejo fallaría — y se reintenta.
+let refreshing: Promise<boolean> | null = null;
+export function refreshAdminSession(): Promise<boolean> {
+  if (refreshing) return refreshing;
+  const refreshToken = getAdminRefreshToken();
+  if (!refreshToken) return Promise.resolve(false);
+  refreshing = (async () => {
+    try {
+      const res = await fetch(getApiUrl() + "/api/auth/refresh", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refreshToken }),
+      });
+      if (!res.ok) return false;
+      const out = (await res.json()) as { accessToken?: string; refreshToken?: string };
+      if (!out.accessToken) return false;
+      setAdminToken(out.accessToken);
+      if (out.refreshToken) setAdminRefreshToken(out.refreshToken);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      setTimeout(() => { refreshing = null; }, 0);
+    }
+  })();
+  return refreshing;
+}
+
+function goToLogin() {
+  clearAdminSession();
+  const next = window.location.pathname + window.location.search;
+  window.location.href = `/admin/login/?next=${encodeURIComponent(next)}`;
+}
+
+async function request<T>(method: Method, path: string, data?: unknown, retried = false): Promise<{ data: T }> {
   const base = getApiUrl();
   const headers: Record<string, string> = {};
   if (typeof window !== "undefined") {
@@ -48,9 +85,9 @@ async function request<T>(method: Method, path: string, data?: unknown): Promise
   }
 
   if (!res.ok) {
-    if (res.status === 401 && typeof window !== "undefined" && !window.location.pathname.includes("/admin/login")) {
-      clearAdminSession();
-      window.location.href = "/admin/login";
+    if (res.status === 401 && typeof window !== "undefined" && !window.location.pathname.includes("/admin/login") && path !== "/api/auth/login") {
+      if (!retried && (await refreshAdminSession())) return request<T>(method, path, data, true);
+      goToLogin();
     }
     const err: AxiosLikeError = {
       response: { data: payload, status: res.status },
