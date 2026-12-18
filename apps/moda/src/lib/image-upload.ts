@@ -63,26 +63,31 @@ export async function compressImage(file: File): Promise<Blob> {
   }
 }
 
-/** Comprime y sube la foto con la sesión del dueño. Devuelve la URL https pública. */
-export async function uploadProductImage(file: File): Promise<string> {
-  const blob = await compressImage(file);
-  const body = new FormData();
-  body.append("image", blob, "producto.jpg");
-
+// fetch con la sesión del dueño; si el token venció a mitad del alta se renueva
+// y se reintenta una vez.
+async function adminFetch(path: string, makeBody: () => BodyInit): Promise<Response> {
   const send = () => {
     const headers: Record<string, string> = {};
     const token = getAdminToken();
     if (token) headers["Authorization"] = `Bearer ${token}`;
     const restaurantId = typeof window !== "undefined" ? localStorage.getItem(ADMIN_KEYS.restaurantId) : null;
     if (restaurantId) headers["x-restaurant-id"] = restaurantId;
-    return fetch(`${getApiUrl()}/api/upload/image`, { method: "POST", headers, body });
+    return fetch(`${getApiUrl()}${path}`, { method: "POST", headers, body: makeBody() });
   };
+  let res = await send();
+  if (res.status === 401 && (await refreshAdminSession())) res = await send();
+  return res;
+}
 
+/** Sube una foto ya reducida. Devuelve la URL https pública. */
+export async function uploadImageBlob(blob: Blob): Promise<string> {
   let res: Response;
   try {
-    res = await send();
-    // Sesión vencida a mitad del alta: se renueva y se reintenta una vez.
-    if (res.status === 401 && (await refreshAdminSession())) res = await send();
+    res = await adminFetch("/api/upload/image", () => {
+      const body = new FormData();
+      body.append("image", blob, "producto.jpg");
+      return body;
+    });
   } catch {
     throw new Error("Sin conexión. La foto no se subió.");
   }
@@ -93,4 +98,34 @@ export async function uploadProductImage(file: File): Promise<string> {
     throw new Error(data?.error || "No se pudo subir la foto.");
   }
   return data.url;
+}
+
+export interface ProductSuggestion { name: string; category: string; brand: string }
+
+/**
+ * Pide a la IA nombre, categoría y marca a partir de la foto. Es una ayuda
+ * opcional: cualquier fallo (sin IA configurada, sin red, foto rara) devuelve
+ * null y el alta sigue como si nada.
+ */
+export async function suggestProductFromBlob(blob: Blob, opts: { giro: string; categories: string[] }): Promise<ProductSuggestion | null> {
+  try {
+    const res = await adminFetch("/api/ai/suggest-product", () => {
+      const body = new FormData();
+      body.append("image", blob, "producto.jpg");
+      body.append("giro", opts.giro);
+      body.append("categories", JSON.stringify(opts.categories.slice(0, 40)));
+      return body;
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as Partial<ProductSuggestion>;
+    const out = { name: String(data.name || "").trim(), category: String(data.category || "").trim(), brand: String(data.brand || "").trim() };
+    return out.name || out.category ? out : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Comprime y sube la foto con la sesión del dueño. Devuelve la URL https pública. */
+export async function uploadProductImage(file: File): Promise<string> {
+  return uploadImageBlob(await compressImage(file));
 }

@@ -1,26 +1,30 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Camera, ImagePlus, Loader2, Trash2 } from "lucide-react";
-import { uploadProductImage } from "@/lib/image-upload";
+import { Camera, ImagePlus, Loader2, Sparkles, Trash2 } from "lucide-react";
+import { compressImage, suggestProductFromBlob, uploadImageBlob, type ProductSuggestion } from "@/lib/image-upload";
 
 /**
  * Foto del producto pensada para el celular: "Tomar foto" abre directo la cámara
  * trasera (capture="environment") y "Galería" deja elegir una existente. La foto
- * se comprime y se sube al elegirla; el formulario solo guarda la URL.
+ * se reduce una sola vez y con ese mismo archivo se sube y, si se pide, se
+ * consulta a la IA en paralelo para sugerir nombre y categoría.
  */
 export default function PhotoPicker({
   value,
   onChange,
   onUploadingChange,
+  suggest,
 }: {
   value: string | null;
   onChange: (url: string | null) => void;
   onUploadingChange?: (uploading: boolean) => void;
+  suggest?: { giro: string; categories: string[]; onSuggestion: (s: ProductSuggestion) => void };
 }) {
   const cameraRef = useRef<HTMLInputElement | null>(null);
   const galleryRef = useRef<HTMLInputElement | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [thinking, setThinking] = useState(false);
   const [error, setError] = useState("");
 
   const handle = async (file: File | undefined | null) => {
@@ -29,7 +33,13 @@ export default function PhotoPicker({
     setUploading(true);
     onUploadingChange?.(true);
     try {
-      onChange(await uploadProductImage(file));
+      const blob = await compressImage(file);
+      if (suggest) {
+        setThinking(true);
+        // No se espera: la sugerencia llega cuando llega y nunca bloquea guardar.
+        suggestProductFromBlob(blob, suggest).then((s) => { if (s) suggest.onSuggestion(s); }).finally(() => setThinking(false));
+      }
+      onChange(await uploadImageBlob(blob));
     } catch (e) {
       setError(e instanceof Error ? e.message : "No se pudo subir la foto.");
     } finally {
@@ -68,11 +78,15 @@ export default function PhotoPicker({
               <ImagePlus size={16} /> Galería
             </button>
           </div>
-          {value && !uploading && (
+          {thinking ? (
+            <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--brand-dark)]" role="status">
+              <Sparkles size={13} className="animate-pulse" /> Reconociendo el producto…
+            </span>
+          ) : value && !uploading ? (
             <button type="button" onClick={() => onChange(null)} className="inline-flex items-center gap-1 self-start text-[12px] font-semibold text-[var(--tx-mut)]">
               <Trash2 size={13} /> Quitar foto
             </button>
-          )}
+          ) : null}
         </div>
       </div>
       {error && <p className="mt-1.5 text-[12px] font-semibold text-[var(--err)]" role="alert">{error}</p>}

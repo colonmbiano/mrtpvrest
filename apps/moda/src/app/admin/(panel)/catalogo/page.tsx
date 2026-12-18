@@ -4,7 +4,7 @@ import { createElement, FormEvent, ReactNode, useCallback, useEffect, useMemo, u
 import {
   Search, Filter, ChevronDown, PackagePlus, Pencil, ArrowLeftRight, ClipboardCheck,
   AlertTriangle, Shirt, Wrench, Car, Boxes, DollarSign, RefreshCw, X, Plus, Layers, Trash2, Camera,
-  ScanBarcode, ChevronUp, CheckCircle2,
+  ScanBarcode, ChevronUp, CheckCircle2, Sparkles,
 } from "lucide-react";
 import api from "@/lib/admin-api";
 import { money, num } from "@/lib/admin-format";
@@ -102,6 +102,8 @@ export default function CatalogoPage() {
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [showMore, setShowMore] = useState(false);
+  // Campos que llenó la IA a partir de la foto (se marcan para que el dueño los revise).
+  const [aiFilled, setAiFilled] = useState<{ name?: string; category?: string; brand?: string } | null>(null);
   const [pendingOnly, setPendingOnly] = useState(false);
   const [toast, setToast] = useState<{ msg: string; tone: "ok" | "err" } | null>(null);
   const notify = useCallback((msg: string, tone: "ok" | "err" = "err") => setToast({ msg, tone }), []);
@@ -153,7 +155,7 @@ export default function CatalogoPage() {
       const okQ = !q || [r.sku.sku, r.sku.barcode, r.sku.product.name, r.sku.size, r.sku.color, r.sku.material, r.sku.style, r.sku.binLocation].filter(Boolean).join(" ").toLowerCase().includes(q);
       const okCat = categoryFilter === "all" || r.sku.product.category === categoryFilter;
       const st = stockStatus(Number(r.qty), Number(r.minQty));
-      const okStock = stockFilter === "all" || st === stockFilter;
+      const okStock = stockFilter === "all" || st === stockFilter || (stockFilter === "reabastecer" && st !== "disponible");
       const okPending = !pendingOnly || isPending(r.sku);
       return okQ && okCat && okStock && okPending;
     });
@@ -171,7 +173,7 @@ export default function CatalogoPage() {
 
   function openCreate(barcode = "") {
     setForm({ ...emptyProduct, barcode });
-    setImageUrl(null); setMode("new"); setExistingId(""); setShowMore(false); setModal("product");
+    setImageUrl(null); setAiFilled(null); setMode("new"); setExistingId(""); setShowMore(false); setModal("product");
   }
 
   // Escanear desde el catálogo: si el código ya existe abre ese producto; si no,
@@ -370,40 +372,66 @@ export default function CatalogoPage() {
     <div className="mx-auto w-full max-w-[1320px]">
       <AdminTopbar title="Catálogo & Stock" subtitle="Gestiona tu inventario de productos, categorías y niveles de stock." searchPlaceholder="Buscar productos, SKU, categoría…" />
 
-      <div className="mb-4 flex flex-wrap items-center gap-2">
-        <label className="flex h-11 min-w-[200px] flex-1 items-center gap-2 rounded-xl border bg-[var(--surf-1)] px-3 sm:max-w-xs" style={{ borderColor: "var(--bd-1)" }}>
+      <div className="mb-4 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
+        <label className="col-span-2 flex h-11 min-w-[200px] flex-1 items-center gap-2 rounded-xl border bg-[var(--surf-1)] px-3 sm:max-w-xs" style={{ borderColor: "var(--bd-1)" }}>
           <Search size={16} className="text-[var(--tx-dim)]" />
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar productos…" className="min-w-0 flex-1 bg-transparent text-[13px] outline-none text-[var(--tx-hi)] placeholder:text-[var(--tx-dim)]" />
         </label>
         <span className="hidden sm:inline-flex h-11 items-center gap-2 rounded-xl border bg-[var(--surf-1)] px-3 text-[13px] font-semibold text-[var(--tx-mut)]" style={{ borderColor: "var(--bd-1)" }}><Filter size={15} /> Filtros</span>
         <Select value={categoryFilter} onChange={setCategoryFilter} label="Categoría" options={[{ v: "all", t: "Todas" }, ...categories.map((c) => ({ v: c, t: c }))]} />
-        <Select value={stockFilter} onChange={setStockFilter} label="Estado" options={[{ v: "all", t: "Todos" }, { v: "disponible", t: "Disponible" }, { v: "stock_bajo", t: "Stock bajo" }, { v: "sin_stock", t: "Sin stock" }]} />
-        <div className="grid w-full grid-cols-2 gap-2 sm:ml-auto sm:flex sm:w-auto">
+        <Select value={stockFilter} onChange={setStockFilter} label="Estado" options={[{ v: "all", t: "Todos" }, { v: "disponible", t: "Disponible" }, { v: "reabastecer", t: "Por reabastecer" }, { v: "stock_bajo", t: "Stock bajo" }, { v: "sin_stock", t: "Sin stock" }]} />
+        <div className="col-span-2 grid w-full grid-cols-2 gap-2 sm:ml-auto sm:flex sm:w-auto">
           <button type="button" onClick={() => setScanTarget("lookup")} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border px-4 text-[13px] font-bold" style={{ borderColor: "var(--brand-primary)", color: "var(--brand-dark)", background: "var(--iris-soft)" }}><ScanBarcode size={16} /> Escanear</button>
           <button type="button" onClick={() => openCreate()} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl px-4 text-[13px] font-bold text-white" style={{ background: "var(--brand-primary)" }}><PackagePlus size={16} /> Nuevo producto</button>
         </div>
       </div>
 
       {pendingCount > 0 && (
-        <div className="mb-4 flex flex-col gap-3 rounded-2xl border p-3.5 sm:flex-row sm:items-center" style={{ borderColor: "var(--warn)", background: "var(--warn-soft)" }}>
+        <div className="mb-3 flex items-center gap-3 rounded-2xl border px-3.5 py-2.5" style={{ borderColor: "var(--warn)", background: "var(--warn-soft)" }}>
           <AlertTriangle size={18} className="shrink-0" style={{ color: "var(--warn)" }} />
-          <p className="flex-1 text-[13px] text-[var(--tx-hi)]">
-            <b>{num(pendingCount)} {pendingCount === 1 ? "producto no aparece" : "productos no aparecen"} en la caja</b> porque no {pendingCount === 1 ? "tiene" : "tienen"} precio o {pendingCount === 1 ? "está" : "están"} sin habilitar. Ábrelos con “Editar”, ponles precio y quedan listos.
+          <p className="min-w-0 flex-1 text-[13px] leading-snug text-[var(--tx-hi)]">
+            <b>{num(pendingCount)} sin precio</b> o sin habilitar: no {pendingCount === 1 ? "aparece" : "aparecen"} en la caja.
           </p>
-          <button type="button" onClick={() => setPendingOnly((v) => !v)} className="h-11 shrink-0 rounded-xl px-4 text-[13px] font-bold text-white" style={{ background: "var(--brand-primary)" }}>
+          <button type="button" onClick={() => setPendingOnly((v) => !v)} className="h-10 shrink-0 rounded-xl px-3.5 text-[13px] font-bold text-white" style={{ background: "var(--brand-primary)" }}>
             {pendingOnly ? "Ver todos" : "Revisar"}
           </button>
         </div>
       )}
 
+      {/* Celular: una fila compacta que se desliza, para que la lista de
+          productos quede en la primera pantalla. "Por reabastecer" filtra. */}
+      <div className="-mx-4 mb-1 flex gap-2 overflow-x-auto px-4 pb-2 md:hidden" style={{ scrollbarWidth: "none" }}>
+        {[
+          { label: "Activos", value: loading ? "—" : num(stats.skuCount) },
+          { label: "Por reabastecer", value: loading ? "—" : num(stats.low), onClick: () => setStockFilter((f) => (f === "reabastecer" ? "all" : "reabastecer")), active: stockFilter === "reabastecer", warn: stats.low > 0 },
+          { label: "Categorías", value: loading ? "—" : num(stats.cats) },
+          { label: "Valor inventario", value: loading ? "—" : money(stats.value) },
+        ].map((c) => (
+          <button
+            key={c.label}
+            type="button"
+            onClick={c.onClick}
+            disabled={!c.onClick}
+            aria-pressed={c.onClick ? Boolean(c.active) : undefined}
+            className="shrink-0 rounded-xl border px-3 py-2 text-left disabled:cursor-default"
+            style={{ borderColor: c.active ? "var(--brand-primary)" : "var(--bd-1)", background: c.active ? "var(--iris-soft)" : "var(--surf-1)" }}
+          >
+            <span className="tnum block text-[16px] font-bold leading-tight" style={{ color: c.warn ? "var(--warn)" : "var(--tx-hi)" }}>{c.value}</span>
+            <span className="block whitespace-nowrap text-[11px] text-[var(--tx-mut)]">{c.label}</span>
+          </button>
+        ))}
+      </div>
+      <div className="hidden md:block">
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {/* Los valores son reales (salen del catálogo y del stock); los "12.5% vs.
             mes anterior" y las curvitas eran constantes inventadas. Fuera hasta
             que exista comparativa histórica de verdad. */}
         <StatCard icon={giroIcon(giro)} tone="green" title="Productos activos" value={loading ? "—" : num(stats.skuCount)} />
-        <StatCard icon={AlertTriangle} tone="orange" title="Stock bajo" value={loading ? "—" : num(stats.low)} trend={`${stats.low} por revisar`} trendTone="warn" />
+        <StatCard icon={AlertTriangle} tone="orange" title="Por reabastecer" value={loading ? "—" : num(stats.low)} trend={`${stats.low} por revisar`} trendTone="warn" />
         <StatCard icon={Boxes} tone="purple" title="Categorías" value={loading ? "—" : num(stats.cats)} />
         <StatCard icon={DollarSign} tone="blue" title="Valor inventario" value={loading ? "—" : money(stats.value)} />
+      </div>
+
       </div>
 
       <DataCard title="Inventario de productos" className="mt-4" action={<button type="button" onClick={load} disabled={loading} className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-2 text-[12px] font-semibold text-[var(--tx-mut)] disabled:opacity-50"><RefreshCw size={13} className={loading ? "animate-spin" : ""} /> Actualizar</button>}>
@@ -534,7 +562,34 @@ export default function CatalogoPage() {
             </div>
             {mode === "new" ? (
               <>
-                <PhotoPicker value={imageUrl} onChange={setImageUrl} onUploadingChange={setUploadingPhoto} />
+                <PhotoPicker
+                  value={imageUrl}
+                  onChange={setImageUrl}
+                  onUploadingChange={setUploadingPhoto}
+                  suggest={{
+                    giro,
+                    categories,
+                    // Solo llena lo que sigue vacío: nunca pisa lo que el dueño ya escribió.
+                    onSuggestion: (sug) => {
+                      setForm((f) => {
+                        const filled: { name?: string; category?: string; brand?: string } = {};
+                        if (!f.name.trim() && sug.name) filled.name = sug.name;
+                        if (!f.category.trim() && sug.category) filled.category = sug.category;
+                        if (!f.brand.trim() && sug.brand) filled.brand = sug.brand;
+                        setAiFilled(Object.keys(filled).length ? filled : null);
+                        return { ...f, ...filled };
+                      });
+                    },
+                  }}
+                />
+                {aiFilled && (
+                  <p className="flex items-start gap-1.5 rounded-xl px-3 py-2 text-[12px] text-[var(--brand-dark)]" style={{ background: "var(--iris-soft)" }} role="status">
+                    <Sparkles size={14} className="mt-px shrink-0" />
+                    <span>
+                      Sugerido por la foto{aiFilled.category ? <> · categoría <b>{aiFilled.category}</b></> : null}{aiFilled.brand ? <> · marca <b>{aiFilled.brand}</b></> : null}. Revísalo antes de guardar.
+                    </span>
+                  </p>
+                )}
                 <Field label="Nombre"><input className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required placeholder={giroConfig(giro).productPlaceholder} enterKeyHint="next" /></Field>
               </>
             ) : (
@@ -755,9 +810,9 @@ function Thumb({ src, giro, size }: { src?: string | null; giro: Giro; size: num
 
 function Select({ value, onChange, label, options }: { value: string; onChange: (v: string) => void; label: string; options: Array<{ v: string; t: string }> }) {
   return (
-    <label className="inline-flex h-11 items-center gap-2 rounded-xl border bg-[var(--surf-1)] px-3 text-[13px] text-[var(--tx-mut)]" style={{ borderColor: "var(--bd-1)" }}>
-      <span className="text-[var(--tx-dim)]">{label}</span>
-      <select value={value} onChange={(e) => onChange(e.target.value)} className="appearance-none bg-transparent pr-1 font-semibold text-[var(--tx-hi)] outline-none">{options.map((o) => <option key={o.v} value={o.v}>{o.t}</option>)}</select>
+    <label className="flex h-11 min-w-0 items-center gap-2 rounded-xl border bg-[var(--surf-1)] px-3 text-[13px] text-[var(--tx-mut)] sm:inline-flex" style={{ borderColor: "var(--bd-1)" }}>
+      <span className="shrink-0 text-[var(--tx-dim)]">{label}</span>
+      <select value={value} onChange={(e) => onChange(e.target.value)} className="min-w-0 flex-1 appearance-none truncate bg-transparent pr-1 font-semibold text-[var(--tx-hi)] outline-none">{options.map((o) => <option key={o.v} value={o.v}>{o.t}</option>)}</select>
       <ChevronDown size={14} className="pointer-events-none text-[var(--tx-dim)]" />
     </label>
   );
@@ -821,24 +876,33 @@ function QtyField({ label, sku, value, onChange }: {
     </Field>
   );
 }
+// En celular es una hoja a pantalla completa: título fijo arriba y la barra de
+// acciones (ModalActions) fija abajo, así "Guardar" siempre está a un toque. En
+// escritorio sigue siendo una tarjeta centrada.
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  // Sin esto, en iPhone el scroll se "escapa" a la página de atrás.
+  useEffect(() => {
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = prev; };
+  }, []);
   return (
-    <div className="fixed inset-0 z-[60] flex items-start justify-center overflow-y-auto bg-black/40 p-4">
-      <div className="my-6 w-full max-w-xl rounded-[20px] border bg-[var(--surf-1)] p-5 shadow-2xl" style={{ borderColor: "var(--bd-1)" }}>
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-[17px] font-bold text-[var(--tx-hi)]">{title}</h2>
-          <button type="button" onClick={onClose} aria-label="Cerrar" className="grid h-9 w-9 place-items-center rounded-lg text-[var(--tx-mut)] hover:bg-[var(--surf-2)]"><X size={18} /></button>
+    <div className="fixed inset-0 z-[60] flex items-start justify-center overflow-y-auto overscroll-contain bg-black/40 sm:p-4" role="dialog" aria-modal="true" aria-label={title}>
+      <div className="min-h-full w-full bg-[var(--surf-1)] sm:my-6 sm:min-h-0 sm:max-w-xl sm:rounded-[20px] sm:border sm:shadow-2xl" style={{ borderColor: "var(--bd-1)" }}>
+        <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b bg-[var(--surf-1)] px-5 pb-3 sm:rounded-t-[20px]" style={{ borderColor: "var(--bd-1)", paddingTop: "max(0.75rem, env(safe-area-inset-top))" }}>
+          <h2 className="truncate text-[17px] font-bold text-[var(--tx-hi)]">{title}</h2>
+          <button type="button" onClick={onClose} aria-label="Cerrar" className="grid h-11 w-11 shrink-0 place-items-center rounded-lg text-[var(--tx-mut)] hover:bg-[var(--surf-2)]"><X size={20} /></button>
         </div>
-        {children}
+        <div className="px-5 pt-4 pb-5">{children}</div>
       </div>
     </div>
   );
 }
 function ModalActions({ saving, onCancel, label, icon: Icon }: { saving: boolean; onCancel: () => void; label: string; icon?: typeof Plus }) {
   return (
-    <div className="flex gap-2 pt-2">
-      <button type="button" onClick={onCancel} className="flex-1 rounded-xl border py-2.5 text-[13px] font-semibold text-[var(--tx-mut)]" style={{ borderColor: "var(--bd-1)" }}>Cancelar</button>
-      <button type="submit" disabled={saving} className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl py-2.5 text-[13px] font-bold text-white disabled:opacity-50" style={{ background: "var(--brand-primary)" }}>{Icon && <Icon size={15} />}{saving ? "Guardando…" : label}</button>
+    <div className="sticky bottom-0 z-10 -mx-5 -mb-5 mt-4 flex gap-2 border-t bg-[var(--surf-1)] px-5 pt-3 sm:rounded-b-[20px]" style={{ borderColor: "var(--bd-1)", paddingBottom: "max(0.75rem, env(safe-area-inset-bottom))" }}>
+      <button type="button" onClick={onCancel} className="h-12 flex-1 rounded-xl border text-[14px] font-semibold text-[var(--tx-mut)]" style={{ borderColor: "var(--bd-1)" }}>Cancelar</button>
+      <button type="submit" disabled={saving} className="inline-flex h-12 flex-[2] items-center justify-center gap-2 rounded-xl text-[14px] font-bold text-white disabled:opacity-50" style={{ background: "var(--brand-primary)" }}>{Icon && <Icon size={16} />}{saving ? "Guardando…" : label}</button>
     </div>
   );
 }

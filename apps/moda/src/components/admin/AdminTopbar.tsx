@@ -18,7 +18,8 @@ export default function AdminTopbar({ title, subtitle, searchPlaceholder = "Busc
 
       <div className="min-w-0 flex-1">
         <h1 className="text-[22px] sm:text-[26px] font-extrabold leading-tight tracking-tight text-[var(--tx-hi)] md:text-[30px]" style={{ fontFamily: "var(--font-syne), Syne, sans-serif" }}>{title}</h1>
-        {subtitle && <p className="mt-0.5 text-[12px] sm:text-[13px] text-[var(--tx-mut)] leading-snug">{subtitle}</p>}
+        {/* En celular el subtítulo ocupaba dos renglones antes del contenido. */}
+        {subtitle && <p className="mt-0.5 hidden text-[13px] text-[var(--tx-mut)] leading-snug sm:block">{subtitle}</p>}
       </div>
 
       <label className="hidden h-11 max-w-[360px] flex-1 items-center gap-2.5 rounded-xl border bg-[var(--surf-1)] px-3.5 xl:flex" style={{ borderColor: "var(--bd-1)" }}>

@@ -509,4 +509,47 @@ Genera las recetas automáticas para el siguiente platillo:
   });
 }
 
-module.exports = { scanMenuFromImages, scanInventoryFromImages, parseInventoryFile, isSpreadsheet, generateRecipeForId };
+// ── Alta de producto retail desde una foto ──────────────────────────────────
+// El dueño toma la foto del producto en el celular; la IA propone nombre,
+// categoría y marca para que solo falte el precio. Es una SUGERENCIA: la UI solo
+// llena campos vacíos y el dueño la confirma al guardar.
+const GIRO_HINT = {
+  ROPA: 'una tienda de ropa',
+  FERRETERIA: 'una ferretería o tienda de materiales de construcción',
+  REFACCIONARIA: 'una refaccionaria de autopartes',
+  ABARROTES: 'una tienda de abarrotes',
+};
+
+function cleanSuggestion(value, max) {
+  return String(value || '').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
+function normalizeProductSuggestion(raw, categories = []) {
+  const name = cleanSuggestion(raw?.name, 120);
+  let category = cleanSuggestion(raw?.category, 60);
+  const brand = cleanSuggestion(raw?.brand, 60);
+  // Si la IA eligió una categoría que ya existe con otra capitalización, se usa
+  // la existente para no partir el catálogo en "Cementos" y "cementos".
+  const match = categories.find((c) => c.toLowerCase() === category.toLowerCase());
+  if (match) category = match;
+  return { name, category, brand };
+}
+
+async function suggestProductFromImage(imagePart, apiKey, { giro = 'ROPA', categories = [] } = {}) {
+  const model = getGeminiModel(apiKey, true);
+  const cats = categories.slice(0, 40).map((c) => `"${String(c).replace(/"/g, '')}"`).join(', ');
+  const prompt = `Eres el asistente de catálogo de ${GIRO_HINT[giro] || 'una tienda'} en México. Te paso la foto de UN producto que el dueño quiere dar de alta.
+
+Devuelve SOLO este JSON:
+{ "name": "string", "category": "string", "brand": "string" }
+
+Reglas:
+- name: como aparecería en la etiqueta de la tienda, en español, máximo 60 caracteres. Incluye marca, tipo y presentación o medida si se ven (ej. "Pegazulejo Crest gris 20 kg", "Playera cuello redondo algodón").
+- category: ${cats ? `usa una de estas si encaja: [${cats}]; si ninguna encaja, propone una corta en plural` : 'una categoría corta en plural (ej. "Cementos y morteros", "Playeras")'}.
+- brand: la marca si se lee en el empaque; si no, "".
+- No inventes texto que no se vea. Si la foto no muestra un producto, devuelve todos los campos vacíos.`;
+  const result = await model.generateContent([prompt, { inlineData: { data: imagePart.data, mimeType: imagePart.mimeType || 'image/jpeg' } }]);
+  return normalizeProductSuggestion(extractJsonObject(result.response.text()), categories);
+}
+
+module.exports = { scanMenuFromImages, scanInventoryFromImages, parseInventoryFile, isSpreadsheet, generateRecipeForId, suggestProductFromImage, normalizeProductSuggestion };
