@@ -7,22 +7,52 @@ const FALLBACK = "https://api.mrtpvrest.com";
 const API_KEY = "moda-api-url";
 
 function isPrivateHost(hostname: string): boolean {
-  if (hostname === "localhost" || hostname === "127.0.0.1") return true;
+  if (hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]") return true;
   if (hostname.startsWith("10.") || hostname.startsWith("192.168.")) return true;
   // 172.16.0.0 – 172.31.255.255
   if (/^172\.(1[6-9]|2\d|3[01])\./.test(hostname)) return true;
   return false;
 }
 
+// Allowlist de backends. La URL se puede cambiar desde "Configurar conexión" y
+// desde el handoff del hub (?api=…), así que sin esta lista bastaba un link como
+// moda.mrtpvrest.com/?api=https://otro-servidor para que el siguiente login del
+// dueño mandara correo y contraseña a un servidor ajeno. Solo se aceptan
+// nuestros dominios, el host horneado en el build y hosts privados (dev / LAN).
+const ALLOWED_HOST_SUFFIXES = [".mrtpvrest.com"];
+const ALLOWED_HOSTS = ["mrtpvrest.com", "master-burguers-production.up.railway.app"];
+
+function builtInHost(): string | null {
+  try {
+    return process.env.NEXT_PUBLIC_API_URL ? new URL(process.env.NEXT_PUBLIC_API_URL).hostname : null;
+  } catch {
+    return null;
+  }
+}
+
+export function isAllowedApiHost(hostname: string): boolean {
+  const h = hostname.toLowerCase();
+  if (isPrivateHost(h)) return true;
+  if (ALLOWED_HOSTS.includes(h)) return true;
+  if (ALLOWED_HOST_SUFFIXES.some((suffix) => h.endsWith(suffix))) return true;
+  return h === builtInHost();
+}
+
+function defaultApiUrl(): string {
+  return (process.env.NEXT_PUBLIC_API_URL || FALLBACK).replace(/\/+$/, "");
+}
+
 export function sanitizeApiUrl(raw: string): string {
   try {
     const url = new URL(raw.trim());
+    if (url.protocol !== "http:" && url.protocol !== "https:") return defaultApiUrl();
+    if (!isAllowedApiHost(url.hostname)) return defaultApiUrl();
     if (url.protocol === "http:" && !isPrivateHost(url.hostname)) {
       url.protocol = "https:";
     }
     return url.origin.replace(/\/+$/, "");
   } catch {
-    return FALLBACK;
+    return defaultApiUrl();
   }
 }
 
@@ -49,12 +79,20 @@ export function getApiUrl(): string {
     const override = localStorage.getItem(API_KEY) || localStorage.getItem("apiBaseUrl");
     if (override) return sanitizeApiUrl(override);
   }
-  const env = process.env.NEXT_PUBLIC_API_URL;
-  return (env || FALLBACK).replace(/\/+$/, "");
+  return defaultApiUrl();
 }
 
 export function setApiUrl(url: string | null): void {
   if (typeof window === "undefined") return;
-  if (url && url.trim()) localStorage.setItem(API_KEY, sanitizeApiUrl(url));
+  if (url && url.trim()) {
+    // Un host fuera de la allowlist no se guarda: dejaría la caja apuntando al
+    // backend por defecto creyendo que tiene uno personalizado.
+    try {
+      if (!isAllowedApiHost(new URL(url.trim()).hostname)) return;
+    } catch {
+      return;
+    }
+    localStorage.setItem(API_KEY, sanitizeApiUrl(url));
+  }
   else localStorage.removeItem(API_KEY);
 }

@@ -343,6 +343,16 @@ async function createRetailSale(input, req) {
     throw err;
   }
 
+  // Cortesía = regalar la mercancía. Equivale a un descuento del 100%, así que
+  // exige el MISMO permiso que el descuento: sin esto un cajero cobraba el total
+  // como COURTESY, la venta cuadraba y el stock salía sin cobrarse.
+  const anyCourtesy = body.payments.some((p) => p.method === 'COURTESY' && toNumber(p.amount) > 0);
+  if (anyCourtesy && !(userHasPermission(req, 'apply_discount') || hasValidOverride(req, 'apply_discount'))) {
+    const err = new Error('No tienes permiso para registrar cortesías');
+    err.status = 403;
+    throw err;
+  }
+
   // Sobreventa (stock negativo) solo para administradores; un cajero NO puede
   // saltarse el control de stock pasando allowNegativeStock.
   const allowNeg = Boolean(body.allowNegativeStock) && ADMIN_ROLES.includes(req.user?.role);
@@ -1640,11 +1650,16 @@ router.post('/sync/outbox', async (req, res) => {
 
 // ── Caja / turno retail ──────────────────────────────────────────────────────
 
+// Salidas y gastos sacan dinero del cajón: el motivo es obligatorio para que el
+// corte se pueda auditar. Las entradas (feria, cambio) pueden ir sin motivo.
 const cashMovementSchema = z.object({
   type: z.enum(['CASH_IN', 'CASH_OUT', 'EXPENSE']),
   amount: z.number().positive(),
   reason: z.string().optional(),
   category: z.string().optional(),
+}).refine((d) => d.type === 'CASH_IN' || (d.reason || '').trim().length >= 3, {
+  message: 'El motivo es obligatorio para salidas y gastos (mínimo 3 caracteres)',
+  path: ['reason'],
 });
 
 // Abre una caja para la sucursal. Una sola ABIERTA por sucursal a la vez.
@@ -1722,14 +1737,14 @@ router.post('/shifts/:id/cash-movement', async (req, res) => {
         shiftId: shift.id,
         type: data.type,
         amount: data.amount,
-        reason: data.reason || null,
+        reason: data.reason ? data.reason.trim() : null,
         category: data.category || null,
         createdById: req.user?.id || null,
       },
     });
     res.status(201).json(movement);
   } catch (e) {
-    if (e instanceof z.ZodError) return res.status(400).json({ error: 'Movimiento invalido', details: e.errors });
+    if (e instanceof z.ZodError) return res.status(400).json({ error: e.errors?.[0]?.message || 'Movimiento invalido', details: e.errors });
     res.status(e.status || 500).json({ error: e.message });
   }
 });

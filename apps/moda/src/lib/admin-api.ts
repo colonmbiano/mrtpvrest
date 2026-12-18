@@ -4,7 +4,7 @@
 // para reusar tal cual la pantalla de catálogo portada del admin web.
 
 import { getApiUrl } from "./config";
-import { ADMIN_KEYS } from "./admin-auth";
+import { ADMIN_KEYS, clearAdminSession, getAdminToken } from "./admin-auth";
 
 type Method = "GET" | "POST" | "PUT" | "DELETE";
 
@@ -17,7 +17,7 @@ async function request<T>(method: Method, path: string, data?: unknown): Promise
   const base = getApiUrl();
   const headers: Record<string, string> = {};
   if (typeof window !== "undefined") {
-    const token = localStorage.getItem(ADMIN_KEYS.token);
+    const token = getAdminToken();
     const restaurantId = localStorage.getItem(ADMIN_KEYS.restaurantId);
     const locationId = localStorage.getItem(ADMIN_KEYS.locationId);
     if (token) headers["Authorization"] = `Bearer ${token}`;
@@ -49,7 +49,7 @@ async function request<T>(method: Method, path: string, data?: unknown): Promise
 
   if (!res.ok) {
     if (res.status === 401 && typeof window !== "undefined" && !window.location.pathname.includes("/admin/login")) {
-      Object.values(ADMIN_KEYS).forEach((k) => localStorage.removeItem(k));
+      clearAdminSession();
       window.location.href = "/admin/login";
     }
     const err: AxiosLikeError = {

@@ -2,7 +2,7 @@
 import { useState, useEffect, useCallback, useRef, useMemo, createContext, useContext } from "react";
 import * as Retail from "@/lib/retail";
 import * as Outbox from "@/lib/outbox";
-import { getApiUrl, setApiUrl } from "@/lib/config";
+import { getApiUrl, setApiUrl, isAllowedApiHost } from "@/lib/config";
 import { getTenant, setTenant, getGiro } from "@/lib/tenant";
 import { DEFAULT_GIRO, giroConfig, sizesFor, attrLabel, isBulkUnit, unitLabel, canEnterByPackage, packagesToBase, baseToPackages, round3 } from "@/lib/giro";
 import { getToken } from "@/lib/token-vault";
@@ -1473,17 +1473,20 @@ function MovementModal({ type, busy, onClose, onOk }){
   const [amt,setAmt]=useState(""); const [reason,setReason]=useState("");
   const title=type==="CASH_IN"?"Entrada de efectivo":type==="EXPENSE"?"Registrar gasto":"Salida de efectivo";
   const amount=Math.round(Number(amt||0)*100)/100;
+  // Salidas y gastos sacan dinero del cajón: el backend exige motivo (≥3 letras).
+  const needsReason=type!=="CASH_IN";
+  const reasonOk=!needsReason || reason.trim().length>=3;
   return (<Modal title={title} onClose={onClose}>
     <Fld label="Monto">
       <input value={amt} onChange={e=>setAmt(e.target.value.replace(/[^\d.]/g,""))} inputMode="decimal" placeholder="0.00" autoFocus
         className="w-full h-11 rounded-xl border border-line bg-surf px-3 text-right tnum text-lg outline-none focus:border-brand-500"/>
     </Fld>
-    <Fld label="Motivo (opcional)">
-      <input value={reason} onChange={e=>setReason(e.target.value)} placeholder={type==="EXPENSE"?"Ej. limpieza, papelería":"Ej. cambio / feria"}
+    <Fld label={needsReason?"Motivo (obligatorio)":"Motivo (opcional)"}>
+      <input value={reason} onChange={e=>setReason(e.target.value)} placeholder={type==="EXPENSE"?"Ej. limpieza, papelería":type==="CASH_OUT"?"Ej. pago a proveedor":"Ej. cambio / feria"}
         className="w-full h-10 px-3 rounded-lg border border-line text-sm outline-none focus:border-brand-500"/>
     </Fld>
     <div className="flex gap-2 mt-4"><GhostBtn className="flex-1" onClick={onClose}>Cancelar</GhostBtn>
-      <PrimaryBtn className="flex-1" onClick={()=>{ if(amount>0) onOk(type,amount,reason); }}><Icon n="check" s={16}/>{busy?"Guardando…":"Registrar"}</PrimaryBtn></div>
+      <PrimaryBtn className="flex-1" disabled={busy||!(amount>0)||!reasonOk} onClick={()=>{ if(amount>0&&reasonOk) onOk(type,amount,reason.trim()); }}><Icon n="check" s={16}/>{busy?"Guardando…":"Registrar"}</PrimaryBtn></div>
   </Modal>);
 }
 
@@ -1769,12 +1772,13 @@ function SetupScreen({ ota, onLinked }){
   const [ws,setWs]=useState([]);
   const [busy,setBusy]=useState(false); const [err,setErr]=useState("");
   useEffect(()=>{ setUrl(getApiUrl()); },[]);
+  const apiHostOk=(raw)=>{ try{ return isAllowedApiHost(new URL(raw.trim()).hostname); }catch{ return false; } };
   const doLogin=async()=>{
     setErr("");
     if(!email.trim()||!password){ setErr("Ingresa correo y contraseña."); return; }
     setBusy(true);
     try{
-      if(url.trim()) setApiUrl(url.trim());
+      if(url.trim()){ if(!apiHostOk(url)){ setErr("Ese servidor no está permitido. Usa el de MRTPV o uno de tu red local."); setBusy(false); return; } setApiUrl(url.trim()); }
       await Retail.adminLogin(email.trim(), password);
       const list=await Retail.fetchWorkspaces();
       if(!list.length){ setErr("Tu usuario no tiene sucursales."); setBusy(false); return; }
@@ -1788,14 +1792,17 @@ function SetupScreen({ ota, onLinked }){
     if(password.length<8){ setErr("La contraseña debe tener mínimo 8 caracteres."); return; }
     setBusy(true);
     try{
-      if(url.trim()) setApiUrl(url.trim());
+      if(url.trim()){ if(!apiHostOk(url)){ setErr("Ese servidor no está permitido. Usa el de MRTPV o uno de tu red local."); setBusy(false); return; } setApiUrl(url.trim()); }
       await Retail.registerTenant({ restaurantName:rName.trim(), ownerName:oName.trim(), email:email.trim(), password, giro:rGiro });
       onLinked();
     }catch(e){ setErr(e?.status===409?"Ese correo o nombre de tienda ya existe.":(e?.message||"No se pudo crear la cuenta.")); }
     finally{ setBusy(false); }
   };
   const pick=(w)=>{ Retail.linkLocation(w); onLinked(); };
-  const fld=(label,el)=>(<div><div className="text-[11px] text-ink-500 mb-1">{label}</div>{el}</div>);
+  // <label> envolvente: liga el texto al campo (lectores de pantalla y tap en la etiqueta).
+  const fld=(label,el)=>(<label className="block"><div className="text-[11px] text-ink-500 mb-1">{label}</div>{el}</label>);
+  // Grupo de botones: no va en <label> (un tap en el texto activaría el primer botón).
+  const grp=(label,el)=>(<div role="group" aria-label={label}><div className="text-[11px] text-ink-500 mb-1">{label}</div>{el}</div>);
   const inputCls="w-full h-11 rounded-xl border border-line bg-surf px-3 text-sm outline-none focus:border-brand-500";
   return (<div className="h-full grid place-items-center bg-body p-6 overflow-y-auto">
     <div className="w-full max-w-[400px] py-6">
@@ -1809,8 +1816,8 @@ function SetupScreen({ ota, onLinked }){
           <div className="text-[12px] text-ink-400 text-center mt-1 mb-5">Inicia sesión con tu cuenta de administrador</div>
           {err && <div className="text-[12px] text-red-500 text-center mb-3">{err}</div>}
           <div className="space-y-3">
-            {fld("Correo",<input value={email} onChange={e=>setEmail(e.target.value)} type="email" autoCapitalize="none" placeholder="admin@tunegocio.com" className={inputCls}/>)}
-            {fld("Contraseña",<input value={password} onChange={e=>setPassword(e.target.value)} type="password" placeholder="••••••••" onKeyDown={e=>{if(e.key==="Enter")doLogin();}} className={inputCls}/>)}
+            {fld("Correo",<input value={email} onChange={e=>setEmail(e.target.value)} type="email" autoCapitalize="none" autoComplete="username" placeholder="admin@tunegocio.com" className={inputCls}/>)}
+            {fld("Contraseña",<input value={password} onChange={e=>setPassword(e.target.value)} type="password" autoComplete="current-password" placeholder="••••••••" onKeyDown={e=>{if(e.key==="Enter")doLogin();}} className={inputCls}/>)}
           </div>
           <button onClick={doLogin} disabled={busy} className="w-full h-12 mt-5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-semibold text-sm inline-flex items-center justify-center gap-2 disabled:opacity-50">{busy?<span className="w-4 h-4 rounded-full border-2 border-white/40 border-t-white animate-spin"/>:<><Icon n="check" s={16} c="#fff"/>Continuar</>}</button>
           <button onClick={()=>setCfg(c=>!c)} className="w-full mt-3 text-[11px] text-ink-400 hover:text-ink-700 flex items-center justify-center gap-1.5"><Icon n="gear" s={13}/>Configurar conexión</button>
@@ -1826,7 +1833,7 @@ function SetupScreen({ ota, onLinked }){
                 catálogo, así que capturar SKUs antes de fijarlo obligaría a
                 releer atributos con los nombres equivocados. Cambiable luego
                 desde el admin. */}
-            {fld("¿Qué vendes?",
+            {grp("¿Qué vendes?",
               <div className="grid grid-cols-3 gap-2">
                 {Object.values(GIROS_UI).map(g=>(
                   <button key={g.id} type="button" onClick={()=>setRGiro(g.id)}
@@ -1837,7 +1844,7 @@ function SetupScreen({ ota, onLinked }){
             {fld("Nombre de la tienda",<input value={rName} onChange={e=>setRName(e.target.value)} placeholder={GIROS_UI[rGiro]?.storePlaceholder||"Boutique Aurora"} className={inputCls}/>)}
             {fld("Tu nombre",<input value={oName} onChange={e=>setOName(e.target.value)} placeholder="Tu nombre" className={inputCls}/>)}
             {fld("Correo",<input value={email} onChange={e=>setEmail(e.target.value)} type="email" autoCapitalize="none" placeholder="tu@correo.com" className={inputCls}/>)}
-            {fld("Contraseña",<input value={password} onChange={e=>setPassword(e.target.value)} type="password" placeholder="mínimo 8 caracteres" onKeyDown={e=>{if(e.key==="Enter")doRegister();}} className={inputCls}/>)}
+            {fld("Contraseña",<input value={password} onChange={e=>setPassword(e.target.value)} type="password" autoComplete="new-password" placeholder="mínimo 8 caracteres" onKeyDown={e=>{if(e.key==="Enter")doRegister();}} className={inputCls}/>)}
           </div>
           <button onClick={doRegister} disabled={busy} className="w-full h-12 mt-5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-semibold text-sm inline-flex items-center justify-center gap-2 disabled:opacity-50">{busy?<span className="w-4 h-4 rounded-full border-2 border-white/40 border-t-white animate-spin"/>:<><Icon n="store" s={16} c="#fff"/>Crear cuenta</>}</button>
           <button onClick={()=>{setErr(""); setStep("login");}} className="w-full mt-3 text-[11px] text-ink-400 hover:text-ink-700">← Ya tengo cuenta</button>

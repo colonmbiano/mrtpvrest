@@ -7,8 +7,8 @@ import { useDrawer } from "./atoms";
 export default function AdminTopbar({ title, subtitle, searchPlaceholder = "Buscar productos, ventas, clientes…" }: { title: string; subtitle?: string; searchPlaceholder?: string }) {
   const drawer = useDrawer();
   const user = getAdminUser();
-  const name = user?.name || "Renata";
-  const initial = (name.trim()[0] || "R").toUpperCase();
+  const name = user?.name || user?.email?.split("@")[0] || "Dueño";
+  const initial = (name.trim()[0] || "D").toUpperCase();
 
   return (
     <header className="mb-5 flex items-start sm:items-center gap-3">
