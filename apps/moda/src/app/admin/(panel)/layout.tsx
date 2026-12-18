@@ -14,7 +14,9 @@ export default function PanelLayout({ children }: { children: React.ReactNode })
 
   useEffect(() => {
     if (!isAdminAuthed()) {
-      router.replace("/admin/login");
+      // Conserva a dónde iba (p. ej. el alta con ?nuevo=<código> desde la caja).
+      const next = window.location.pathname + window.location.search;
+      router.replace(`/admin/login/?next=${encodeURIComponent(next)}`);
       return;
     }
     setReady(true);

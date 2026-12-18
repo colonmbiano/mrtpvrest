@@ -1,0 +1,83 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { Camera, ImagePlus, Loader2, Trash2 } from "lucide-react";
+import { uploadProductImage } from "@/lib/image-upload";
+
+/**
+ * Foto del producto pensada para el celular: "Tomar foto" abre directo la cámara
+ * trasera (capture="environment") y "Galería" deja elegir una existente. La foto
+ * se comprime y se sube al elegirla; el formulario solo guarda la URL.
+ */
+export default function PhotoPicker({
+  value,
+  onChange,
+  onUploadingChange,
+}: {
+  value: string | null;
+  onChange: (url: string | null) => void;
+  onUploadingChange?: (uploading: boolean) => void;
+}) {
+  const cameraRef = useRef<HTMLInputElement | null>(null);
+  const galleryRef = useRef<HTMLInputElement | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState("");
+
+  const handle = async (file: File | undefined | null) => {
+    if (!file) return;
+    setError("");
+    setUploading(true);
+    onUploadingChange?.(true);
+    try {
+      onChange(await uploadProductImage(file));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "No se pudo subir la foto.");
+    } finally {
+      setUploading(false);
+      onUploadingChange?.(false);
+      if (cameraRef.current) cameraRef.current.value = "";
+      if (galleryRef.current) galleryRef.current.value = "";
+    }
+  };
+
+  const btn = "flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl border text-[13px] font-semibold disabled:opacity-50";
+
+  return (
+    <div>
+      <span className="mb-1.5 block text-[12px] font-semibold text-[var(--tx-mut)]">Foto</span>
+      <div className="flex items-center gap-3">
+        <div
+          className="grid h-20 w-20 shrink-0 place-items-center overflow-hidden rounded-xl border"
+          style={{ borderColor: "var(--bd-1)", background: "var(--surf-2)" }}
+        >
+          {uploading ? (
+            <Loader2 size={20} className="animate-spin text-[var(--tx-dim)]" />
+          ) : value ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={value} alt="Foto del producto" className="h-full w-full object-cover" />
+          ) : (
+            <ImagePlus size={22} className="text-[var(--tx-dim)]" />
+          )}
+        </div>
+        <div className="flex min-w-0 flex-1 flex-col gap-2">
+          <div className="flex gap-2">
+            <button type="button" disabled={uploading} onClick={() => cameraRef.current?.click()} className={btn} style={{ borderColor: "var(--bd-1)", color: "var(--brand-dark)", background: "var(--iris-soft)" }}>
+              <Camera size={16} /> {value ? "Otra foto" : "Tomar foto"}
+            </button>
+            <button type="button" disabled={uploading} onClick={() => galleryRef.current?.click()} className={btn} style={{ borderColor: "var(--bd-1)", color: "var(--tx-mut)" }}>
+              <ImagePlus size={16} /> Galería
+            </button>
+          </div>
+          {value && !uploading && (
+            <button type="button" onClick={() => onChange(null)} className="inline-flex items-center gap-1 self-start text-[12px] font-semibold text-[var(--tx-mut)]">
+              <Trash2 size={13} /> Quitar foto
+            </button>
+          )}
+        </div>
+      </div>
+      {error && <p className="mt-1.5 text-[12px] font-semibold text-[var(--err)]" role="alert">{error}</p>}
+      <input ref={cameraRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => handle(e.target.files?.[0])} />
+      <input ref={galleryRef} type="file" accept="image/*" className="hidden" onChange={(e) => handle(e.target.files?.[0])} />
+    </div>
+  );
+}

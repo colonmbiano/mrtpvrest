@@ -390,13 +390,15 @@ export function linkLocation(w: Workspace): void {
 }
 
 // Registro self-serve de una tienda nueva desde MRTPV Retail. Crea cuenta (tenant +
-// restaurante + sucursal "Principal" + admin con PIN 1234), la marca RETAIL y
-// liga el dispositivo. El cajero entra luego con PIN 1234 (cambiable en Ajustes).
+// restaurante + sucursal "Principal" + admin con el PIN que eligió el dueño), la
+// marca RETAIL y liga el dispositivo.
 export async function registerTenant(input: {
   restaurantName: string;
   ownerName: string;
   email: string;
   password: string;
+  /** PIN de 4 dígitos del dueño para entrar a la caja. */
+  pin?: string;
   /** Giro de la tienda. Default ROPA (comportamiento de MODA+). */
   giro?: Giro;
 }): Promise<void> {

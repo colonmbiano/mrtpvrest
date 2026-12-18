@@ -1766,7 +1766,7 @@ function VersionBadge({ ota }){
 function SetupScreen({ ota, onLinked }){
   const [step,setStep]=useState("login");
   const [email,setEmail]=useState(""); const [password,setPassword]=useState("");
-  const [rName,setRName]=useState(""); const [oName,setOName]=useState("");
+  const [rName,setRName]=useState(""); const [oName,setOName]=useState(""); const [rPin,setRPin]=useState("");
   const [rGiro,setRGiro]=useState(DEFAULT_GIRO);
   const [url,setUrl]=useState(""); const [cfg,setCfg]=useState(false);
   const [ws,setWs]=useState([]);
@@ -1790,10 +1790,12 @@ function SetupScreen({ ota, onLinked }){
     setErr("");
     if(!rName.trim()||!oName.trim()||!email.trim()){ setErr("Completa todos los datos."); return; }
     if(password.length<8){ setErr("La contraseña debe tener mínimo 8 caracteres."); return; }
+    // El PIN abre la caja con permisos de dueño: nada de 1234 ni dígitos repetidos.
+    if(!/^\d{4}$/.test(rPin)||/^(\d)\1{3}$/.test(rPin)||["1234","4321","1212","0123"].includes(rPin)){ setErr("Elige un PIN de 4 dígitos que no sea obvio (nada de 1234 ni 0000)."); return; }
     setBusy(true);
     try{
       if(url.trim()){ if(!apiHostOk(url)){ setErr("Ese servidor no está permitido. Usa el de MRTPV o uno de tu red local."); setBusy(false); return; } setApiUrl(url.trim()); }
-      await Retail.registerTenant({ restaurantName:rName.trim(), ownerName:oName.trim(), email:email.trim(), password, giro:rGiro });
+      await Retail.registerTenant({ restaurantName:rName.trim(), ownerName:oName.trim(), email:email.trim(), password, pin:rPin, giro:rGiro });
       onLinked();
     }catch(e){ setErr(e?.status===409?"Ese correo o nombre de tienda ya existe.":(e?.message||"No se pudo crear la cuenta.")); }
     finally{ setBusy(false); }
@@ -1844,7 +1846,8 @@ function SetupScreen({ ota, onLinked }){
             {fld("Nombre de la tienda",<input value={rName} onChange={e=>setRName(e.target.value)} placeholder={GIROS_UI[rGiro]?.storePlaceholder||"Boutique Aurora"} className={inputCls}/>)}
             {fld("Tu nombre",<input value={oName} onChange={e=>setOName(e.target.value)} placeholder="Tu nombre" className={inputCls}/>)}
             {fld("Correo",<input value={email} onChange={e=>setEmail(e.target.value)} type="email" autoCapitalize="none" placeholder="tu@correo.com" className={inputCls}/>)}
-            {fld("Contraseña",<input value={password} onChange={e=>setPassword(e.target.value)} type="password" autoComplete="new-password" placeholder="mínimo 8 caracteres" onKeyDown={e=>{if(e.key==="Enter")doRegister();}} className={inputCls}/>)}
+            {fld("Contraseña",<input value={password} onChange={e=>setPassword(e.target.value)} type="password" autoComplete="new-password" placeholder="mínimo 8 caracteres" className={inputCls}/>)}
+            {fld("PIN de la caja (4 dígitos)",<input value={rPin} onChange={e=>setRPin(e.target.value.replace(/\D/g,"").slice(0,4))} type="password" inputMode="numeric" autoComplete="off" placeholder="Con él entras a cobrar" onKeyDown={e=>{if(e.key==="Enter")doRegister();}} className={inputCls}/>)}
           </div>
           <button onClick={doRegister} disabled={busy} className="w-full h-12 mt-5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-semibold text-sm inline-flex items-center justify-center gap-2 disabled:opacity-50">{busy?<span className="w-4 h-4 rounded-full border-2 border-white/40 border-t-white animate-spin"/>:<><Icon n="store" s={16} c="#fff"/>Crear cuenta</>}</button>
           <button onClick={()=>{setErr(""); setStep("login");}} className="w-full mt-3 text-[11px] text-ink-400 hover:text-ink-700">← Ya tengo cuenta</button>
@@ -2163,6 +2166,7 @@ function App() {
   const [grants,setGrants]=useState({});
   const [ov,setOv]=useState(null);
   const [toast,setToast]=useState("");
+  const [missingCode,setMissingCode]=useState(null);
   const [theme,setTheme]=useState("light");
   const [navOpen,setNavOpen]=useState(false);
   const [cameraOpen,setCameraOpen]=useState(false);
@@ -2181,8 +2185,11 @@ function App() {
     const m=products.find(p=>(p.barcode||"").toLowerCase()===q)
       ||products.find(p=>p.sku.toLowerCase()===q);
     if(m){ addProductToCart(m); setScreen("venta"); }
-    else { setToast(`Código "${rawCode}" no encontrado en productos activos.`); }
-  },[products,addProductToCart]);
+    // Código desconocido: un encargado puede darlo de alta ahí mismo (abre el
+    // alta del admin con el código ya puesto); un cajero recibe a quién pedírselo.
+    else if(ADMIN_ROLES_UI.includes((data.session?.role||"").toUpperCase())){ setMissingCode(String(rawCode).trim()); }
+    else { setToast(`Código "${rawCode}" no existe. Pide a un encargado que lo dé de alta.`); }
+  },[products,addProductToCart,data.session]);
   // RBAC real: permisos del empleado logueado (backend) + rol. El override de
   // supervisor concede temporalmente.
   const sessionPerms=useMemo(()=> new Set(data.session?.permissions||[]), [data.session]);
@@ -2323,7 +2330,7 @@ function App() {
       <TopBar query={query} setQuery={setQuery} theme={theme} setTheme={setTheme} navOpen={navOpen} setNavOpen={setNavOpen} onOpenCamera={()=>setCameraOpen(true)}/>
       <div className="flex-1 flex min-h-0 relative">
         <Sidebar screen={["checkout","success"].includes(screen)?"venta":screen} go={setScreen} navOpen={navOpen} setNavOpen={setNavOpen}/>
-        <main className="flex-1 min-w-0 p-3 lg:p-4 overflow-y-auto lg:overflow-hidden">
+        <main className="pos-main flex-1 min-w-0 p-3 lg:p-4 overflow-y-auto lg:overflow-hidden">
           {screen==="venta"&&<SaleScreen cart={cart} setCart={setCart} sel={sel} setSel={setSel} go={setScreen}
             tickets={tickets} activeId={activeId} ticketIndex={ticketIndex} onSwitch={switchTicket} onAddTicket={addTicket} onCloseTicket={requestCloseTicket}
             onOpenCamera={()=>setCameraOpen(true)} onOpenQuote={()=>setQuoteOpen(true)} onNotify={setToast}/>}
@@ -2372,6 +2379,16 @@ function App() {
         </div>
       )}
       {toast && <Toast msg={toast} onClose={()=>setToast("")}/>}
+      {missingCode && (
+        <Modal title="Producto no encontrado" onClose={()=>setMissingCode(null)}>
+          <div className="text-[14px] text-ink-700">El código <b className="font-mono text-ink-900">{missingCode}</b> no está en tu catálogo.</div>
+          <div className="text-[12px] text-ink-400 mt-1">Al darlo de alta se abre el panel con el código ya puesto; solo agrega foto, nombre y precio.</div>
+          <div className="flex gap-2 mt-4">
+            <GhostBtn className="flex-1" onClick={()=>setMissingCode(null)}>Cancelar</GhostBtn>
+            <PrimaryBtn className="flex-1" onClick={()=>{ const c=missingCode; setMissingCode(null); window.location.href=`/admin/catalogo/?nuevo=${encodeURIComponent(c)}`; }}><Icon n="plus" s={16}/>Dar de alta</PrimaryBtn>
+          </div>
+        </Modal>
+      )}
     </div>
     </PermCtx.Provider>
   );

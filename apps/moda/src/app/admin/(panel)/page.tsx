@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ShoppingBag, ReceiptText, Boxes, ShoppingCart, Download, PackagePlus,
-  UserPlus, AlertTriangle, ArrowRight, RefreshCw, type LucideIcon,
+  Tags, AlertTriangle, ArrowRight, RefreshCw, type LucideIcon,
 } from "lucide-react";
 import api from "@/lib/admin-api";
 import { ADMIN_KEYS } from "@/lib/admin-auth";
@@ -57,8 +57,10 @@ export default function DashboardPage() {
   const kpi = useMemo(() => {
     const todays = sales.filter((s) => s.status === "COMPLETED");
     const revenue = todays.reduce((n, s) => n + Number(s.total || 0), 0);
-    const low = stock.filter((r) => Number(r.minQty) > 0 && Number(r.qty) <= Number(r.minQty));
     const out = stock.filter((r) => Number(r.qty) <= 0);
+    // "Por reabastecer" incluye a los agotados: antes la tarjeta decía "0 bajos"
+    // y debajo "9 requieren atención", porque los agotados sin mínimo no contaban.
+    const low = stock.filter((r) => Number(r.qty) <= 0 || (Number(r.minQty) > 0 && Number(r.qty) <= Number(r.minQty)));
     return { revenue, tickets: todays.length, low, out, todays };
   }, [sales, stock]);
 
@@ -132,11 +134,11 @@ export default function DashboardPage() {
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
         <StatCard icon={ShoppingBag} tone="green" title="Ventas del día" value={loading ? "—" : money(kpi.revenue)} />
         <StatCard icon={ReceiptText} tone="green" title="Tickets" value={loading ? "—" : num(kpi.tickets)} />
-        <StatCard icon={Boxes} tone="orange" title="Productos bajos" value={loading ? "—" : num(kpi.low.length)} trend={`${kpi.out.length} requieren atención`} trendTone="warn" />
+        <StatCard icon={Boxes} tone="orange" title="Por reabastecer" value={loading ? "—" : num(kpi.low.length)} trend={`${kpi.out.length} sin existencia`} trendTone="warn" />
       </div>
 
       <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
-        <DataCard title="Ventas" action={<span className="rounded-lg border px-2.5 py-1 text-[12px] font-semibold text-[var(--tx-mut)]" style={{ borderColor: "var(--bd-1)" }}>Hoy ▾</span>}>
+        <DataCard title="Ventas" action={<span className="rounded-lg border px-2.5 py-1 text-[12px] font-semibold text-[var(--tx-mut)]" style={{ borderColor: "var(--bd-1)" }}>Hoy</span>}>
           {/* Sin "▲ 18.6% vs. ayer": era una constante. Y sin leyenda "Ayer": esa
               serie no existe. */}
           <div className="flex items-end gap-2">
@@ -202,10 +204,10 @@ export default function DashboardPage() {
 
         <DataCard title="Acciones rápidas">
           <div className="grid grid-cols-2 gap-3">
-            <ActionTile icon={ShoppingCart} title="Nueva venta" subtitle="Crear venta rápida" href="/admin/ventas" />
+            <ActionTile icon={ShoppingCart} title="Abrir caja" subtitle="Cobrar en el punto de venta" href="/" />
             <ActionTile icon={Download} title="Descargar caja" subtitle="Generar archivo" href="/admin/descargas" />
-            <ActionTile icon={PackagePlus} title="Agregar producto" subtitle="Nuevo al catálogo" href="/admin/catalogo" />
-            <ActionTile icon={UserPlus} title="Nuevo cliente" subtitle="Registrar cliente" href="/admin/clientes" />
+            <ActionTile icon={PackagePlus} title="Agregar producto" subtitle="Con foto desde el celular" href="/admin/catalogo/?nuevo=" />
+            <ActionTile icon={Tags} title="Listas de precio" subtitle="Precios por tipo de cliente" href="/admin/listas" />
           </div>
         </DataCard>
       </div>

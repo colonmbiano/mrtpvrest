@@ -23,10 +23,14 @@ img,video{max-inline-size:100%;block-size:auto}
 /* ── Responsive móvil/tablet (<1024px) ──────────────────────────────────────
    En pantallas <1024px los grids multi-columna de pantalla y sub-contenedores
    de escritorio pasan a flujo vertical limpio con scroll natural. */
+/* Solo para la caja (main.pos-main). Antes aplicaba a CUALQUIER <main>,
+   incluido el panel /admin: los modales (fixed + overflow-y-auto) perdían el
+   scroll en celular y el botón "Guardar" quedaba fuera de la pantalla. Las capas
+   fijas (modales, hojas) conservan siempre su scroll propio. */
 @media (max-width: 1023px) {
-  main > .grid { grid-template-columns: 1fr !important; height: auto !important; }
-  main > .grid > * { min-width: 0; }
-  main .h-full { height: auto !important; }
-  main .overflow-hidden { overflow: visible !important; }
-  main .overflow-y-auto { overflow-y: visible !important; }
+  main.pos-main > .grid { grid-template-columns: 1fr !important; height: auto !important; }
+  main.pos-main > .grid > * { min-width: 0; }
+  main.pos-main .h-full:not(.fixed) { height: auto !important; }
+  main.pos-main .overflow-hidden:not(.fixed) { overflow: visible !important; }
+  main.pos-main .overflow-y-auto:not(.fixed) { overflow-y: visible !important; }
 }

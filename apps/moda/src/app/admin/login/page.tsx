@@ -52,7 +52,9 @@ export default function AdminLoginPage() {
         /* sin sucursales todavía */
       }
 
-      router.push("/admin");
+      // Solo rutas internas del panel: nunca un "next" que saque del sitio.
+      const next = new URLSearchParams(window.location.search).get("next") || "";
+      router.push(/^\/admin\/[^/\\]/.test(next) && !next.startsWith("//") ? next : "/admin");
     } catch (err) {
       const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error || "Credenciales incorrectas";
       setError(msg);

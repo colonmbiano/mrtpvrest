@@ -1,15 +1,17 @@
 "use client";
 
-import { FormEvent, ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { createElement, FormEvent, ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import {
   Search, Filter, ChevronDown, PackagePlus, Pencil, ArrowLeftRight, ClipboardCheck,
   AlertTriangle, Shirt, Wrench, Car, Boxes, DollarSign, RefreshCw, X, Plus, Layers, Trash2, Camera,
+  ScanBarcode, ChevronUp, CheckCircle2,
 } from "lucide-react";
 import api from "@/lib/admin-api";
 import { money, num } from "@/lib/admin-format";
 import { StatCard, DataCard, StatusBadge } from "@/components/admin/atoms";
 import AdminTopbar from "@/components/admin/AdminTopbar";
 import BarcodeScannerModal from "@/components/BarcodeScannerModal";
+import PhotoPicker from "@/components/admin/PhotoPicker";
 import {
   DEFAULT_GIRO, giroConfig, isGiro, UNITS, unitLabel,
   canEnterByPackage, packagesToBase, baseToPackages, isBulkUnit, round3,
@@ -25,7 +27,7 @@ type RetailSku = {
   unitOfMeasure?: string | null; unitsPerPackage?: number | string | null;
   binLocation?: string | null; supplierRef?: string | null;
 };
-type RetailProduct = { id: string; name: string; brand?: string | null; category?: string | null; skus: RetailSku[] };
+type RetailProduct = { id: string; name: string; brand?: string | null; category?: string | null; imageUrl?: string | null; skus: RetailSku[] };
 type PriceTier = { id: string; skuId: string; minQty: number | string; price: number | string };
 type StockRow = { id: string; locationId: string; skuId: string; qty: number; minQty: number; location: Location; sku: RetailSku & { product: RetailProduct } };
 
@@ -45,9 +47,37 @@ const statusLabel: Record<string, string> = { sin_stock: "Sin stock", stock_bajo
 const emptyProduct = {
   name: "", category: "", brand: "", sku: "", barcode: "",
   size: "", color: "", material: "", style: "",
-  price: "", cost: "",
+  price: "", cost: "", initialQty: "",
   unitOfMeasure: "PZA", unitsPerPackage: "", binLocation: "", supplierRef: "",
 };
+
+// Un producto "pendiente" no aparece en la caja: está inhabilitado o sin precio.
+// Es el estado en que llegan los productos de plantilla de una tienda nueva.
+const isPending = (s: RetailSku) => !s.isActive || Number(s.price) <= 0;
+
+// Variantes: "CH, M, G" en un atributo crea una variante por valor; varios
+// atributos con comas se combinan (talla × color). Tope para no crear cientos
+// de SKUs por un dedazo.
+const MAX_VARIANTS = 60;
+const splitValues = (raw: string) => Array.from(new Set(raw.split(",").map((v) => v.trim()).filter(Boolean)));
+function variantCombos(keys: SkuAttrKey[], values: Partial<Record<SkuAttrKey, string>>) {
+  let combos: Array<Partial<Record<SkuAttrKey, string>>> = [{}];
+  for (const k of keys) {
+    const vals = splitValues(values[k] || "");
+    if (!vals.length) continue;
+    combos = combos.flatMap((c) => vals.map((v) => ({ ...c, [k]: v })));
+  }
+  return combos;
+}
+const skuToken = (raw: string, max = 8) =>
+  raw.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9]+/g, "").slice(0, max);
+// SKU automático: prefijo de la categoría (o del nombre) + consecutivo libre.
+function autoSku(seed: string, existing: string[]) {
+  const prefix = skuToken(seed, 3) || "PRD";
+  const re = new RegExp(`^${prefix}-(\\d+)$`);
+  const max = existing.reduce((m, s) => { const x = re.exec(s); return x ? Math.max(m, Number(x[1])) : m; }, 0);
+  return `${prefix}-${String(max + 1).padStart(3, "0")}`;
+}
 
 export default function CatalogoPage() {
   const [activeLocationId, setActiveLocationId] = useState(() => (typeof window !== "undefined" ? localStorage.getItem("moda-admin-locationId") || "" : ""));
@@ -66,7 +96,20 @@ export default function CatalogoPage() {
   const [existingId, setExistingId] = useState("");
   const [editSku, setEditSku] = useState<RetailSku | null>(null);
   const [editForm, setEditForm] = useState({ price: "", cost: "", barcode: "", unitOfMeasure: "PZA", minQty: "0", isActive: true });
-  const [scanTarget, setScanTarget] = useState<null | "create" | "edit">(null);
+  const [editProduct, setEditProduct] = useState<RetailProduct | null>(null);
+  const [editProdForm, setEditProdForm] = useState({ name: "", category: "", brand: "", imageUrl: null as string | null });
+  const [scanTarget, setScanTarget] = useState<null | "create" | "edit" | "lookup">(null);
+  const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [showMore, setShowMore] = useState(false);
+  const [pendingOnly, setPendingOnly] = useState(false);
+  const [toast, setToast] = useState<{ msg: string; tone: "ok" | "err" } | null>(null);
+  const notify = useCallback((msg: string, tone: "ok" | "err" = "err") => setToast({ msg, tone }), []);
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), toast.tone === "err" ? 6000 : 3500);
+    return () => clearTimeout(t);
+  }, [toast]);
   const [tForm, setTForm] = useState({ skuId: "", toLocationId: "", qty: "1" });
   const [cForm, setCForm] = useState({ skuId: "", qty: "" });
   // Mayoreo (Fase 3). El backend ya resolvía el escalón al cobrar, pero los tiers
@@ -111,9 +154,11 @@ export default function CatalogoPage() {
       const okCat = categoryFilter === "all" || r.sku.product.category === categoryFilter;
       const st = stockStatus(Number(r.qty), Number(r.minQty));
       const okStock = stockFilter === "all" || st === stockFilter;
-      return okQ && okCat && okStock;
+      const okPending = !pendingOnly || isPending(r.sku);
+      return okQ && okCat && okStock && okPending;
     });
-  }, [stock, query, categoryFilter, stockFilter]);
+  }, [stock, query, categoryFilter, stockFilter, pendingOnly]);
+  const pendingCount = useMemo(() => new Set(stock.filter((r) => isPending(r.sku)).map((r) => r.skuId)).size, [stock]);
 
   const stats = useMemo(() => {
     const skuCount = products.reduce((n, p) => n + (p.skus?.length || 0), 0);
@@ -124,35 +169,103 @@ export default function CatalogoPage() {
 
   const allSkus = useMemo(() => products.flatMap((p) => p.skus.map((s) => ({ ...s, product: p }))), [products]);
 
+  function openCreate(barcode = "") {
+    setForm({ ...emptyProduct, barcode });
+    setImageUrl(null); setMode("new"); setExistingId(""); setShowMore(false); setModal("product");
+  }
+
+  // Escanear desde el catálogo: si el código ya existe abre ese producto; si no,
+  // abre el alta con el código puesto. Es el flujo natural en el celular.
+  function handleLookup(code: string) {
+    const c = code.trim();
+    const hit = stock.find((r) => r.sku.barcode === c || r.sku.sku.toLowerCase() === c.toLowerCase());
+    if (hit) { openEdit(hit); notify(`Ya existe: ${hit.sku.product.name}`, "ok"); }
+    else { openCreate(c); notify(`Código ${c} nuevo: completa el producto`, "ok"); }
+  }
+
+  // Enlace desde la caja: /admin/catalogo?nuevo=<código> abre el alta con el código.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const sp = new URLSearchParams(window.location.search);
+    const code = sp.get("nuevo");
+    if (code === null) return;
+    window.history.replaceState({}, "", window.location.pathname);
+    openCreate(code.trim());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   async function createProductAndSku(e: FormEvent) {
-    e.preventDefault(); setSaving(true);
+    e.preventDefault();
+    if (uploadingPhoto) { notify("Espera a que termine de subir la foto."); return; }
+    const price = Number(form.price);
+    if (!Number.isFinite(price) || price <= 0) { notify("Ponle un precio mayor a $0: sin precio no aparece en la caja."); return; }
+    const attrKeys = giroConfig(giro).attrs.map((a) => a.key);
+    const combos = variantCombos(attrKeys, form);
+    if (combos.length > MAX_VARIANTS) { notify(`Son ${combos.length} variantes; el máximo por alta es ${MAX_VARIANTS}.`); return; }
+    const many = combos.length > 1;
+    if (many && form.barcode) { notify("El código de barras es de una sola variante. Quítalo o crea las variantes una por una."); return; }
+
+    setSaving(true);
+    let productId = existingId;
     try {
-      let productId = existingId;
       if (mode === "new") {
-        const r = await api.post<RetailProduct>("/api/retail/v1/catalog/products", { name: form.name, category: form.category || undefined, brand: form.brand || undefined });
+        if (!form.name.trim()) throw new Error("Escribe el nombre del producto");
+        const r = await api.post<RetailProduct>("/api/retail/v1/catalog/products", {
+          name: form.name.trim(), category: form.category || undefined, brand: form.brand || undefined, imageUrl: imageUrl || undefined,
+        });
         productId = r.data.id;
       }
       if (!productId) throw new Error("Selecciona o crea un producto");
-      await api.post("/api/retail/v1/catalog/skus", {
-        productId, sku: form.sku,
-        barcode: form.barcode || undefined,
-        size: form.size || undefined,
-        color: form.color || undefined,
-        material: form.material || undefined,
-        style: form.style || undefined,
-        price: Number(form.price), cost: Number(form.cost || 0),
-        unitOfMeasure: form.unitOfMeasure || undefined,
-        // Number("") es 0 y el backend exige positivo ⇒ mandar undefined si viene vacío.
-        unitsPerPackage: form.unitsPerPackage ? Number(form.unitsPerPackage) : undefined,
-        binLocation: form.binLocation || undefined,
-        supplierRef: form.supplierRef || undefined,
-      });
-      setModal(null); setForm({ ...emptyProduct }); setMode("new"); setExistingId(""); await load();
-    } catch (err) { alert(errMsg(err)); } finally { setSaving(false); }
+
+      const taken = [...stock.map((r) => r.sku.sku), ...allSkus.map((s) => s.sku)];
+      const productName = mode === "new" ? form.name : products.find((p) => p.id === productId)?.name || "";
+      const base = form.sku.trim() || autoSku(form.category || productName, taken);
+      const created: string[] = [];
+      for (const combo of combos) {
+        const suffix = many ? attrKeys.map((k) => combo[k]).filter(Boolean).map((v) => skuToken(String(v), 6)).join("-") : "";
+        const r = await api.post<RetailSku>("/api/retail/v1/catalog/skus", {
+          productId, sku: suffix ? `${base}-${suffix}` : base,
+          barcode: !many && form.barcode ? form.barcode : undefined,
+          size: combo.size || undefined,
+          color: combo.color || undefined,
+          material: combo.material || undefined,
+          style: combo.style || undefined,
+          price, cost: Number(form.cost || 0),
+          unitOfMeasure: form.unitOfMeasure || undefined,
+          // Number("") es 0 y el backend exige positivo ⇒ mandar undefined si viene vacío.
+          unitsPerPackage: form.unitsPerPackage ? Number(form.unitsPerPackage) : undefined,
+          binLocation: form.binLocation || undefined,
+          supplierRef: form.supplierRef || undefined,
+        });
+        created.push(r.data.id);
+      }
+      // Existencia inicial. Va siempre (aunque sea 0): el inventario se arma con
+      // las filas de stock por sucursal, y sin este conteo el SKU recién creado
+      // no aparecía en la lista — parecía que no se había guardado.
+      if (activeLocationId && created.length) {
+        const qty = Math.max(Number(form.initialQty) || 0, 0);
+        await api.post("/api/retail/v1/counts", {
+          locationId: activeLocationId,
+          clientCountId: `admin-alta-${Date.now()}`,
+          items: created.map((skuId) => ({ skuId, countedQty: qty })),
+          notes: "Existencia inicial al dar de alta",
+        });
+      }
+      setModal(null); setForm({ ...emptyProduct }); setImageUrl(null); setMode("new"); setExistingId("");
+      notify(many ? `Listo: ${created.length} variantes creadas` : "Producto creado", "ok");
+      await load();
+    } catch (err) {
+      // Si el producto ya se creó pero falló un SKU, el reintento debe colgarse
+      // de ese producto en vez de duplicarlo.
+      if (mode === "new" && productId) { setMode("existing"); setExistingId(productId); }
+      notify(errMsg(err));
+    } finally { setSaving(false); }
   }
   function openEdit(r: StockRow) {
     const s = r.sku;
     setEditSku(s);
+    setEditProduct(s.product);
+    setEditProdForm({ name: s.product.name || "", category: s.product.category || "", brand: s.product.brand || "", imageUrl: s.product.imageUrl || null });
     setEditForm({
       price: String(s.price ?? ""),
       cost: String(s.cost ?? ""),
@@ -164,8 +277,19 @@ export default function CatalogoPage() {
     setModal("edit");
   }
   async function saveEdit(e: FormEvent) {
-    e.preventDefault(); if (!editSku) return; setSaving(true);
+    e.preventDefault(); if (!editSku) return;
+    if (uploadingPhoto) { notify("Espera a que termine de subir la foto."); return; }
+    if (!editProdForm.name.trim()) { notify("El producto necesita un nombre."); return; }
+    setSaving(true);
     try {
+      if (editProduct) {
+        const patch: Record<string, string | null> = {};
+        if (editProdForm.name.trim() !== editProduct.name) patch.name = editProdForm.name.trim();
+        if ((editProdForm.category || null) !== (editProduct.category || null)) patch.category = editProdForm.category || null;
+        if ((editProdForm.brand || null) !== (editProduct.brand || null)) patch.brand = editProdForm.brand || null;
+        if ((editProdForm.imageUrl || null) !== (editProduct.imageUrl || null)) patch.imageUrl = editProdForm.imageUrl || null;
+        if (Object.keys(patch).length) await api.put(`/api/retail/v1/catalog/products/${editProduct.id}`, patch);
+      }
       await api.put(`/api/retail/v1/catalog/skus/${editSku.id}`, {
         price: Number(editForm.price),
         cost: Number(editForm.cost || 0),
@@ -183,9 +307,11 @@ export default function CatalogoPage() {
           });
         }
       }
-      setModal(null); setEditSku(null); await load();
+      setModal(null); setEditSku(null); setEditProduct(null);
+      notify("Cambios guardados", "ok");
+      await load();
     }
-    catch (err) { alert(errMsg(err)); } finally { setSaving(false); }
+    catch (err) { notify(errMsg(err)); } finally { setSaving(false); }
   }
   // ── Mayoreo ───────────────────────────────────────────────────────────────
   async function openTiers(s: RetailSku) {
@@ -199,8 +325,8 @@ export default function CatalogoPage() {
     const minQty = Number(tierForm.minQty); const price = Number(tierForm.price);
     // El backend exige minQty positivo y rechaza duplicados por (sku, minQty) con
     // 409; validar aquí solo evita el viaje, no sustituye esa verificación.
-    if (!Number.isFinite(minQty) || minQty <= 0) { alert("La cantidad mínima debe ser mayor a 0."); return; }
-    if (!Number.isFinite(price) || price < 0) { alert("El precio no puede ser negativo."); return; }
+    if (!Number.isFinite(minQty) || minQty <= 0) { notify("La cantidad mínima debe ser mayor a 0."); return; }
+    if (!Number.isFinite(price) || price < 0) { notify("El precio no puede ser negativo."); return; }
     if (price >= Number(tierSku.price)) {
       // No es un error del backend: un "mayoreo" más caro que el precio de lista
       // casi siempre es un dedazo, y el POS lo aplicaría en serio.
@@ -212,7 +338,7 @@ export default function CatalogoPage() {
       setTierForm({ minQty: "", price: "" });
       const r = await api.get<PriceTier[]>(`/api/retail/v1/catalog/skus/${tierSku.id}/price-tiers`);
       setTiers(Array.isArray(r.data) ? r.data : []);
-    } catch (err) { alert(errMsg(err)); } finally { setSaving(false); }
+    } catch (err) { notify(errMsg(err)); } finally { setSaving(false); }
   }
   async function delTier(id: string) {
     if (!tierSku) return;
@@ -220,18 +346,18 @@ export default function CatalogoPage() {
     try {
       await api.delete(`/api/retail/v1/catalog/price-tiers/${id}`);
       setTiers((t) => t.filter((x) => x.id !== id));
-    } catch (err) { alert(errMsg(err)); } finally { setSaving(false); }
+    } catch (err) { notify(errMsg(err)); } finally { setSaving(false); }
   }
 
   async function saveTransfer(e: FormEvent) {
     e.preventDefault(); setSaving(true);
     try { await api.post("/api/retail/v1/transfers", { fromLocationId: activeLocationId, items: [{ skuId: tForm.skuId, toLocationId: tForm.toLocationId, qty: Number(tForm.qty) }], notes: "Traspaso desde admin" }); setModal(null); setTForm({ skuId: "", toLocationId: "", qty: "1" }); await load(); }
-    catch (err) { alert(errMsg(err)); } finally { setSaving(false); }
+    catch (err) { notify(errMsg(err)); } finally { setSaving(false); }
   }
   async function saveCount(e: FormEvent) {
     e.preventDefault(); setSaving(true);
     try { await api.post("/api/retail/v1/counts", { locationId: activeLocationId, clientCountId: `admin-count-${typeof window !== "undefined" ? Date.now() : 0}`, items: [{ skuId: cForm.skuId, countedQty: Number(cForm.qty) }], notes: "Conteo físico desde admin" }); setModal(null); setCForm({ skuId: "", qty: "" }); await load(); }
-    catch (err) { alert(errMsg(err)); } finally { setSaving(false); }
+    catch (err) { notify(errMsg(err)); } finally { setSaving(false); }
   }
 
   const alerts = stock.filter((r) => stockStatus(Number(r.qty), Number(r.minQty)) !== "disponible").slice(0, 4);
@@ -252,8 +378,23 @@ export default function CatalogoPage() {
         <span className="hidden sm:inline-flex h-11 items-center gap-2 rounded-xl border bg-[var(--surf-1)] px-3 text-[13px] font-semibold text-[var(--tx-mut)]" style={{ borderColor: "var(--bd-1)" }}><Filter size={15} /> Filtros</span>
         <Select value={categoryFilter} onChange={setCategoryFilter} label="Categoría" options={[{ v: "all", t: "Todas" }, ...categories.map((c) => ({ v: c, t: c }))]} />
         <Select value={stockFilter} onChange={setStockFilter} label="Estado" options={[{ v: "all", t: "Todos" }, { v: "disponible", t: "Disponible" }, { v: "stock_bajo", t: "Stock bajo" }, { v: "sin_stock", t: "Sin stock" }]} />
-        <button type="button" onClick={() => { setForm({ ...emptyProduct }); setMode("new"); setExistingId(""); setModal("product"); }} className="w-full sm:w-auto sm:ml-auto inline-flex h-11 items-center justify-center gap-2 rounded-xl px-4 text-[13px] font-bold text-white" style={{ background: "var(--brand-primary)" }}><PackagePlus size={16} /> Nuevo producto</button>
+        <div className="grid w-full grid-cols-2 gap-2 sm:ml-auto sm:flex sm:w-auto">
+          <button type="button" onClick={() => setScanTarget("lookup")} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border px-4 text-[13px] font-bold" style={{ borderColor: "var(--brand-primary)", color: "var(--brand-dark)", background: "var(--iris-soft)" }}><ScanBarcode size={16} /> Escanear</button>
+          <button type="button" onClick={() => openCreate()} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl px-4 text-[13px] font-bold text-white" style={{ background: "var(--brand-primary)" }}><PackagePlus size={16} /> Nuevo producto</button>
+        </div>
       </div>
+
+      {pendingCount > 0 && (
+        <div className="mb-4 flex flex-col gap-3 rounded-2xl border p-3.5 sm:flex-row sm:items-center" style={{ borderColor: "var(--warn)", background: "var(--warn-soft)" }}>
+          <AlertTriangle size={18} className="shrink-0" style={{ color: "var(--warn)" }} />
+          <p className="flex-1 text-[13px] text-[var(--tx-hi)]">
+            <b>{num(pendingCount)} {pendingCount === 1 ? "producto no aparece" : "productos no aparecen"} en la caja</b> porque no {pendingCount === 1 ? "tiene" : "tienen"} precio o {pendingCount === 1 ? "está" : "están"} sin habilitar. Ábrelos con “Editar”, ponles precio y quedan listos.
+          </p>
+          <button type="button" onClick={() => setPendingOnly((v) => !v)} className="h-11 shrink-0 rounded-xl px-4 text-[13px] font-bold text-white" style={{ background: "var(--brand-primary)" }}>
+            {pendingOnly ? "Ver todos" : "Revisar"}
+          </button>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {/* Los valores son reales (salen del catálogo y del stock); los "12.5% vs.
@@ -274,7 +415,8 @@ export default function CatalogoPage() {
             return (
               <div key={r.id} className="rounded-2xl border p-3.5 space-y-2.5" style={{ borderColor: "var(--bd-1)", background: "var(--surf-1)" }}>
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
+                  <Thumb src={r.sku.product.imageUrl} giro={giro} size={44} />
+                  <div className="min-w-0 flex-1">
                     <div className="text-[14px] font-bold text-[var(--tx-hi)]">{r.sku.product.name}</div>
                     <div className="font-mono text-[11px] text-[var(--tx-mut)]">{r.sku.sku} · {r.sku.product.category || "Sin categoría"}</div>
                   </div>
@@ -327,7 +469,7 @@ export default function CatalogoPage() {
                   <tr key={r.id} className="border-b text-[13px]" style={{ borderColor: "var(--bd-1)" }}>
                     <td className="py-3 pr-3">
                       <div className="flex items-center gap-2.5">
-                        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg" style={{ background: "var(--surf-2)", color: "var(--tx-dim)" }}>{(() => { const I = giroIcon(giro); return <I size={16} />; })()}</span>
+                        <Thumb src={r.sku.product.imageUrl} giro={giro} size={36} />
                         <span className="min-w-0">
                           <span className="block truncate font-semibold text-[var(--tx-hi)]">{r.sku.product.name}</span>
                           <span className="block truncate text-[11px] text-[var(--tx-mut)]">{variantLabelFor(giro, r.sku)}{!r.sku.isActive ? " · Pendiente de habilitar" : ""}</span>
@@ -384,33 +526,54 @@ export default function CatalogoPage() {
       </div>
 
       {modal === "product" && (
-        <Modal title="Agregar producto / SKU" onClose={() => setModal(null)}>
+        <Modal title="Nuevo producto" onClose={() => setModal(null)}>
           <form onSubmit={createProductAndSku} className="space-y-3">
             <div className="grid grid-cols-2 gap-2">
-              <button type="button" onClick={() => setMode("new")} className="min-h-10 rounded-xl border text-[13px] font-semibold" style={{ borderColor: mode === "new" ? "var(--brand-primary)" : "var(--bd-1)", color: mode === "new" ? "var(--brand-dark)" : "var(--tx-mut)", background: mode === "new" ? "var(--iris-soft)" : "var(--surf-1)" }}>Producto nuevo</button>
-              <button type="button" onClick={() => setMode("existing")} disabled={products.length === 0} className="min-h-10 rounded-xl border text-[13px] font-semibold disabled:opacity-40" style={{ borderColor: mode === "existing" ? "var(--brand-primary)" : "var(--bd-1)", color: mode === "existing" ? "var(--brand-dark)" : "var(--tx-mut)", background: mode === "existing" ? "var(--iris-soft)" : "var(--surf-1)" }}>Producto existente</button>
+              <button type="button" onClick={() => setMode("new")} className="min-h-11 rounded-xl border text-[13px] font-semibold" style={{ borderColor: mode === "new" ? "var(--brand-primary)" : "var(--bd-1)", color: mode === "new" ? "var(--brand-dark)" : "var(--tx-mut)", background: mode === "new" ? "var(--iris-soft)" : "transparent" }}>Producto nuevo</button>
+              <button type="button" onClick={() => setMode("existing")} disabled={products.length === 0} className="min-h-11 rounded-xl border text-[13px] font-semibold disabled:opacity-40" style={{ borderColor: mode === "existing" ? "var(--brand-primary)" : "var(--bd-1)", color: mode === "existing" ? "var(--brand-dark)" : "var(--tx-mut)", background: mode === "existing" ? "var(--iris-soft)" : "transparent" }}>Otra variante</button>
             </div>
             {mode === "new" ? (
               <>
-                <Field label="Producto"><input className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required placeholder={giroConfig(giro).productPlaceholder} /></Field>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <Field label="Categoría"><input className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} placeholder="Cementos y morteros" /></Field>
-                  <Field label="Marca"><input className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.brand} onChange={(e) => setForm({ ...form, brand: e.target.value })} /></Field>
-                </div>
+                <PhotoPicker value={imageUrl} onChange={setImageUrl} onUploadingChange={setUploadingPhoto} />
+                <Field label="Nombre"><input className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required placeholder={giroConfig(giro).productPlaceholder} enterKeyHint="next" /></Field>
               </>
             ) : (
-              <Field label="Producto existente"><select className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={existingId} onChange={(e) => setExistingId(e.target.value)} required><option value="">Selecciona producto</option>{products.map((p) => <option key={p.id} value={p.id}>{p.name}{p.category ? ` / ${p.category}` : ""} ({p.skus.length} SKU)</option>)}</select></Field>
+              <Field label="Producto"><select className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={existingId} onChange={(e) => setExistingId(e.target.value)} required><option value="">Selecciona producto</option>{products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>
             )}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Field label="SKU"><input className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} required placeholder={giroConfig(giro).skuPlaceholder} /></Field>
-              <Field label="Código de barras">
-                <div className="flex gap-2">
-                  <input className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.barcode} onChange={(e) => setForm({ ...form, barcode: e.target.value })} />
-                  <button type="button" onClick={() => setScanTarget("create")} aria-label="Escanear código con cámara" className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border text-[var(--brand-dark)]" style={{ borderColor: "var(--bd-1)", background: "var(--iris-soft)" }}><Camera size={17} /></button>
-                </div>
-              </Field>
+            <Field label="Código de barras">
+              <div className="flex gap-2">
+                <input className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.barcode} onChange={(e) => setForm({ ...form, barcode: e.target.value })} inputMode="numeric" placeholder="Opcional" />
+                <button type="button" onClick={() => setScanTarget("create")} aria-label="Escanear código con cámara" className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border text-[var(--brand-dark)]" style={{ borderColor: "var(--bd-1)", background: "var(--iris-soft)" }}><Camera size={17} /></button>
+              </div>
+            </Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Precio de venta"><input type="number" min="0.01" step="0.01" inputMode="decimal" className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} required placeholder="0.00" /></Field>
+              <Field label={`Existencia (${unitLabel(form.unitOfMeasure)})`}><input type="number" min="0" step={isBulkUnit(form.unitOfMeasure) ? "0.001" : "1"} inputMode="decimal" className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.initialQty} onChange={(e) => setForm({ ...form, initialQty: e.target.value })} placeholder="0" /></Field>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {giroConfig(giro).unitOfMeasure && (
+              <Field label="Unidad">
+                <select className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.unitOfMeasure} onChange={(e) => setForm({ ...form, unitOfMeasure: e.target.value })}>
+                  {UNITS.map((u) => <option key={u} value={u}>{unitLabel(u)}</option>)}
+                </select>
+              </Field>
+            )}
+
+            <button type="button" onClick={() => setShowMore((v) => !v)} className="flex min-h-11 w-full items-center justify-between rounded-xl border px-3.5 text-[13px] font-semibold text-[var(--tx-mut)]" style={{ borderColor: "var(--bd-1)" }} aria-expanded={showMore}>
+              <span>{giroConfig(giro).useVariantMatrix ? "Tallas, colores y más detalles" : "Más detalles (categoría, SKU, costo…)"}</span>
+              {showMore ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+            </button>
+            {showMore && (
+              <div className="space-y-3">
+                {mode === "new" && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <Field label="Categoría"><input className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} list="sug-category" placeholder={categories[0] || "Sin categoría"} /><datalist id="sug-category">{categories.map((c) => <option key={c} value={c} />)}</datalist></Field>
+                    <Field label="Marca"><input className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.brand} onChange={(e) => setForm({ ...form, brand: e.target.value })} /></Field>
+                  </div>
+                )}
+                <p className="rounded-xl px-3 py-2 text-[12px] text-[var(--tx-mut)]" style={{ background: "var(--surf-2)" }}>
+                  Para crear varias variantes de una vez, sepáralas con comas: <b>CH, M, G</b>. Si llenas dos atributos se combinan (3 tallas × 2 colores = 6).
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {giroConfig(giro).attrs.map((a) => (
                 <Field key={a.key} label={a.label}>
                   <input
@@ -426,32 +589,48 @@ export default function CatalogoPage() {
                 </Field>
               ))}
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Field label="Precio"><input type="number" min="0" step="0.01" inputMode="decimal" className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} required /></Field>
-              <Field label="Costo"><input type="number" min="0" step="0.01" inputMode="decimal" className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.cost} onChange={(e) => setForm({ ...form, cost: e.target.value })} /></Field>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <Field label="Unidad">
-                <select className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.unitOfMeasure} onChange={(e) => setForm({ ...form, unitOfMeasure: e.target.value })}>
-                  {UNITS.map((u) => <option key={u} value={u}>{unitLabel(u)}</option>)}
-                </select>
-              </Field>
-              {giroConfig(giro).unitOfMeasure ? (
-                <Field label="Piezas por caja"><input type="number" min="0" step="0.001" inputMode="decimal" className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.unitsPerPackage} onChange={(e) => setForm({ ...form, unitsPerPackage: e.target.value })} placeholder="100" /></Field>
-              ) : null}
-              <Field label="Ubicación"><input className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.binLocation} onChange={(e) => setForm({ ...form, binLocation: e.target.value })} placeholder="P3-A2" /></Field>
-            </div>
-            <ModalActions saving={saving} onCancel={() => setModal(null)} label="Crear SKU" icon={Plus} />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <Field label="SKU"><input className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} placeholder="Automático" autoCapitalize="characters" /></Field>
+                  <Field label="Costo"><input type="number" min="0" step="0.01" inputMode="decimal" className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.cost} onChange={(e) => setForm({ ...form, cost: e.target.value })} placeholder="0.00" /></Field>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {!giroConfig(giro).unitOfMeasure && (
+                    <Field label="Unidad">
+                      <select className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.unitOfMeasure} onChange={(e) => setForm({ ...form, unitOfMeasure: e.target.value })}>
+                        {UNITS.map((u) => <option key={u} value={u}>{unitLabel(u)}</option>)}
+                      </select>
+                    </Field>
+                  )}
+                  {giroConfig(giro).unitOfMeasure ? (
+                    <Field label="Piezas por caja"><input type="number" min="0" step="0.001" inputMode="decimal" className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.unitsPerPackage} onChange={(e) => setForm({ ...form, unitsPerPackage: e.target.value })} placeholder="100" /></Field>
+                  ) : null}
+                  <Field label="Ubicación"><input className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.binLocation} onChange={(e) => setForm({ ...form, binLocation: e.target.value })} placeholder="P3-A2" /></Field>
+                </div>
+              </div>
+            )}
+            <ModalActions saving={saving || uploadingPhoto} onCancel={() => setModal(null)} label="Guardar producto" icon={Plus} />
           </form>
         </Modal>
       )}
 
       {modal === "edit" && editSku && (
-        <Modal title={`Editar ${editSku.sku}`} onClose={() => setModal(null)}>
+        <Modal title="Editar producto" onClose={() => setModal(null)}>
           <form onSubmit={saveEdit} className="space-y-3">
-            <div className="rounded-xl border px-3 py-2 text-[12px] text-[var(--tx-mut)]" style={{ borderColor: "var(--bd-1)", background: "var(--surf-2)" }}>{variantLabelFor(giro, editSku)}</div>
+            <PhotoPicker value={editProdForm.imageUrl} onChange={(url) => setEditProdForm((f) => ({ ...f, imageUrl: url }))} onUploadingChange={setUploadingPhoto} />
+            <Field label="Nombre"><input className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={editProdForm.name} onChange={(e) => setEditProdForm({ ...editProdForm, name: e.target.value })} required /></Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Categoría"><input className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={editProdForm.category} onChange={(e) => setEditProdForm({ ...editProdForm, category: e.target.value })} list="sug-category-edit" /><datalist id="sug-category-edit">{categories.map((c) => <option key={c} value={c} />)}</datalist></Field>
+              <Field label="Marca"><input className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={editProdForm.brand} onChange={(e) => setEditProdForm({ ...editProdForm, brand: e.target.value })} /></Field>
+            </div>
+            <div className="rounded-xl border px-3 py-2 text-[12px] text-[var(--tx-mut)]" style={{ borderColor: "var(--bd-1)", background: "var(--surf-2)" }}>SKU <b className="font-mono">{editSku.sku}</b> · {variantLabelFor(giro, editSku)}</div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Field label="Precio"><input type="number" min="0" step="0.01" inputMode="decimal" className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={editForm.price} onChange={(e) => setEditForm({ ...editForm, price: e.target.value })} required /></Field>
+              <Field label="Precio"><input type="number" min="0" step="0.01" inputMode="decimal" className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={editForm.price} onChange={(e) => {
+                // Un producto de plantilla (inhabilitado, $0) se habilita solo al
+                // ponerle precio: es lo que el dueño quiere en el 99% de los casos.
+                const v = e.target.value;
+                const wasPending = editSku ? Number(editSku.price) <= 0 && !editSku.isActive : false;
+                setEditForm({ ...editForm, price: v, isActive: wasPending && Number(v) > 0 ? true : editForm.isActive });
+              }} required /></Field>
               <Field label="Costo"><input type="number" min="0" step="0.01" inputMode="decimal" className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={editForm.cost} onChange={(e) => setEditForm({ ...editForm, cost: e.target.value })} /></Field>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -482,9 +661,11 @@ export default function CatalogoPage() {
         <BarcodeScannerModal
           title="Escanear código del producto"
           onScan={(code) => {
-            if (scanTarget === "create") setForm((f) => ({ ...f, barcode: code }));
-            else setEditForm((f) => ({ ...f, barcode: code }));
+            const target = scanTarget;
             setScanTarget(null);
+            if (target === "lookup") handleLookup(code);
+            else if (target === "create") setForm((f) => ({ ...f, barcode: code }));
+            else setEditForm((f) => ({ ...f, barcode: code }));
           }}
           onClose={() => setScanTarget(null)}
         />
@@ -553,7 +734,22 @@ export default function CatalogoPage() {
           </form>
         </Modal>
       )}
+      {toast && (
+        <div role="status" aria-live="polite" className="fixed inset-x-4 bottom-4 z-[80] mx-auto flex max-w-md items-start gap-2 rounded-2xl px-4 py-3 text-[13px] font-semibold text-white shadow-2xl" style={{ background: toast.tone === "ok" ? "#15803d" : "#b91c1c", marginBottom: "env(safe-area-inset-bottom)" }} onClick={() => setToast(null)}>
+          {toast.tone === "ok" ? <CheckCircle2 size={17} className="mt-px shrink-0" /> : <AlertTriangle size={17} className="mt-px shrink-0" />}
+          <span>{toast.msg}</span>
+        </div>
+      )}
     </div>
+  );
+}
+
+function Thumb({ src, giro, size }: { src?: string | null; giro: Giro; size: number }) {
+  return (
+    <span className="grid shrink-0 place-items-center overflow-hidden rounded-lg" style={{ width: size, height: size, background: "var(--surf-2)", color: "var(--tx-dim)" }}>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      {src ? <img src={src} alt="" loading="lazy" className="h-full w-full object-cover" /> : createElement(giroIcon(giro), { size: Math.round(size * 0.42) })}
+    </span>
   );
 }
 
