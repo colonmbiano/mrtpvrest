@@ -1,6 +1,6 @@
 "use client";
 
-import { Search, Bell, ChevronDown, Menu } from "lucide-react";
+import { Search, ChevronDown, Menu } from "lucide-react";
 import { getAdminUser } from "@/lib/admin-auth";
 import { useDrawer } from "./atoms";
 

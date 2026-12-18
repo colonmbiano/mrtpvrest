@@ -1658,6 +1658,15 @@ model TicketConfig {
   // Agrupa items por COMENSAL N en DINE_IN con varios asientos. OFF = plano.
   kitchenGroupBySeat     Boolean @default(true)
   kitchenSeparateByGroup Boolean @default(false)
+  // Granularidad de impresión de la comanda en cocina:
+  //   "consolidated" (default) → una sola comanda con todos los productos del
+  //                              pedido (comportamiento histórico).
+  //   "per_item"              → una comanda independiente POR PRODUCTO (cada
+  //                              línea sale en su propio ticket, útil para
+  //                              repartir el trabajo entre cocineros/estaciones).
+  // Es ortogonal al ruteo por Printer Groups: dentro de cada impresora destino
+  // se decide si sus items van juntos o en tickets separados.
+  kitchenPrintMode       String  @default("consolidated") // "consolidated" | "per_item"
   // "normal" | "large" | "xlarge" — controla doble/triple alto de items.
   kitchenFontSize        String  @default("large")
   // Tipografía de la comanda — espejo de la del recibo.
