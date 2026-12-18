@@ -68,7 +68,7 @@ export default function AdminLoginPage() {
       <div className="w-full max-w-md">
         <div className="mb-7 flex flex-col items-center text-center">
           <div
-            className="grid h-14 w-14 place-items-center rounded-2xl text-[#06140d]"
+            className="grid h-14 w-14 place-items-center rounded-2xl text-white"
             style={{ background: "var(--brand-primary)", boxShadow: "0 12px 34px var(--iris-glow)" }}
           >
             <ShoppingBag size={26} strokeWidth={2.4} />
@@ -140,7 +140,7 @@ export default function AdminLoginPage() {
           <button
             type="submit"
             disabled={loading}
-            className="flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl text-sm font-black text-[#06140d] transition-all active:scale-[.98] disabled:opacity-60"
+            className="flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl text-sm font-bold text-white transition-all active:scale-[.98] disabled:opacity-60"
             style={{ background: "var(--brand-primary)", boxShadow: "0 10px 30px var(--iris-glow)" }}
           >
             {loading ? "Entrando…" : "Entrar"}
@@ -152,6 +152,9 @@ export default function AdminLoginPage() {
           ¿Eres cajero? Tu acceso es por <span className="font-bold text-[var(--tx-mut)]">PIN</span> en la pantalla
           principal de la caja.
         </p>
+        {/* Mismo sello que la pantalla de la caja: una sola app, dos entradas. */}
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/mrtpv-logo.png" alt="MRTPV Retail" className="mx-auto mt-6 block h-8 w-auto rounded-lg" />
       </div>
     </main>
   );

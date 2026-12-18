@@ -10,6 +10,7 @@ import { buildReceipt, buildLabel, printEscpos, getPrinterConfig, setPrinterIp }
 import { APP_VERSION } from "@/lib/version";
 import BarcodeScannerModal from "@/components/BarcodeScannerModal";
 import QuoteModal from "@/components/QuoteModal";
+import QuickAddSheet from "@/components/QuickAddSheet";
 
 /* ---------------- icons (lucide paths) ---------------- */
 function Icon({ n, s = 18, c = "currentColor", sw = 1.9, cls = "" }) {
@@ -529,7 +530,7 @@ function LabelModal({ sku, color, size, onClose }) {
 }
 
 /* ===================================================== SALE ===================================================== */
-function SaleScreen({ cart, setCart, sel, setSel, go, tickets, activeId, ticketIndex, onSwitch, onAddTicket, onCloseTicket, onOpenCamera, onOpenQuote, onNotify }) {
+function SaleScreen({ cart, setCart, sel, setSel, go, tickets, activeId, ticketIndex, onSwitch, onAddTicket, onCloseTicket, onOpenCamera, onOpenQuote, onNotify, onMissingCode }) {
   const products=useProducts();
   // l.qty SIEMPRE está en unidad base (pza/mts/kg/m³…), aunque el cajero capture por
   // caja: así el subtotal, el descuento de stock y lo que se manda al backend no
@@ -567,6 +568,9 @@ function SaleScreen({ cart, setCart, sel, setSel, go, tickets, activeId, ticketI
       ||products.find(p=>p.sku.toLowerCase()===q)
       ||products.find(p=>(p.sku+" "+p.name+" "+(p.variantLabel||"")).toLowerCase().indexOf(q)>=0);
     if(m){ addProduct(m); setSel(m); }
+    // Un código de lector (solo dígitos, 6+) que no existe va al mismo flujo que
+    // la cámara: alta rápida para encargados, aviso para cajeros.
+    else if(onMissingCode && /^\d{6,}$/.test(scan.trim())){ onMissingCode(scan.trim()); }
     else if(onNotify){ onNotify(`No se encontró un producto activo para "${scan.trim()}".`); }
     setScan(""); };
   const subtotal=cartTotal(cart,priceListId);
@@ -2027,9 +2031,20 @@ function Root(){
      del navegador miente a menudo (dice "hay red" con el router sin internet),
      y el intervalo solo no reacciona rápido cuando la red vuelve. */
   const [outbox,setOutbox]=useState({ pending:0, rejected:0 });
-  const refreshOutbox=useCallback(()=>{
-    setOutbox({ pending:Outbox.pendingCount(), rejected:Outbox.rejectedCount() });
+  // Solo cambia el estado si cambió el conteo: un objeto nuevo en cada llamada
+  // re-renderizaba la caja aunque la cola siguiera igual.
+  const setOutboxIfChanged=useCallback((next)=>{
+    setOutbox(prev=>(prev.pending===next.pending && prev.rejected===next.rejected) ? prev : next);
   },[]);
+  const refreshOutbox=useCallback(()=>{
+    setOutboxIfChanged({ pending:Outbox.pendingCount(), rejected:Outbox.rejectedCount() });
+  },[setOutboxIfChanged]);
+  // loadCatalog se recrea en cada render. Si doFlush dependiera de él, el efecto
+  // de abajo (que depende de doFlush) corría en CADA render: drenaba la cola,
+  // re-registraba el intervalo y el listener de `online`, y con setOutbox entraba
+  // en un ciclo infinito ("Maximum update depth exceeded"). Va por ref.
+  const loadCatalogRef=useRef(null);
+  useEffect(()=>{ loadCatalogRef.current=loadCatalog; });
   const flushing=useRef(false);
   const doFlush=useCallback(async()=>{
     // Un solo drenado a la vez: si el intervalo dispara mientras el evento
@@ -2041,10 +2056,10 @@ function Root(){
     flushing.current=true;
     try{
       const r=await Outbox.flushOutbox();
-      setOutbox({ pending:r.pending, rejected:r.rejected });
-      if(r.sent>0 && loadCatalog) loadCatalog(); // el stock cambió en el servidor
+      setOutboxIfChanged({ pending:r.pending, rejected:r.rejected });
+      if(r.sent>0 && loadCatalogRef.current) loadCatalogRef.current(); // el stock cambió en el servidor
     } finally { flushing.current=false; }
-  },[refreshOutbox,loadCatalog]);
+  },[refreshOutbox,setOutboxIfChanged]);
   useEffect(()=>{ refreshOutbox(); },[refreshOutbox]);
   useEffect(()=>{
     if(!session) return;           // sin sesión no hay token con que reenviar
@@ -2333,7 +2348,7 @@ function App() {
         <main className="pos-main flex-1 min-w-0 p-3 lg:p-4 overflow-y-auto lg:overflow-hidden">
           {screen==="venta"&&<SaleScreen cart={cart} setCart={setCart} sel={sel} setSel={setSel} go={setScreen}
             tickets={tickets} activeId={activeId} ticketIndex={ticketIndex} onSwitch={switchTicket} onAddTicket={addTicket} onCloseTicket={requestCloseTicket}
-            onOpenCamera={()=>setCameraOpen(true)} onOpenQuote={()=>setQuoteOpen(true)} onNotify={setToast}/>}
+            onOpenCamera={()=>setCameraOpen(true)} onOpenQuote={()=>setQuoteOpen(true)} onNotify={setToast} onMissingCode={handleCameraScan}/>}
           {screen==="checkout"&&<CheckoutScreen cart={cart} setCart={setCart} go={setScreen} onApprove={approve}/>}
           {screen==="success"&&sale&&<SuccessScreen sale={sale} go={setScreen} newSale={finishSale}/>}
           {screen==="catalogo"&&<CatalogScreen setSel={setSel} go={setScreen} onAddDirect={addProductToCart} onOpenCamera={()=>setCameraOpen(true)}/>}
@@ -2379,15 +2394,23 @@ function App() {
         </div>
       )}
       {toast && <Toast msg={toast} onClose={()=>setToast("")}/>}
-      {missingCode && (
-        <Modal title="Producto no encontrado" onClose={()=>setMissingCode(null)}>
-          <div className="text-[14px] text-ink-700">El código <b className="font-mono text-ink-900">{missingCode}</b> no está en tu catálogo.</div>
-          <div className="text-[12px] text-ink-400 mt-1">Al darlo de alta se abre el panel con el código ya puesto; solo agrega foto, nombre y precio.</div>
-          <div className="flex gap-2 mt-4">
-            <GhostBtn className="flex-1" onClick={()=>setMissingCode(null)}>Cancelar</GhostBtn>
-            <PrimaryBtn className="flex-1" onClick={()=>{ const c=missingCode; setMissingCode(null); window.location.href=`/admin/catalogo/?nuevo=${encodeURIComponent(c)}`; }}><Icon n="plus" s={16}/>Dar de alta</PrimaryBtn>
-          </div>
-        </Modal>
+      {missingCode!==null && (
+        <QuickAddSheet
+          barcode={missingCode}
+          giro={data.giro||DEFAULT_GIRO}
+          categories={[...new Set(products.map(p=>p.cat).filter(Boolean))]}
+          existingSkus={products.map(p=>p.sku).filter(Boolean)}
+          onClose={()=>setMissingCode(null)}
+          onCreated={async(r)=>{
+            setMissingCode(null);
+            // Recarga el catálogo y mete el producto nuevo al ticket: el cliente
+            // está esperando en el mostrador.
+            const ps=data.refreshCatalog?await data.refreshCatalog():[];
+            const m=(ps||[]).find(p=>(r.barcode&&p.barcode===r.barcode)||p.sku===r.sku);
+            if(m){ addProductToCart(m); setScreen("venta"); }
+            setToast(`Dado de alta: ${r.name}`);
+          }}
+        />
       )}
     </div>
     </PermCtx.Provider>

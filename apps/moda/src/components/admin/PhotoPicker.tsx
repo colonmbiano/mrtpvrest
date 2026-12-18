@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import { Camera, ImagePlus, Loader2, Sparkles, Trash2 } from "lucide-react";
-import { compressImage, suggestProductFromBlob, uploadImageBlob, type ProductSuggestion } from "@/lib/image-upload";
+import { compressImage, suggestProductFromBlob, uploadImageBlob, type ProductSuggestion, type UploadAuth } from "@/lib/image-upload";
 
 /**
  * Foto del producto pensada para el celular: "Tomar foto" abre directo la cámara
@@ -15,11 +15,14 @@ export default function PhotoPicker({
   onChange,
   onUploadingChange,
   suggest,
+  auth = "admin",
 }: {
   value: string | null;
   onChange: (url: string | null) => void;
   onUploadingChange?: (uploading: boolean) => void;
   suggest?: { giro: string; categories: string[]; onSuggestion: (s: ProductSuggestion) => void };
+  /** "caja" usa la sesión del empleado (PIN) en lugar de la del dueño. */
+  auth?: UploadAuth;
 }) {
   const cameraRef = useRef<HTMLInputElement | null>(null);
   const galleryRef = useRef<HTMLInputElement | null>(null);
@@ -37,9 +40,9 @@ export default function PhotoPicker({
       if (suggest) {
         setThinking(true);
         // No se espera: la sugerencia llega cuando llega y nunca bloquea guardar.
-        suggestProductFromBlob(blob, suggest).then((s) => { if (s) suggest.onSuggestion(s); }).finally(() => setThinking(false));
+        suggestProductFromBlob(blob, { giro: suggest.giro, categories: suggest.categories, auth }).then((s) => { if (s) suggest.onSuggestion(s); }).finally(() => setThinking(false));
       }
-      onChange(await uploadImageBlob(blob));
+      onChange(await uploadImageBlob(blob, auth));
     } catch (e) {
       setError(e instanceof Error ? e.message : "No se pudo subir la foto.");
     } finally {

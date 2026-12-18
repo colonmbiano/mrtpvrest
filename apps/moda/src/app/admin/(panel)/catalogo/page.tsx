@@ -13,11 +13,12 @@ import AdminTopbar from "@/components/admin/AdminTopbar";
 import BarcodeScannerModal from "@/components/BarcodeScannerModal";
 import PhotoPicker from "@/components/admin/PhotoPicker";
 import {
-  DEFAULT_GIRO, giroConfig, isGiro, UNITS, unitLabel,
+  DEFAULT_GIRO, giroConfig, isGiro, UNITS, unitLabel, toneFor,
   canEnterByPackage, packagesToBase, baseToPackages, isBulkUnit, round3,
   type Giro, type SkuAttrKey,
 } from "@/lib/giro";
 import { setGiro as cacheGiro } from "@/lib/tenant";
+import { MAX_VARIANTS, autoSku, skuToken, splitValues, toggleValue, variantCombos } from "@/lib/catalog-helpers";
 
 type Location = { id: string; name: string; isCentralWarehouse?: boolean };
 type RetailSku = {
@@ -55,29 +56,6 @@ const emptyProduct = {
 // Es el estado en que llegan los productos de plantilla de una tienda nueva.
 const isPending = (s: RetailSku) => !s.isActive || Number(s.price) <= 0;
 
-// Variantes: "CH, M, G" en un atributo crea una variante por valor; varios
-// atributos con comas se combinan (talla × color). Tope para no crear cientos
-// de SKUs por un dedazo.
-const MAX_VARIANTS = 60;
-const splitValues = (raw: string) => Array.from(new Set(raw.split(",").map((v) => v.trim()).filter(Boolean)));
-function variantCombos(keys: SkuAttrKey[], values: Partial<Record<SkuAttrKey, string>>) {
-  let combos: Array<Partial<Record<SkuAttrKey, string>>> = [{}];
-  for (const k of keys) {
-    const vals = splitValues(values[k] || "");
-    if (!vals.length) continue;
-    combos = combos.flatMap((c) => vals.map((v) => ({ ...c, [k]: v })));
-  }
-  return combos;
-}
-const skuToken = (raw: string, max = 8) =>
-  raw.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9]+/g, "").slice(0, max);
-// SKU automático: prefijo de la categoría (o del nombre) + consecutivo libre.
-function autoSku(seed: string, existing: string[]) {
-  const prefix = skuToken(seed, 3) || "PRD";
-  const re = new RegExp(`^${prefix}-(\\d+)$`);
-  const max = existing.reduce((m, s) => { const x = re.exec(s); return x ? Math.max(m, Number(x[1])) : m; }, 0);
-  return `${prefix}-${String(max + 1).padStart(3, "0")}`;
-}
 
 export default function CatalogoPage() {
   const [activeLocationId, setActiveLocationId] = useState(() => (typeof window !== "undefined" ? localStorage.getItem("moda-admin-locationId") || "" : ""));
@@ -626,23 +604,45 @@ export default function CatalogoPage() {
                   </div>
                 )}
                 <p className="rounded-xl px-3 py-2 text-[12px] text-[var(--tx-mut)]" style={{ background: "var(--surf-2)" }}>
-                  Para crear varias variantes de una vez, sepáralas con comas: <b>CH, M, G</b>. Si llenas dos atributos se combinan (3 tallas × 2 colores = 6).
+                  Toca varias opciones para crear todas las variantes de una vez. Si eliges en dos atributos se combinan (3 tallas × 2 colores = 6).
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {giroConfig(giro).attrs.map((a) => (
-                <Field key={a.key} label={a.label}>
-                  <input
-                    className={inputCls} style={{ borderColor: "var(--bd-1)" }}
-                    list={`sug-${a.key}`}
-                    value={form[a.key]}
-                    onChange={(e) => setForm({ ...form, [a.key]: e.target.value })}
-                    placeholder={a.suggest?.[0] || ""}
-                  />
-                  {a.suggest?.length ? (
-                    <datalist id={`sug-${a.key}`}>{a.suggest.map((s) => <option key={s} value={s} />)}</datalist>
-                  ) : null}
-                </Field>
-              ))}
+              {giroConfig(giro).attrs.map((a) => {
+                const picked = splitValues(form[a.key]).map((v) => v.toLowerCase());
+                return (
+                  // Grupo de botones: no va en <label> (un toque en el texto activaría el primer chip).
+                  <div key={a.key} role="group" aria-label={a.label} className={a.suggest?.length ? "sm:col-span-2" : ""}>
+                    <span className="mb-1.5 block text-[12px] font-semibold text-[var(--tx-mut)]">{a.label}{picked.length > 1 ? <span className="font-normal"> · {picked.length} elegidas</span> : null}</span>
+                    {a.suggest?.length ? (
+                      <div className="mb-2 flex flex-wrap gap-1.5">
+                        {a.suggest.map((v) => {
+                          const on = picked.includes(v.toLowerCase());
+                          return (
+                            <button
+                              key={v}
+                              type="button"
+                              aria-pressed={on}
+                              onClick={() => setForm((f) => ({ ...f, [a.key]: toggleValue(f[a.key], v) }))}
+                              className="inline-flex min-h-10 items-center gap-1.5 rounded-full border px-3 text-[13px] font-semibold"
+                              style={{ borderColor: on ? "var(--brand-primary)" : "var(--bd-1)", background: on ? "var(--iris-soft)" : "var(--surf-1)", color: on ? "var(--brand-dark)" : "var(--tx-mid)" }}
+                            >
+                              {a.swatch && <span className="h-3.5 w-3.5 rounded-full border" style={{ background: toneFor(v), borderColor: "var(--bd-2)" }} />}
+                              {v}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+                    <input
+                      aria-label={`${a.label}: otro valor`}
+                      className={inputCls} style={{ borderColor: "var(--bd-1)" }}
+                      value={form[a.key]}
+                      onChange={(e) => setForm({ ...form, [a.key]: e.target.value })}
+                      placeholder={a.suggest?.length ? "Otro valor (varios con coma)" : "Varios con coma: valor 1, valor 2"}
+                    />
+                  </div>
+                );
+              })}
             </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <Field label="SKU"><input className={inputCls} style={{ borderColor: "var(--bd-1)" }} value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} placeholder="Automático" autoCapitalize="characters" /></Field>
