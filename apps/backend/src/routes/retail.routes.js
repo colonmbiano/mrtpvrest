@@ -156,7 +156,7 @@ const productSchema = z.object({
   category: z.string().optional(),
   gender: z.string().optional(),
   season: z.string().optional(),
-  imageUrl: z.string().optional(),
+  imageUrl: z.string().max(1000).refine((u) => !u || /^https:\/\/[^\s]+$/i.test(u), { message: 'La foto debe ser una URL https' }).optional(),
 });
 
 // Unidad de venta del SKU. Debe coincidir con UNITS en apps/moda/src/lib/giro.ts.
@@ -172,7 +172,7 @@ const skuSchema = z.object({
   style: z.string().optional(),
   price: z.number().nonnegative(),
   cost: z.number().nonnegative().optional(),
-  imageUrl: z.string().optional(),
+  imageUrl: z.string().max(1000).refine((u) => !u || /^https:\/\/[^\s]+$/i.test(u), { message: 'La foto debe ser una URL https' }).optional(),
   // Inventario genérico (retail multigiro · Fase 1)
   unitOfMeasure: z.enum(UNITS).optional(),
   unitsPerPackage: z.number().positive().optional(),
@@ -732,6 +732,43 @@ router.post('/catalog/products', requireRole(...ADMIN_ROLES), async (req, res) =
       },
     });
     res.status(201).json(product);
+  } catch (e) {
+    if (e instanceof z.ZodError) return res.status(400).json({ error: 'Payload de producto invalido', details: e.errors });
+    res.status(e.status || 500).json({ error: e.message });
+  }
+});
+
+// Edición del producto (nombre, categoría, marca, foto…). Antes solo existía la
+// edición del SKU, así que un nombre mal escrito o una foto no se podían
+// corregir. Parche parcial: solo cambia lo que viene; null limpia un opcional.
+const productUpdateSchema = z.object({
+  name: z.string().trim().min(1).optional(),
+  description: z.string().nullable().optional(),
+  brand: z.string().nullable().optional(),
+  category: z.string().nullable().optional(),
+  gender: z.string().nullable().optional(),
+  season: z.string().nullable().optional(),
+  // Solo https: z.url() acepta javascript: y data:, que terminarían en un <img src>.
+  imageUrl: z.string().max(1000).refine((u) => /^https:\/\/[^\s]+$/i.test(u), { message: 'La foto debe ser una URL https' }).nullable().optional(),
+  isActive: z.boolean().optional(),
+});
+
+router.put('/catalog/products/:id', requireRole(...ADMIN_ROLES), async (req, res) => {
+  try {
+    const restaurantId = restaurantIdFrom(req);
+    if (!restaurantId) return res.status(400).json({ error: 'Restaurante no identificado' });
+    const data = productUpdateSchema.parse(req.body);
+    await assertOwnedProduct(restaurantId, req.params.id);
+
+    const patch = {};
+    if (data.name !== undefined) patch.name = data.name;
+    for (const f of ['description', 'brand', 'category', 'gender', 'season', 'imageUrl']) {
+      if (data[f] !== undefined) patch[f] = data[f] ? String(data[f]).trim() || null : null;
+    }
+    if (data.isActive !== undefined) patch.isActive = data.isActive;
+
+    const product = await prisma.retailProduct.update({ where: { id: req.params.id }, data: patch });
+    res.json(product);
   } catch (e) {
     if (e instanceof z.ZodError) return res.status(400).json({ error: 'Payload de producto invalido', details: e.errors });
     res.status(e.status || 500).json({ error: e.message });
@@ -1484,6 +1521,11 @@ router.post('/counts', requireRole(...ADMIN_ROLES), async (req, res) => {
     await assertLocation(restaurantId, locationId);
     const items = Array.isArray(req.body.items) ? req.body.items : [];
     if (!items.length) return res.status(400).json({ error: 'items requerido' });
+    // Cada SKU contado debe ser del tenant: sin esto un skuId ajeno creaba una
+    // fila de stock propia apuntando al SKU de otro restaurante.
+    const countSkuIds = [...new Set(items.map((i) => String(i.skuId || '')))];
+    const ownedCount = await prisma.retailSku.count({ where: { restaurantId, id: { in: countSkuIds } } });
+    if (ownedCount !== countSkuIds.length) return res.status(404).json({ error: 'Uno o mas SKUs no existen' });
 
     const result = await prisma.$transaction(async (tx) => {
       const movements = [];
