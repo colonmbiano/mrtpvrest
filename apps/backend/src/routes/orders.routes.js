@@ -2432,24 +2432,34 @@ router.post(
         });
       }
 
-      const items = order.items.map((oi) => ({
+      // Desglose de líneas POSITIVAS para Checkout Pro. Mercado Pago rechaza
+      // `unit_price <= 0`, así que los descuentos/promos NO pueden ir como
+      // ítems negativos (rompían el link en cualquier orden con descuento). El
+      // importe cobrado SIEMPRE debe ser `order.total`: si hay descuento/promo
+      // o el desglose no cuadra con el total (redondeos, ajustes), consolidamos
+      // en un solo ítem por el total real en vez de arriesgar un cobro distinto
+      // al del TPV.
+      const lineItems = order.items.map((oi) => ({
         id: oi.menuItemId || 'item',
         title: oi.name,
         quantity: oi.quantity,
         unitPrice: oi.weightKg != null ? Number(oi.subtotal) : Number(oi.price),
       }));
       if (Number(order.deliveryFee || 0) > 0) {
-        items.push({ id: 'envio', title: 'Envío', quantity: 1, unitPrice: Number(order.deliveryFee) });
+        lineItems.push({ id: 'envio', title: 'Envío', quantity: 1, unitPrice: Number(order.deliveryFee) });
       }
       if (Number(order.tip || 0) > 0) {
-        items.push({ id: 'propina', title: 'Propina', quantity: 1, unitPrice: Number(order.tip) });
+        lineItems.push({ id: 'propina', title: 'Propina', quantity: 1, unitPrice: Number(order.tip) });
       }
-      if (Number(order.discount || 0) > 0) {
-        items.push({ id: 'descuento', title: 'Descuento', quantity: 1, unitPrice: -Number(order.discount) });
-      }
-      if (Number(order.promoDiscount || 0) > 0) {
-        items.push({ id: 'promo', title: 'Promoción', quantity: 1, unitPrice: -Number(order.promoDiscount) });
-      }
+      const hasDiscount = Number(order.discount || 0) > 0 || Number(order.promoDiscount || 0) > 0;
+      const lineSum = round2(lineItems.reduce((n, it) => n + Number(it.unitPrice) * Number(it.quantity), 0));
+      const itemsMatchTotal = !hasDiscount
+        && lineItems.length > 0
+        && lineItems.every((it) => Number(it.unitPrice) > 0)
+        && Math.abs(lineSum - Number(order.total)) <= 0.01;
+      const items = itemsMatchTotal
+        ? lineItems
+        : [{ id: order.id, title: `Orden #${order.orderNumber}`, quantity: 1, unitPrice: round2(Number(order.total)) }];
 
       const slug = order.restaurant?.slug;
       const backUrl = slug ? `https://${slug}.mrtpvrest.com/` : (process.env.FRONTEND_URL || 'https://mrtpvrest.com');
@@ -2457,7 +2467,7 @@ router.post(
 
       const result = await resolved.provider.createCheckout({
         order,
-        items: items.length ? items : [{ id: order.id, title: `Orden #${order.orderNumber}`, quantity: 1, unitPrice: Number(order.total) }],
+        items,
         backUrl,
         notificationUrl,
         currency: 'MXN',
@@ -2526,11 +2536,16 @@ router.post(
       const resolvedMethod = norm.channel === 'SPEI' ? 'TRANSFER' : 'CARD';
       const now = norm.dateApproved ? new Date(norm.dateApproved) : new Date();
 
-      const updatedOrder = await prisma.$transaction(async (tx) => {
+      const { order: updatedOrder, firstPaid } = await prisma.$transaction(async (tx) => {
         const cobroShiftId = await openShiftIdForCobro(tx, order.locationId);
         const isTransfer = resolvedMethod === 'TRANSFER';
-        const paid = await tx.order.update({
-          where: { id: order.id },
+        // Idempotente (patrón de los webhooks de pago de la casa): solo la
+        // PRIMERA transición a PAID gana. Si el webhook de MP u otro sync ya la
+        // marcó pagada en la carrera, `updateMany` condicional no toca la fila,
+        // y no re-consumimos inventario ni re-emitimos sockets. El guard también
+        // evita chocar con el UNIQUE de orders.paymentProviderId.
+        const claimed = await tx.order.updateMany({
+          where: { id: order.id, restaurantId, paymentStatus: { not: 'PAID' } },
           data: {
             paymentMethod: resolvedMethod,
             paymentStatus: 'PAID',
@@ -2556,26 +2571,35 @@ router.post(
                 }),
           },
         });
-        await consumePaidOrder(tx, paid.id, restaurantId, { confirmedExternalPayment: true });
-        return paid;
+        if (!claimed.count) {
+          const current = await tx.order.findFirst({ where: { id: order.id, restaurantId } });
+          return { order: current, firstPaid: false };
+        }
+        await consumePaidOrder(tx, order.id, restaurantId, { confirmedExternalPayment: true });
+        const paid = await tx.order.findFirst({ where: { id: order.id, restaurantId } });
+        return { order: paid, firstPaid: true };
       }, { timeout: 30000 });
 
-      await releaseTableIfDineIn(updatedOrder.id);
-
-      const io = req.app.get('io');
-      if (io) {
-        io.to(`restaurant:${updatedOrder.restaurantId}:location:${updatedOrder.locationId}:admins`).emit('order:updated', updatedOrder);
-        io.to(`restaurant:${updatedOrder.restaurantId}`).emit('order:paid', {
-          orderId: updatedOrder.id,
-          orderNumber: updatedOrder.orderNumber,
-          total: updatedOrder.total,
-          paymentMethod: updatedOrder.paymentMethod,
-          source: 'MERCADOPAGO',
-        });
+      // Solo la primera acreditación libera mesa y emite sockets (evita doble
+      // order:paid cuando el webhook y este sync corren casi a la vez).
+      if (firstPaid && updatedOrder) {
+        await releaseTableIfDineIn(updatedOrder.id);
+        const io = req.app.get('io');
+        if (io) {
+          io.to(`restaurant:${updatedOrder.restaurantId}:location:${updatedOrder.locationId}:admins`).emit('order:updated', updatedOrder);
+          io.to(`restaurant:${updatedOrder.restaurantId}`).emit('order:paid', {
+            orderId: updatedOrder.id,
+            orderNumber: updatedOrder.orderNumber,
+            total: updatedOrder.total,
+            paymentMethod: updatedOrder.paymentMethod,
+            source: 'MERCADOPAGO',
+          });
+        }
       }
 
       res.json({
         paid: true,
+        alreadyApplied: !firstPaid,
         payment: norm,
         order: updatedOrder,
       });
