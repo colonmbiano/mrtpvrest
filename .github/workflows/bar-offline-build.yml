@@ -19,6 +19,13 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test offline business flows
+        run: |
+          npm --prefix "$RUNNER_TEMP/bar-tests" install --no-save --ignore-scripts jsdom@20.0.3
+          JSDOM_MODULE="$RUNNER_TEMP/bar-tests/node_modules/jsdom" node apps/bar-offline/tests/offline.test.cjs
       - name: Build unsigned release
         working-directory: apps/bar-offline/android
         run: gradle --no-daemon :app:assembleRelease

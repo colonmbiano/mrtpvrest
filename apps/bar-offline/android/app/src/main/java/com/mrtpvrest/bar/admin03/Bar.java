@@ -2,6 +2,8 @@ package com.mrtpvrest.bar.admin03;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
 import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
@@ -45,6 +47,9 @@ public final class Bar extends Activity {
     private static final int MAX_RAW = 18 * 1024 * 1024;
     private static final int MAX_HTTP = 32 * 1024 * 1024;
     private final ExecutorService network = Executors.newSingleThreadExecutor();
+    private final ExecutorService files = Executors.newSingleThreadExecutor();
+    private String exportSnapshot;
+    private static final int EXPORT_LOCAL=201, IMPORT_LOCAL=202;
     private final SecureRandom random = new SecureRandom();
     private SQLiteDatabase db;
     private WebView web;
@@ -80,7 +85,7 @@ public final class Bar extends Activity {
         if (web != null) web.evaluateJavascript("if(window.barAppResumed)window.barAppResumed()", null);
     }
     @Override protected void onDestroy() {
-        network.shutdown();
+        network.shutdown();files.shutdown();
         if (web != null) { web.removeJavascriptInterface("BarDevice"); web.destroy(); }
         super.onDestroy();
     }
@@ -101,7 +106,7 @@ public final class Bar extends Activity {
                 JSONObject old = previous.startsWith("{") ? new JSONObject(previous) : null;
                 long oldRevision = old == null ? 0 : old.optLong("revision",0);
                 if (revision <= oldRevision) return false;
-                if (old != null && (oldRevision == 0 || revision % 25 == 0)) {
+                if (old != null && (oldRevision == 0 || revision % 25 == 0 || next.optBoolean("restored",false))) {
                     db.execSQL("INSERT OR REPLACE INTO local_history(revision,data) VALUES(?,?)",new Object[]{oldRevision, previous});
                     db.execSQL("DELETE FROM local_history WHERE revision NOT IN (SELECT revision FROM local_history ORDER BY revision DESC LIMIT 3)");
                 }
@@ -162,7 +167,8 @@ public final class Bar extends Activity {
             if(code<200||code>=300)throw new CloudError(code);
             try(InputStream in=conn.getInputStream(); ByteArrayOutputStream out=new ByteArrayOutputStream()){
                 byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1){if(out.size()+n>MAX_HTTP)throw new Exception("Respuesta demasiado grande.");out.write(b,0,n);}
-                return new JSONObject(out.toString("UTF-8"));
+                String content=out.toString("UTF-8");
+                return content.trim().startsWith("[")?new JSONObject().put("items",new JSONArray(content)):new JSONObject(content);
             }
         }finally{conn.disconnect();}
     }
@@ -201,13 +207,13 @@ public final class Bar extends Activity {
         String snapshot="{\"format\":\"mrtpv-retail-local\",\"version\":1,\"store\":{\"id\":\""+store+"\",\"revision\":"+revision+"},\"records\":[{\"storeId\":\""+store+"\",\"id\":\"bar_snapshot\",\"type\":\"mrtpv-bar-encrypted-v1\",\"iv\":\""+b64(iv)+"\",\"ciphertext\":\""+encrypted+"\"}]}";
         return "{\"snapshot\":"+snapshot+",\"checksum\":\""+sha(snapshot)+"\"}";
     }
-    private synchronized String pending(JSONObject s, String raw, long revision) throws Exception {
+    private String pending(JSONObject s, String raw, long revision) throws Exception {
         String store=s.getString("store");
-        try(Cursor c=db.rawQuery("SELECT body FROM cloud_pending WHERE id=1 AND revision=? AND store_id=?",new String[]{Long.toString(revision),store})){
+        synchronized(this){try(Cursor c=db.rawQuery("SELECT body FROM cloud_pending WHERE id=1 AND revision=? AND store_id=?",new String[]{Long.toString(revision),store})){
             if(c.moveToFirst())return c.getString(0);
-        }
+        }}
         String body=snapshotBody(s,raw,revision);
-        db.execSQL("INSERT OR REPLACE INTO cloud_pending(id,revision,store_id,body) VALUES(1,?,?,?)",new Object[]{revision,store,body});
+        synchronized(this){db.execSQL("INSERT OR REPLACE INTO cloud_pending(id,revision,store_id,body) VALUES(1,?,?,?)",new Object[]{revision,store,body});}
         return body;
     }
     private JSONObject upload() throws Exception {
@@ -270,9 +276,50 @@ public final class Bar extends Activity {
     private void result(String id,JSONObject payload) {
         runOnUiThread(()->{if(!isFinishing()&&web!=null)web.evaluateJavascript("if(window.barCloudResult)window.barCloudResult("+JSONObject.quote(id)+","+payload.toString()+")",null);});
     }
+    private void localFileResult(String action,boolean ok,String detail) {
+        runOnUiThread(()->{if(!isFinishing()&&web!=null)web.evaluateJavascript("if(window.barLocalFileResult)window.barLocalFileResult("+JSONObject.quote(action)+","+ok+","+JSONObject.quote(detail==null?"":detail)+")",null);});
+    }
+    @Override protected void onActivityResult(int requestCode,int resultCode,Intent data) {
+        super.onActivityResult(requestCode,resultCode,data);
+        if(requestCode!=EXPORT_LOCAL&&requestCode!=IMPORT_LOCAL)return;
+        if(resultCode!=RESULT_OK||data==null||data.getData()==null){exportSnapshot=null;return;}
+        final Uri uri=data.getData();final String snapshot=exportSnapshot;exportSnapshot=null;
+        files.execute(()->{
+            try {
+                if(requestCode==EXPORT_LOCAL){
+                    if(snapshot==null)throw new Exception("No hay una copia pendiente.");
+                    try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new Exception("No se pudo abrir el destino.");out.write(utf(snapshot));out.flush();}
+                    localFileResult("export",true,"Respaldo guardado en el archivo seleccionado.");
+                }else{
+                    try(InputStream in=getContentResolver().openInputStream(uri);ByteArrayOutputStream out=new ByteArrayOutputStream()){
+                        if(in==null)throw new Exception("No se pudo abrir el archivo.");
+                        byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1){if(out.size()+n>48*1024*1024)throw new Exception("El archivo excede el límite local.");out.write(buf,0,n);}
+                        localFileResult("import",true,out.toString("UTF-8"));
+                    }
+                }
+            }catch(Exception e){localFileResult(requestCode==EXPORT_LOCAL?"export":"import",false,e.getMessage());}
+        });
+    }
+    private synchronized String historyList(){
+        try(Cursor c=db.rawQuery("SELECT revision FROM local_history ORDER BY revision DESC",null)){
+            JSONArray a=new JSONArray();while(c.moveToNext())a.put(c.getLong(0));return a.toString();
+        }catch(Exception e){return "[]";}
+    }
+    private synchronized String historyGet(long revision){
+        try(Cursor c=db.rawQuery("SELECT data FROM local_history WHERE revision=?",new String[]{Long.toString(revision)})){return c.moveToFirst()?c.getString(0):"";}
+    }
     public final class Bridge {
         @JavascriptInterface public String read(){try{return readRaw();}catch(Exception e){return "!READ_ERROR!";}}
         @JavascriptInterface public boolean store(String raw){return writeRaw(raw);}
+        @JavascriptInterface public String history(){return historyList();}
+        @JavascriptInterface public String historyData(long revision){return historyGet(revision);}
+        @JavascriptInterface public void exportLocal(){
+            try{exportSnapshot=readRaw();}catch(Exception e){localFileResult("export",false,"No se pudo leer la copia local.");return;}
+            runOnUiThread(()->{try{Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT);intent.addCategory(Intent.CATEGORY_OPENABLE);intent.setType("application/json");intent.putExtra(Intent.EXTRA_TITLE,"MRTPV-Bar-respaldo-"+System.currentTimeMillis()+".json");startActivityForResult(intent,EXPORT_LOCAL);}catch(Exception e){localFileResult("export",false,"No se pudo abrir el selector de archivos.");}});
+        }
+        @JavascriptInterface public void importLocal(){
+            runOnUiThread(()->{try{Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);intent.addCategory(Intent.CATEGORY_OPENABLE);intent.setType("*/*");startActivityForResult(intent,IMPORT_LOCAL);}catch(Exception e){localFileResult("import",false,"No se pudo abrir el selector de archivos.");}});
+        }
         @JavascriptInterface public void cloud(String id,String action,String json){
             if(id==null||!id.matches("[a-zA-Z0-9_-]{1,80}"))return;
             network.execute(()->{JSONObject payload=new JSONObject();try{payload.put("ok",true).put("result",cloudAction(action,new JSONObject(json==null?"{}":json)));}catch(Exception e){try{String message=e instanceof CloudError?(e.getMessage()+" · La caja continúa offline."):(e instanceof java.io.IOException?"Sin conexión o servidor no disponible.":e.getMessage());payload.put("ok",false).put("error",message==null?"Respaldo pendiente.":message).put("status",e instanceof CloudError?((CloudError)e).status:0);}catch(Exception ignored){}}result(id,payload);});
