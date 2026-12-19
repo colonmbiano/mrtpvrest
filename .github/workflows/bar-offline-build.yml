@@ -1,0 +1,29 @@
+name: MRTPV Bar offline Android beta
+on:
+  push:
+    branches: ['codex/bar-offline-v04']
+    paths: ['apps/bar-offline/**','.github/workflows/bar-offline-build.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Build unsigned release
+        working-directory: apps/bar-offline/android
+        run: gradle --no-daemon :app:assembleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bar-offline-unsigned
+          path: apps/bar-offline/android/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error

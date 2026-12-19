@@ -1,0 +1,14 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'com.mrtpvrest.bar.admin03'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'com.mrtpvrest.bar.admin03'
+        minSdk 26
+        targetSdk 34
+        versionCode 40
+        versionName '0.4.0-beta'
+    }
+    buildTypes { release { minifyEnabled false } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
