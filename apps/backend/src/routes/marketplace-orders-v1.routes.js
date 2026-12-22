@@ -59,6 +59,20 @@ function createMarketplaceOrdersV1Router({ Router, service, resolveAccount, orch
     }
   });
 
+  // El id de comercio limita la consulta; la autorización es el token de orden.
+  router.post('/:id/card-payment/:merchantId', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+      const orders = service || defaultMarketplaceV1Services()?.orderService;
+      if (!orders?.submitCard) return res.status(503).json({ error: 'Pago directo no disponible' });
+      return res.json(await orders.submitCard({ orderId: req.params.id, restaurantId: req.params.merchantId,
+        trackingToken: req.headers?.['x-marketplace-order-token'], body: req.body }));
+    } catch (error) {
+      if (error instanceof MarketplaceOrderOrchestratorError) return res.status(error.statusCode).json({ error: error.message, errorCode: error.code });
+      return res.status(503).json({ error: 'No se pudo confirmar el pago. No hagas otro cargo sin verificar el estado.', errorCode: 'CARD_PAYMENT_UNCERTAIN' });
+    }
+  });
+
   router.post('/', async (req, res) => {
     res.set('Cache-Control', 'no-store');
     if (!require('../lib/marketplace-owner-settings').ordersAllowed()) {

@@ -40,6 +40,7 @@ export type V1Quote = {
   subtotal?: string;
   deliveryFee?: string;
 };
+export type CardCheckout = { merchantId: string; publicKey: string; amount: string };
 export type V1Order = {
   orderId: string;
   quoteId: string;
@@ -55,6 +56,7 @@ export type V1Order = {
   // (se reintenta la orden con la misma clave).
   checkoutUrl?: string;
   checkoutPending?: boolean;
+  cardCheckout?: CardCheckout;
 };
 
 const MP_HOST_RE = /^([a-z0-9-]+\.)*mercadopago\.(com|com\.mx|com\.ar|cl|com\.co|com\.br|com\.pe|com\.uy)$/;
@@ -147,6 +149,7 @@ export function buildOrderBody(input: {
   fulfillment: Fulfillment;
   deliveryAddressId?: string;
   paymentMethod: PaymentMethod;
+  checkoutMode?: 'CARD_BRICK';
   customer: { name: string; phone: string; email?: string };
   notes?: string;
 }): Record<string, unknown> {
@@ -155,6 +158,7 @@ export function buildOrderBody(input: {
   const body: Record<string, unknown> = { quoteId: input.quoteId, paymentMethod: input.paymentMethod, customer };
   if (input.fulfillment === 'DELIVERY') body.deliveryAddressId = input.deliveryAddressId;
   if (input.notes) body.notes = input.notes;
+  if (input.checkoutMode === 'CARD_BRICK' && input.paymentMethod === 'ONLINE') body.checkoutMode = input.checkoutMode;
   return body;
 }
 
@@ -240,6 +244,12 @@ export async function placeOrder(apiUrl: string | null, body: unknown, key: stri
   if (isRecord(json.checkout)) {
     if (isCheckoutUrl(json.checkout.url)) order.checkoutUrl = json.checkout.url;
     else if (json.checkout.status === 'PENDING') order.checkoutPending = true;
+  }
+  if (isRecord(json.cardCheckout) && typeof json.cardCheckout.merchantId === 'string'
+    && typeof json.cardCheckout.publicKey === 'string' && /^(APP_USR|TEST)-[a-zA-Z0-9-]{10,100}$/.test(json.cardCheckout.publicKey)
+    && typeof json.cardCheckout.amount === 'string' && MONEY_RE.test(json.cardCheckout.amount)
+    && Number(json.cardCheckout.amount) > 0 && !order.checkoutUrl) {
+    order.cardCheckout = { merchantId: json.cardCheckout.merchantId, publicKey: json.cardCheckout.publicKey, amount: json.cardCheckout.amount };
   }
   return order;
 }

@@ -36,6 +36,7 @@ async function createMarketplacePaymentGateway({ restaurantId, prismaClient, req
   }
   return {
     collectorId: String(config.collectorId),
+    publicKey: typeof config.publicKey === 'string' && (integration.mode === 'production' ? config.publicKey.startsWith('APP_USR-') : config.publicKey.startsWith('TEST-')) ? config.publicKey : null,
     commissionRate: config.marketplaceCommissionRate ?? 0.05,
     commissionFixed: config.marketplaceCommissionFixed ?? 0,
     // notificationUrl (opcional) lo arma el servidor, p. ej. el webhook v1 con el comercio
@@ -52,6 +53,21 @@ async function createMarketplacePaymentGateway({ restaurantId, prismaClient, req
       if (!result.id || url.protocol !== 'https:' || !/^([a-z0-9-]+\.)*mercadopago\.(com|com\.mx|com\.ar|cl|com\.co|com\.br|com\.pe|com\.uy)$/.test(url.hostname)
         || url.username || url.password) throw new MarketplaceGatewayError();
       return { id: String(result.id), initPoint: url.href };
+    },
+    // Card Brick entrega un token de un solo uso; no se reciben PAN ni CVV.
+    async createCardPayment({ orderId, card, totalCents, feeCents, currency, idempotencyKey, notificationUrl }) {
+      if (currency !== 'MXN' || !Number.isSafeInteger(totalCents) || totalCents <= 0
+        || !Number.isSafeInteger(feeCents) || feeCents < 0 || feeCents > totalCents) throw new MarketplaceGatewayError('INVALID_PAYMENT_REQUEST');
+      const result = await call('/v1/payments', { method: 'POST',
+        headers: { 'X-Idempotency-Key': idempotencyKey },
+        body: JSON.stringify({ ...card, transaction_amount: totalCents / 100, ...(feeCents > 0 ? { application_fee: feeCents / 100 } : {}),
+          external_reference: orderId, notification_url: notificationUrl, capture: true,
+          binary_mode: false, three_d_secure_mode: 'optional' }) });
+      if (!/^\d+$/.test(String(result?.id)) || typeof result.status !== 'string') throw new MarketplaceGatewayError('INVALID_PAYMENT_RESPONSE');
+      const challenge = result.three_ds_info;
+      return { paymentId: String(result.id), status: result.status,
+        ...(challenge && typeof challenge.external_resource_url === 'string' && /^https:\/\//.test(challenge.external_resource_url)
+          && typeof challenge.creq === 'string' ? { challenge: { externalResourceURL: challenge.external_resource_url, creq: challenge.creq } } : {}) };
     },
     async getPayment(paymentId) {
       const result = await call(`/v1/payments/${encodeURIComponent(paymentId)}`);

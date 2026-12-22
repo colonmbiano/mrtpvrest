@@ -7,7 +7,7 @@ import { cartShareUrl } from '../lib/cartLink';
 import { getApiUrl, getMarketplaceApiUrl, isMarketplaceCatalogEnabled } from '../lib/config';
 import {
   buildOrderBody, buildQuoteBody, checkAddress, checkCustomer, checkMarketplaceEligibility, moneyCents, newIdempotencyKey,
-  placeOrder, requestQuote, saveAddress,
+  placeOrder, requestQuote, saveAddress, type CardCheckout,
 } from '../lib/marketplaceV1Checkout';
 import MarketplaceTrackingModal from './MarketplaceTrackingModal';
 import MarketplaceSavedAddresses from './MarketplaceSavedAddresses';
@@ -71,7 +71,7 @@ export default function StoreCheckout({
   const [customerEmail, setCustomerEmail] = useState('');
   const [orderNotes, setOrderNotes] = useState('');
   // Pedido v1 aceptado: abre el seguimiento en lugar de la pantalla legacy.
-  const [v1Tracking, setV1Tracking] = useState<{ orderId: string; orderNumber?: string; trackingToken: string; fulfillment?: 'PICKUP' | 'DELIVERY'; pickupPin?: string; deliveryPin?: string; checkoutUrl?: string } | null>(null);
+  const [v1Tracking, setV1Tracking] = useState<{ orderId: string; orderNumber?: string; trackingToken: string; fulfillment?: 'PICKUP' | 'DELIVERY'; pickupPin?: string; deliveryPin?: string; checkoutUrl?: string; cardCheckout?: CardCheckout } | null>(null);
   // Clave de idempotencia del intento actual. Un reintento con los mismos datos reusa la clave.
   const v1Attempt = useRef<{ key: string; signature: string } | null>(null);
   // Envío cotizado por el servidor para esta dirección y este carrito (pesos). Sustituye la
@@ -88,6 +88,7 @@ export default function StoreCheckout({
   const selectedLocation = locations.find(l => l.id === locationId) || locations[0] || null;
 
   // Pago
+  const [cardMode, setCardMode] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<'CASH' | 'CARD' | 'TRANSFER' | 'ONLINE'>('CASH');
 
   // Cupón
@@ -220,6 +221,7 @@ export default function StoreCheckout({
   // Mesa (QR) y tiendas sin ficha de marketplace siguen en el flujo legacy.
   const marketplaceMerchant = useMarketplaceMerchant();
   const useMarketplaceV1 = isMarketplaceCatalogEnabled() && !!marketplaceMerchant && !fromTableQr;
+  useEffect(() => { if (!useMarketplaceV1 || !marketplaceMerchant?.cardBrick) setCardMode(false); }, [useMarketplaceV1, marketplaceMerchant?.cardBrick]);
   // El marketplace no ofrece "al recibir" con tarjeta ni transferencia: si quedó elegido, vuelve a efectivo.
   useEffect(() => {
     if (useMarketplaceV1 && (paymentMethod === 'CARD' || paymentMethod === 'TRANSFER')) setPaymentMethod('CASH');
@@ -317,7 +319,7 @@ export default function StoreCheckout({
     }
     const notes = orderNotes.trim() || undefined;
     const signature = JSON.stringify({ merchant: marketplaceMerchant, lines: lines.map(l => [l.menuItemId, l.quantity]),
-      customer, notes, method: eligibility.paymentMethod, fulfillment: eligibility.fulfillment,
+      customer, notes, method: eligibility.paymentMethod, cardMode: eligibility.paymentMethod === 'ONLINE' && cardMode, fulfillment: eligibility.fulfillment,
       delivery: toDoor ? v1FeeKey : null });
     if (!v1Attempt.current || v1Attempt.current.signature !== signature) {
       v1Attempt.current = { key: newIdempotencyKey(), signature };
@@ -352,14 +354,15 @@ export default function StoreCheckout({
         }
       }
       const order = await placeOrder(apiUrl, buildOrderBody({ quoteId: quote.quoteId, fulfillment: eligibility.fulfillment,
-        deliveryAddressId, paymentMethod: eligibility.paymentMethod, customer, notes }), `${base}-o`);
+        deliveryAddressId, paymentMethod: eligibility.paymentMethod, customer, notes,
+        ...(eligibility.paymentMethod === 'ONLINE' && cardMode ? { checkoutMode: 'CARD_BRICK' } : {}) }), `${base}-o`);
       if ('ok' in order) {
         // Cotización vencida: la orden no se creó, el siguiente intento cotiza de nuevo.
         if (order.code === 'QUOTE_EXPIRED') v1Attempt.current = null;
         setError(order.message);
         return;
       }
-      if (eligibility.paymentMethod === 'ONLINE' && !order.checkoutUrl) {
+      if (eligibility.paymentMethod === 'ONLINE' && !order.checkoutUrl && !order.cardCheckout) {
         // La orden existe pero falta el link de pago: se conserva la clave y el carrito,
         // así reintentar completa el pago sin crear otra orden.
         setError(`Tu pedido${order.orderNumber ? ` #${order.orderNumber}` : ''} quedó registrado, pero no pudimos generar el pago. Intenta de nuevo.`);
@@ -374,7 +377,7 @@ export default function StoreCheckout({
         setError(`Tu pedido${order.orderNumber ? ` #${order.orderNumber}` : ''} quedó registrado, pero no pudimos abrir su seguimiento.`);
         return;
       }
-      setV1Tracking({ orderId: order.orderId, orderNumber: order.orderNumber, trackingToken: order.trackingToken, fulfillment: order.fulfillment, pickupPin: order.pickupPin, deliveryPin: order.deliveryPin, checkoutUrl: order.checkoutUrl });
+      setV1Tracking({ orderId: order.orderId, orderNumber: order.orderNumber, trackingToken: order.trackingToken, fulfillment: order.fulfillment, pickupPin: order.pickupPin, deliveryPin: order.deliveryPin, checkoutUrl: order.checkoutUrl, cardCheckout: order.cardCheckout });
       // Persistimos el folio/código para que sobreviva a recargar o reabrir la
       // tienda: sin esto el código solo vivía en el estado de React.
       if (order.orderNumber) {
@@ -529,7 +532,7 @@ export default function StoreCheckout({
   if (v1Tracking) {
     return (
       <MarketplaceTrackingModal orderId={v1Tracking.orderId} orderNumber={v1Tracking.orderNumber}
-        trackingToken={v1Tracking.trackingToken} fulfillment={v1Tracking.fulfillment ?? null} pickupPin={v1Tracking.pickupPin ?? null} deliveryPin={v1Tracking.deliveryPin ?? null} checkoutUrl={v1Tracking.checkoutUrl ?? null} apiUrl={getMarketplaceApiUrl()} primary={primary}
+        trackingToken={v1Tracking.trackingToken} fulfillment={v1Tracking.fulfillment ?? null} pickupPin={v1Tracking.pickupPin ?? null} deliveryPin={v1Tracking.deliveryPin ?? null} checkoutUrl={v1Tracking.checkoutUrl ?? null} cardCheckout={v1Tracking.cardCheckout} apiUrl={getMarketplaceApiUrl()} primary={primary}
         onClose={() => { setV1Tracking(null); onClose(); }} />
     );
   }
@@ -875,15 +878,22 @@ export default function StoreCheckout({
                   dispara `releaseTableAfterPayment` en el backend y la mesa se
                   liberaría en el mapa del TPV con el comensal todavía comiendo. */}
               {onlinePayment && !isDineIn && (
-                <button type="button" onClick={() => setPaymentMethod('ONLINE')}
+                <button type="button" onClick={() => { setCardMode(false); setPaymentMethod('ONLINE'); }}
                   className="w-full mt-2 py-3 rounded-2xl text-sm font-bold border-2 transition-all flex items-center justify-center gap-2"
-                  style={{ borderColor: paymentMethod === 'ONLINE' ? primary : '#e5e7eb', background: paymentMethod === 'ONLINE' ? `${primary}14` : 'transparent', color: paymentMethod === 'ONLINE' ? primary : '#374151' }}>
+                  style={{ borderColor: paymentMethod === 'ONLINE' && !cardMode ? primary : '#e5e7eb', background: paymentMethod === 'ONLINE' && !cardMode ? `${primary}14` : 'transparent', color: paymentMethod === 'ONLINE' && !cardMode ? primary : '#374151' }}>
                   💳 Pagar ahora con tarjeta (en línea)
+                </button>
+              )}
+              {onlinePayment && !isDineIn && useMarketplaceV1 && marketplaceMerchant?.cardBrick && (
+                <button type="button" onClick={() => { setCardMode(true); setPaymentMethod('ONLINE'); }}
+                  className="w-full mt-2 py-3 rounded-2xl text-sm font-bold border-2 transition-all"
+                  style={{ borderColor: paymentMethod === 'ONLINE' && cardMode ? primary : '#e5e7eb', color: paymentMethod === 'ONLINE' && cardMode ? primary : '#374151' }}>
+                  💳 Tarjeta de crédito o débito (sin salir de la tienda)
                 </button>
               )}
               <p className="text-[10px] text-gray-400 mt-1">
                 {paymentMethod === 'ONLINE'
-                  ? 'Te llevaremos a la pasarela segura para completar el pago.'
+                  ? (cardMode ? 'Introduce tu tarjeta en el formulario seguro. Tu banco puede solicitar una verificación.' : 'Te llevaremos a la pasarela segura para completar el pago.')
                   : isDineIn
                     ? 'Pagas al terminar, en tu mesa o en la caja.'
                     : 'El pago se realiza al recibir o en la sucursal.'}
