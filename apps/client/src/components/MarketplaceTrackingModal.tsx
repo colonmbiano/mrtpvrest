@@ -5,9 +5,10 @@
 // memoria del componente; no se guardan en el navegador. Sin token de rastreo (Mis
 // pedidos), consulta con el token de la cuenta del comprador.
 import { useEffect, useState } from 'react';
-import { fetchTracking, isCheckoutUrl, pinForFulfillment, type Fulfillment, type V1Tracking } from '../lib/marketplaceV1Checkout';
+import { fetchTracking, isCheckoutUrl, pinForFulfillment, type Fulfillment, type V1Tracking, type CardCheckout } from '../lib/marketplaceV1Checkout';
 import { fetchTrackingForAccount, FINAL_ORDER_STATUSES as FINAL_STATUSES, ORDER_STATUS_LABEL as STATUS_LABEL } from '../lib/marketplaceOrders';
 import MarketplaceTrackingMap from './MarketplaceTrackingMap';
+import MarketplaceCardBrick from './MarketplaceCardBrick';
 
 const POLL_MS = 15000;
 
@@ -22,12 +23,13 @@ type Props = {
   // Pago en línea: link de Mercado Pago. Se abre en otra pestaña para no perder
   // este seguimiento (el código solo vive aquí, en memoria).
   checkoutUrl?: string | null;
+  cardCheckout?: CardCheckout;
   apiUrl: string | null;
   primary: string;
   onClose: () => void;
 };
 
-export default function MarketplaceTrackingModal({ orderId, orderNumber, trackingToken, fulfillment, pickupPin, deliveryPin, checkoutUrl, apiUrl, primary, onClose }: Props) {
+export default function MarketplaceTrackingModal({ orderId, orderNumber, trackingToken, fulfillment, pickupPin, deliveryPin, checkoutUrl, cardCheckout, apiUrl, primary, onClose }: Props) {
   const [tracking, setTracking] = useState<V1Tracking | null>(null);
   const [error, setError] = useState('');
 
@@ -66,6 +68,9 @@ export default function MarketplaceTrackingModal({ orderId, orderNumber, trackin
           </div>
           <button type="button" onClick={onClose} className="rounded-lg px-3 py-1 text-sm font-bold text-gray-600 hover:bg-gray-100">Cerrar</button>
         </div>
+        {cardCheckout && trackingToken && apiUrl && (!tracking || tracking.status === 'PENDING_PAYMENT') && (
+          <MarketplaceCardBrick orderId={orderId} trackingToken={trackingToken} apiUrl={apiUrl} config={cardCheckout} />
+        )}
         {checkoutUrl && isCheckoutUrl(checkoutUrl) && (!tracking || tracking.status === 'PENDING_PAYMENT') && (
           <section className="mb-4 rounded-2xl bg-sky-50 p-4 text-center">
             <a href={checkoutUrl} target="_blank" rel="noopener noreferrer"

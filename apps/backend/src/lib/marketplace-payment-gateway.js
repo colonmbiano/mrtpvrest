@@ -53,6 +53,21 @@ async function createMarketplacePaymentGateway({ restaurantId, prismaClient, req
         || url.username || url.password) throw new MarketplaceGatewayError();
       return { id: String(result.id), initPoint: url.href };
     },
+    // Card Brick entrega un token de un solo uso; no se reciben PAN ni CVV.
+    async createCardPayment({ orderId, card, totalCents, feeCents, currency, idempotencyKey, notificationUrl }) {
+      if (currency !== 'MXN' || !Number.isSafeInteger(totalCents) || totalCents <= 0
+        || !Number.isSafeInteger(feeCents) || feeCents < 0 || feeCents > totalCents) throw new MarketplaceGatewayError('INVALID_PAYMENT_REQUEST');
+      const result = await call('/v1/payments', { method: 'POST',
+        headers: { 'X-Idempotency-Key': idempotencyKey },
+        body: JSON.stringify({ ...card, transaction_amount: totalCents / 100, application_fee: feeCents / 100,
+          external_reference: orderId, notification_url: notificationUrl, capture: true,
+          binary_mode: false, three_d_secure_mode: 'optional' }) });
+      if (!/^\d+$/.test(String(result?.id)) || typeof result.status !== 'string') throw new MarketplaceGatewayError('INVALID_PAYMENT_RESPONSE');
+      const challenge = result.three_ds_info;
+      return { paymentId: String(result.id), status: result.status,
+        ...(challenge && typeof challenge.external_resource_url === 'string' && /^https:\/\//.test(challenge.external_resource_url)
+          && typeof challenge.creq === 'string' ? { challenge: { externalResourceURL: challenge.external_resource_url, creq: challenge.creq } } : {}) };
+    },
     async getPayment(paymentId) {
       const result = await call(`/v1/payments/${encodeURIComponent(paymentId)}`);
       try {

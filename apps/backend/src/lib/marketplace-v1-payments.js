@@ -17,13 +17,16 @@ const { createPaymentPreference } = require('./marketplace-payments');
 const { buildOrderCaptureTransaction, recordLedgerTransaction } = require('./marketplace-ledger');
 const { createMarketplaceWebhooksV1Service } = require('./marketplace-webhooks-v1');
 const { decimal } = require('./marketplace-order-money');
+const { createHash } = require('node:crypto');
+const { MarketplaceOrderOrchestratorError } = require('./marketplace-order-orchestrator');
+const { normalizeCardToken, cardBrickPublicKey } = require('./marketplace-card-brick');
 
 const TX = { isolationLevel: 'Serializable', maxWait: 5000, timeout: 15000 };
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const MP_HOST = /^([a-z0-9-]+\.)*mercadopago\.(com|com\.mx|com\.ar|cl|com\.co|com\.br|com\.pe|com\.uy)$/;
 const checkoutKey = orderId => `marketplace-v1:${orderId}:checkout`;
 const PIPELINE_SELECT = { orderId: true, restaurantId: true, paymentMethod: true, collectorId: true, checkoutUrl: true,
-  currency: true, settlement: true, order: { select: { status: true, paymentStatus: true, paymentProviderId: true } } };
+  currency: true, settlement: true, trackingTokenHash: true, trackingExpiresAt: true, order: { select: { status: true, paymentStatus: true, paymentProviderId: true } } };
 
 function checkoutLink(value) {
   try {
@@ -34,7 +37,7 @@ function checkoutLink(value) {
 
 // notifyMerchant (opcional, lib/marketplace-v1-notify.js): avisa a la caja cuando el pago deja la orden por aceptar.
 function createMarketplaceV1Payments({ prisma, notificationUrl, getGateway = createMarketplacePaymentGateway,
-  now = () => new Date(), logger = console, notifyMerchant = null } = {}) {
+  now = () => new Date(), logger = console, notifyMerchant = null, env = process.env } = {}) {
   const gatewayFor = restaurantId => getGateway({ restaurantId, prismaClient: prisma });
   const load = (db, orderId, restaurantId) => db.marketplaceOrderPipeline.findFirst({
     where: { orderId, restaurantId, order: { is: { source: 'MARKETPLACE' } } }, select: PIPELINE_SELECT });
@@ -54,6 +57,8 @@ function createMarketplaceV1Payments({ prisma, notificationUrl, getGateway = cre
   async function ensureCheckout({ orderId, restaurantId }) {
     const row = await load(prisma, orderId, restaurantId);
     if (!row || row.paymentMethod !== 'ONLINE') return null;
+    // Exclusión: una orden directa jamás puede generar una preferencia alojada.
+    if (row.settlement?.orchestration?.checkoutMode === 'CARD_BRICK') return null;
     if (row.checkoutUrl) return { status: 'READY', url: row.checkoutUrl };
     if (row.order?.paymentStatus === 'PAID') return { status: 'PAID', url: null };
     if (row.order?.status !== 'PENDING_PAYMENT') return { status: 'UNAVAILABLE', url: null };
@@ -96,6 +101,58 @@ function createMarketplaceV1Payments({ prisma, notificationUrl, getGateway = cre
       logger.warn('[marketplace-v1] link de pago pendiente', { orderId, code: error?.code || 'ERROR' });
       return { status: 'PENDING', url: null };
     }
+  }
+
+  async function acceptsCardBrick(restaurantId) {
+    return Boolean(cardBrickPublicKey(env, restaurantId) && await acceptsOnline(restaurantId));
+  }
+
+  async function prepareCardCheckout({ orderId, restaurantId }) {
+    const row = await load(prisma, orderId, restaurantId);
+    const publicKey = cardBrickPublicKey(env, restaurantId);
+    if (!publicKey || !row || row.checkoutUrl || row.order?.status !== 'PENDING_PAYMENT'
+      || row.paymentMethod !== 'ONLINE' || row.settlement?.orchestration?.checkoutMode !== 'CARD_BRICK'
+      || row.currency !== 'MXN') return null;
+    return { publicKey, amount: decimal(row.settlement.totalCents), merchantId: restaurantId };
+  }
+
+  async function submitCard({ orderId, restaurantId, trackingToken, body }) {
+    const reject = (code, message, status = 409) => { throw new MarketplaceOrderOrchestratorError(code, message, status); };
+    if (!ID.test(orderId) || !ID.test(restaurantId) || typeof trackingToken !== 'string' || !/^[a-f0-9]{64}$/.test(trackingToken))
+      return reject('INVALID_CARD_ORDER', 'Pago no disponible', 404);
+    const valid = row => row && row.trackingTokenHash === createHash('sha256').update(trackingToken).digest('hex')
+      && new Date(row.trackingExpiresAt) > now() && row.paymentMethod === 'ONLINE' && !row.checkoutUrl
+      && row.currency === 'MXN' && row.settlement?.orchestration?.checkoutMode === 'CARD_BRICK';
+    const row = await load(prisma, orderId, restaurantId);
+    if (!valid(row)) return reject('INVALID_CARD_ORDER', 'Pago no disponible', 404);
+    if (!cardBrickPublicKey(env, restaurantId)) return reject('CARD_UNAVAILABLE', 'Pago directo no disponible', 503);
+    if (row.order?.paymentStatus === 'PAID') return { status: 'approved' };
+    const card = normalizeCardToken(body);
+    if (!card) return reject('INVALID_CARD_TOKEN', 'Datos de pago no válidos', 422);
+    const digest = createHash('sha256').update(JSON.stringify(card)).digest('hex');
+    const gateway = await gatewayFor(restaurantId);
+    // Reserva persistente antes de cualquier cargo. Si la red falla solo se permite
+    // repetir exactamente el mismo token y clave; nunca se cambia a otro medio.
+    await prisma.$transaction(async tx => {
+      const current = await load(tx, orderId, restaurantId);
+      if (!valid(current) || current.order?.status !== 'PENDING_PAYMENT' || current.order?.paymentStatus !== 'PENDING')
+        return reject('CARD_ORDER_CLOSED', 'Pedido no disponible para pagar');
+      const existing = current.settlement.cardAttemptHash;
+      if ((existing && existing !== digest) || (current.collectorId && current.collectorId !== gateway.collectorId))
+        return reject('CARD_ATTEMPT_LOCKED', 'Este pedido ya tiene un intento de pago. Consulta su estado antes de volver a pagar.');
+      if (!existing) {
+        const pinned = await tx.marketplaceOrderPipeline.updateMany({ where: { orderId, restaurantId, checkoutUrl: null },
+          data: { collectorId: gateway.collectorId, settlement: { ...current.settlement, cardAttemptHash: digest } } });
+        if (pinned.count !== 1) return reject('CARD_ORDER_CLOSED', 'Pedido no disponible para pagar');
+        await tx.marketplacePayment.create({ data: { restaurantId, orderId, provider: 'MERCADOPAGO',
+          idempotencyKey: checkoutKey(orderId), status: 'PENDING', amount: decimal(current.settlement.totalCents), currency: current.currency } });
+        await tx.order.updateMany({ where: { id: orderId, restaurantId, source: 'MARKETPLACE' }, data: { paymentProvider: 'MERCADOPAGO' } });
+      }
+    }, TX);
+    const result = await gateway.createCardPayment({ orderId, card, totalCents: row.settlement.totalCents,
+      feeCents: row.settlement.platformFeeCents, currency: row.currency, idempotencyKey: checkoutKey(orderId), notificationUrl: notifyUrl(restaurantId) });
+    // La confirmación y el asiento siguen exclusivamente en el webhook firmado.
+    return result;
   }
 
   const webhookStore = {
@@ -180,7 +237,7 @@ function createMarketplaceV1Payments({ prisma, notificationUrl, getGateway = cre
     },
   };
 
-  return { acceptsOnline, ensureCheckout, webhooks };
+  return { acceptsOnline, acceptsCardBrick, ensureCheckout, prepareCardCheckout, submitCard, webhooks };
 }
 
 module.exports = { createMarketplaceV1Payments, checkoutLink };

@@ -102,7 +102,7 @@ const STORE_TASK_PREFIX = 'store:';
 // acceptsOnline(restaurantId): opcional; agrega ONLINE a los métodos de pago públicos del comercio.
 // networkPresence(): opcional; devuelve el presenceStore de la red (G1) para el seguimiento.
 // networkDispatch: la red de repartidores está encendida; solo entonces se respeta una política de red.
-function createMarketplaceV1Adapters({ prisma, commissionBps = null, deliveryEnabled = false, acceptsOnline = null,
+function createMarketplaceV1Adapters({ prisma, commissionBps = null, deliveryEnabled = false, acceptsOnline = null, acceptsCardBrick = null,
   networkPresence = null, networkDispatch = false, maxDeliveryKm = 5, now = () => new Date() } = {}) {
   const merchantScope = where => ({ ...where, isActive: true, ...APPROVED_MERCHANT });
   // Sucursal de la orden: la primera sucursal activa del restaurante (ver merchants.resolve).
@@ -228,6 +228,7 @@ function createMarketplaceV1Adapters({ prisma, commissionBps = null, deliveryEna
       if (!row) return null;
       const merchant = publicMerchant(row, now());
       if (acceptsOnline && await acceptsOnline(row.id)) merchant.paymentMethods.push('ONLINE');
+      if (acceptsCardBrick && await acceptsCardBrick(row.id)) merchant.paymentMethods.push('CARD_BRICK');
       return merchant;
     },
     async findMerchantCatalog(merchantId) {
@@ -469,7 +470,7 @@ function createMarketplaceV1Services({ prisma, env = process.env, now = () => ne
   // Aviso inmediato a la caja (order:new) cuando una orden queda por aceptar; los routers pasan io.
   const notifyMerchant = createMerchantOrderNotifier({ prisma, ...(logger ? { logger } : {}) });
   const payments = config.onlinePayments
-    ? createMarketplaceV1Payments({ prisma, notificationUrl: config.notificationUrl, now, logger, notifyMerchant,
+    ? createMarketplaceV1Payments({ prisma, notificationUrl: config.notificationUrl, now, logger, notifyMerchant, env,
       ...(getGateway ? { getGateway } : {}) })
     : null;
   const onlineUnavailable = message => new MarketplaceOrderOrchestratorError('ONLINE_PAYMENT_UNAVAILABLE', message, 409);
@@ -480,7 +481,8 @@ function createMarketplaceV1Services({ prisma, env = process.env, now = () => ne
     : null;
   const { addressBook, merchantsRepo, buyerOrders, favorites, ...adapters } = createMarketplaceV1Adapters({ prisma, commissionBps: config.commissionBps,
     deliveryEnabled: config.delivery, maxDeliveryKm: Number(env.MARKETPLACE_MAX_DELIVERY_KM) || 5,
-    acceptsOnline: payments ? id => payments.acceptsOnline(id) : null, networkPresence,
+    acceptsOnline: payments ? id => payments.acceptsOnline(id) : null,
+    acceptsCardBrick: payments ? id => payments.acceptsCardBrick(id) : null, networkPresence,
     networkDispatch: env.MARKETPLACE_NETWORK_ENABLED === 'true', now });
   // La clave de los PIN sale del mismo env que la bandera; sin ella la orden responde 503.
   const activePinKeyId = env.MARKETPLACE_PIN_KEY_ID || 'v1';
@@ -491,6 +493,7 @@ function createMarketplaceV1Services({ prisma, env = process.env, now = () => ne
     orderService: {
       // Mis pedidos: códigos de una orden activa para su cuenta (GET /orders/:id/codes).
       codesForAccount: args => orchestrator.codesForAccount(args),
+      submitCard: args => { if (!payments) throw onlineUnavailable('Pago directo no disponible'); return payments.submitCard(args); },
       // args.io (opcional): socket del servidor para el aviso a la caja; el orquestador lo ignora.
       async createOrder(args) {
         if (args?.body?.paymentMethod === 'ONLINE') {
@@ -501,6 +504,9 @@ function createMarketplaceV1Services({ prisma, env = process.env, now = () => ne
             ? await prisma.marketplaceQuote.findFirst({ where: { id: args.body.quoteId, accountId: args.accountId },
               select: { merchantId: true } })
             : null;
+          if (args.body.checkoutMode === 'CARD_BRICK' && (!quote || !(await payments.acceptsCardBrick(quote.merchantId)))) {
+            throw onlineUnavailable('Pago directo con tarjeta no disponible para este comercio');
+          }
           if (quote && !(await payments.acceptsOnline(quote.merchantId))) {
             throw onlineUnavailable('Este comercio aún no acepta pago en línea; elige pagar en efectivo');
           }
@@ -511,6 +517,7 @@ function createMarketplaceV1Services({ prisma, env = process.env, now = () => ne
           await notifyMerchant({ io: args?.io, orderId: result.orderId, restaurantId: result.merchantId });
         }
         if (result.paymentMethod !== 'ONLINE' || !payments) return result;
+        if (result.checkoutMode === 'CARD_BRICK') return { ...result, cardCheckout: await payments.prepareCardCheckout({ orderId: result.orderId, restaurantId: result.merchantId }) };
         return { ...result, checkout: await payments.ensureCheckout({ orderId: result.orderId, restaurantId: result.merchantId }) };
       },
     },
