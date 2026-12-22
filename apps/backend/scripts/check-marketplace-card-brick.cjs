@@ -4,13 +4,15 @@ const assert = require('node:assert/strict');
 const { cardBrickPublicKey, normalizeCardToken } = require('../src/lib/marketplace-card-brick');
 const { createMarketplacePaymentGateway } = require('../src/lib/marketplace-payment-gateway');
 const env = { MARKETPLACE_CARD_BRICKS_ENABLED: 'true', MARKETPLACE_PAYMENT_NETWORK_ENABLED: 'true',
-  MARKETPLACE_CARD_BRICKS_MERCHANTS: 'master-test', MARKETPLACE_CARD_BRICKS_PUBLIC_KEY: 'TEST-test-only-public-key' };
+  MARKETPLACE_CARD_BRICKS_MERCHANTS: 'master-test', MARKETPLACE_COMMISSION_BPS: '0' };
+const publicKey = 'TEST-test-only-public-key';
 const card = { token: 'test_token_only', payment_method_id: 'visa', installments: 1, payer: { email: 'buyer@example.test' } };
 test('disabled by default, restricted per merchant, isolated network denied', () => {
-  assert.equal(cardBrickPublicKey({}, 'master-test'), null);
-  assert.equal(cardBrickPublicKey(env, 'other-tenant'), null);
-  assert.equal(cardBrickPublicKey({ ...env, MARKETPLACE_ISOLATED: 'true' }, 'master-test'), null);
-  assert.equal(cardBrickPublicKey(env, 'master-test'), env.MARKETPLACE_CARD_BRICKS_PUBLIC_KEY);
+  assert.equal(cardBrickPublicKey({}, 'master-test', publicKey), null);
+  assert.equal(cardBrickPublicKey(env, 'other-tenant', publicKey), null);
+  assert.equal(cardBrickPublicKey({ ...env, MARKETPLACE_ISOLATED: 'true' }, 'master-test', publicKey), null);
+  assert.equal(cardBrickPublicKey(env, 'master-test', publicKey), publicKey);
+  assert.equal(cardBrickPublicKey({ ...env, MARKETPLACE_COMMISSION_BPS: '500' }, 'master-test', publicKey), null);
 });
 test('only token and permitted fields: rejects arbitrary price, raw card and unsupported installments', () => {
   assert.deepEqual(normalizeCardToken(card), card);
@@ -38,4 +40,6 @@ test('gateway sends only expected server amount, commission and stable idempoten
   assert.equal(body.three_d_secure_mode, 'optional');
   await assert.rejects(gateway.createCardPayment({ ...input, totalCents: 0 }));
   assert.equal(calls.length, 1);
+  await gateway.createCardPayment({ ...input, feeCents: 0 });
+  assert.equal('application_fee' in JSON.parse(calls[1].init.body), false);
 });

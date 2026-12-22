@@ -103,16 +103,26 @@ function createMarketplaceV1Payments({ prisma, notificationUrl, getGateway = cre
     }
   }
 
+  async function directGateway(restaurantId) {
+    if (env.MARKETPLACE_CARD_BRICKS_ENABLED !== 'true') return null;
+    try {
+      const gateway = await gatewayFor(restaurantId);
+      return cardBrickPublicKey(env, restaurantId, gateway.publicKey) && typeof gateway.createCardPayment === 'function' ? gateway : null;
+    } catch (error) {
+      if (error instanceof MarketplaceGatewayError && error.code === 'PAYMENT_NOT_CONFIGURED') return null;
+      throw error;
+    }
+  }
   async function acceptsCardBrick(restaurantId) {
-    return Boolean(cardBrickPublicKey(env, restaurantId) && await acceptsOnline(restaurantId));
+    return Boolean(await directGateway(restaurantId));
   }
 
   async function prepareCardCheckout({ orderId, restaurantId }) {
     const row = await load(prisma, orderId, restaurantId);
-    const publicKey = cardBrickPublicKey(env, restaurantId);
+    const publicKey = (await directGateway(restaurantId))?.publicKey;
     if (!publicKey || !row || row.checkoutUrl || row.order?.status !== 'PENDING_PAYMENT'
       || row.paymentMethod !== 'ONLINE' || row.settlement?.orchestration?.checkoutMode !== 'CARD_BRICK'
-      || row.currency !== 'MXN') return null;
+      || row.currency !== 'MXN' || row.settlement?.platformFeeCents !== 0) return null;
     return { publicKey, amount: decimal(row.settlement.totalCents), merchantId: restaurantId };
   }
 
@@ -122,15 +132,15 @@ function createMarketplaceV1Payments({ prisma, notificationUrl, getGateway = cre
       return reject('INVALID_CARD_ORDER', 'Pago no disponible', 404);
     const valid = row => row && row.trackingTokenHash === createHash('sha256').update(trackingToken).digest('hex')
       && new Date(row.trackingExpiresAt) > now() && row.paymentMethod === 'ONLINE' && !row.checkoutUrl
-      && row.currency === 'MXN' && row.settlement?.orchestration?.checkoutMode === 'CARD_BRICK';
+      && row.currency === 'MXN' && row.settlement?.platformFeeCents === 0 && row.settlement?.orchestration?.checkoutMode === 'CARD_BRICK';
     const row = await load(prisma, orderId, restaurantId);
     if (!valid(row)) return reject('INVALID_CARD_ORDER', 'Pago no disponible', 404);
-    if (!cardBrickPublicKey(env, restaurantId)) return reject('CARD_UNAVAILABLE', 'Pago directo no disponible', 503);
+    const gateway = await directGateway(restaurantId);
+    if (!gateway) return reject('CARD_UNAVAILABLE', 'Pago directo no disponible', 503);
     if (row.order?.paymentStatus === 'PAID') return { status: 'approved' };
     const card = normalizeCardToken(body);
     if (!card) return reject('INVALID_CARD_TOKEN', 'Datos de pago no válidos', 422);
     const digest = createHash('sha256').update(JSON.stringify(card)).digest('hex');
-    const gateway = await gatewayFor(restaurantId);
     // Reserva persistente antes de cualquier cargo. Si la red falla solo se permite
     // repetir exactamente el mismo token y clave; nunca se cambia a otro medio.
     await prisma.$transaction(async tx => {

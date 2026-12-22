@@ -5,9 +5,9 @@ El comprador inicia una orden ONLINE con `checkoutMode: CARD_BRICK` únicamente 
 ## Activación
 - `MARKETPLACE_CARD_BRICKS_ENABLED=true`
 - `MARKETPLACE_CARD_BRICKS_MERCHANTS=<ids de comercios autorizados separados por comas>`
-- `MARKETPLACE_CARD_BRICKS_PUBLIC_KEY=<llave pública de la aplicación integradora correspondiente a OAuth vendedores>`
+- `MARKETPLACE_COMMISSION_BPS=0` debe estar configurada de antemano: este piloto NO implementa reparto de fondos (no alterar la comisión de otros comercios). El publicKey se lee de la misma integración habilitada del comercio, junto a su token privado exclusivamente en servidor.
 - El pago v1, la red de pagos y webhook firmado deben estar ya configurados. No colocar tokens privados en el frontend.
-- Validar en entorno aislado con credenciales de prueba y vendedor de prueba OAuth del mismo integrador (no usar un token comercial sin validar split).
+- Validar en entorno de pruebas con credenciales de la misma aplicación. Si se habilita split en el futuro, debe implementarse y probarse OAuth y la llave del integrador.
 - Ejecutar `node apps/backend/scripts/check-marketplace-card-brick.cjs`, CI completo y pruebas de cobro y conciliación (aprobado, rechazado, 3DS, webhook duplicado/tardío, caída de red, dos solicitudes simultáneas y rechazo cross-tenant).
 - Verificar en navegador real la carga del SDK y Status Screen, CSP, reanudación tras cerrar o recargar el modal y la integración de los comprobantes antes de habilitar.
 - Confirmar alcance PCI y configuración de seguridad según requisitos del proveedor. El flujo no crea una preferencia ni cambia de medio en una orden directa.

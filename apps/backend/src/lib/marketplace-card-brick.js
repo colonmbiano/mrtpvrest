@@ -1,11 +1,10 @@
 'use strict';
 
-// Activación explícita por comercio. La llave es pública, pero debe corresponder
-// a la aplicación integradora cuyos vendedores se conectaron mediante OAuth.
-function cardBrickPublicKey(env, restaurantId) {
-  const key = env.MARKETPLACE_CARD_BRICKS_PUBLIC_KEY;
+// Piloto de cobro directo sin split: usa las credenciales de la aplicación
+// del propio vendedor. Si hay comisión de marketplace, la opción no se ofrece.
+function cardBrickPublicKey(env, restaurantId, key) {
   if (env.MARKETPLACE_CARD_BRICKS_ENABLED !== 'true' || env.MARKETPLACE_PAYMENT_NETWORK_ENABLED !== 'true'
-    || env.MARKETPLACE_ISOLATED === 'true' || typeof key !== 'string' || !/^(APP_USR|TEST)-[a-zA-Z0-9-]{10,100}$/.test(key)
+    || env.MARKETPLACE_ISOLATED === 'true' || String(env.MARKETPLACE_COMMISSION_BPS).trim() !== '0' || typeof key !== 'string' || !/^(APP_USR|TEST)-[a-zA-Z0-9-]{10,100}$/.test(key)
     || !String(env.MARKETPLACE_CARD_BRICKS_MERCHANTS || '').split(',').map(x => x.trim()).includes(restaurantId)) return null;
   return key;
 }

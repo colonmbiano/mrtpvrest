@@ -502,9 +502,9 @@ function createMarketplaceV1Services({ prisma, env = process.env, now = () => ne
           // Antes de crear la orden: el comercio de la cotización debe tener Mercado Pago.
           const quote = typeof args.accountId === 'string' && typeof args.body.quoteId === 'string'
             ? await prisma.marketplaceQuote.findFirst({ where: { id: args.body.quoteId, accountId: args.accountId },
-              select: { merchantId: true } })
+              select: { merchantId: true, ...(args.body.checkoutMode === 'CARD_BRICK' ? { priceSnapshot: true } : {}) } })
             : null;
-          if (args.body.checkoutMode === 'CARD_BRICK' && (!quote || !(await payments.acceptsCardBrick(quote.merchantId)))) {
+          if (args.body.checkoutMode === 'CARD_BRICK' && (!quote || quote.priceSnapshot?.commissionCents !== 0 || !(await payments.acceptsCardBrick(quote.merchantId)))) {
             throw onlineUnavailable('Pago directo con tarjeta no disponible para este comercio');
           }
           if (quote && !(await payments.acceptsOnline(quote.merchantId))) {
