@@ -56,7 +56,9 @@ export default function MarketplaceTrackingModal({ orderId, orderNumber, trackin
     : STATUS_LABEL[tracking.status] ?? 'Actualizando') : 'Consultando…';
   const final = tracking ? FINAL_STATUSES.has(tracking.status) : false;
   // Código que el comprador necesita según cómo recibe el pedido. Entregada o cancelada ya no muestra ninguno.
-  const pin = final ? null : pinForFulfillment(fulfillment, { pickupPin, deliveryPin });
+  // Nunca mostrar el PIN de recogida/entrega como si fuera un comprobante de pago.
+  const awaitingPayment = tracking?.status === 'PENDING_PAYMENT' || (!tracking && Boolean(cardCheckout || checkoutUrl));
+  const pin = final || awaitingPayment ? null : pinForFulfillment(fulfillment, { pickupPin, deliveryPin });
 
   return (
     <div role="dialog" aria-modal="true" aria-label="Seguimiento del pedido" className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center">

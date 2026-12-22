@@ -69,7 +69,9 @@ export default function MarketplaceCardBrick({ orderId, trackingToken, apiUrl, c
             payload.current = null;
             if (disposed) return;
             if (result.status === 'rejected' || result.status === 'cancelled') {
-              setNotice('El pago fue rechazado o cancelado. Verifica el pedido antes de realizar otro pago.');
+              setNotice(result.rejectionReason === 'INVALID_INSTALLMENTS'
+                ? 'Tu tarjeta no acepta el plan de cuotas elegido. El pago no fue aprobado. Verifica el pedido antes de volver a pagar con otro plan de cuotas u otra tarjeta.'
+                : 'El pago fue rechazado o cancelado. Verifica el pedido antes de realizar otro pago.');
               return;
             }
             setNotice('Esperando la confirmación de Mercado Pago. No vuelvas a pagar.');
@@ -88,7 +90,8 @@ export default function MarketplaceCardBrick({ orderId, trackingToken, apiUrl, c
         submitRef.current = submit;
         controller = await bricks.create('cardPayment', container, {
           initialization: { amount: Number(config.amount) },
-          customization: { paymentMethods: { minInstallments: 1, maxInstallments: 1 } },
+          // Mercado Pago ofrece únicamente los planes de pago disponibles para la tarjeta.
+          customization: { paymentMethods: { minInstallments: 1, maxInstallments: 24 } },
           callbacks: {
             onReady: () => { if (!disposed) setNotice(''); },
             onError: () => { if (!disposed && !payload.current) setNotice('No se pudo cargar el formulario seguro.'); },

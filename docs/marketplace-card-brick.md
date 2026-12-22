@@ -14,3 +14,6 @@ El comprador inicia una orden ONLINE con `checkoutMode: CARD_BRICK` únicamente 
 
 ## Política de intentos
 El primer intento fija un hash de la solicitud tokenizada y el cobrador en una transacción serializable antes de llamar al proveedor; se usa la misma clave de idempotencia en reintentos. No se permite sustituir el token por otro por ahora. Un rechazo definitivo requiere revisar/cerrar la orden y empezar un pedido nuevo. Una respuesta incierta requiere verificar la orden y pago; no repetir el cargo con otro medio. La reanudación en otra sesión y el manejo de intentos múltiples seguros requieren trabajo adicional antes de activación general.
+
+## Cuotas
+El cliente selecciona los planes disponibles que el SDK de Mercado Pago ofrece para su tarjeta (hasta 24 cuotas). No son necesariamente meses sin intereses. El servidor conserva exactamente el número elegido, valida el rango e incluye el importe original de la orden. No se reintenta automáticamente un rechazo definitivo ni una respuesta incierta con otra tarjeta.

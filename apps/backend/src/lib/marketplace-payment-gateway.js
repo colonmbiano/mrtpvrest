@@ -61,11 +61,12 @@ async function createMarketplacePaymentGateway({ restaurantId, prismaClient, req
       const result = await call('/v1/payments', { method: 'POST',
         headers: { 'X-Idempotency-Key': idempotencyKey },
         body: JSON.stringify({ ...card, transaction_amount: totalCents / 100, ...(feeCents > 0 ? { application_fee: feeCents / 100 } : {}),
-          external_reference: orderId, notification_url: notificationUrl, capture: true,
+          external_reference: orderId, description: 'Pedido en tienda MRTPVREST', notification_url: notificationUrl, capture: true,
           binary_mode: false, three_d_secure_mode: 'optional' }) });
       if (!/^\d+$/.test(String(result?.id)) || typeof result.status !== 'string') throw new MarketplaceGatewayError('INVALID_PAYMENT_RESPONSE');
       const challenge = result.three_ds_info;
       return { paymentId: String(result.id), status: result.status,
+        ...(result.status_detail === 'cc_rejected_invalid_installments' ? { rejectionReason: 'INVALID_INSTALLMENTS' } : {}),
         ...(challenge && typeof challenge.external_resource_url === 'string' && /^https:\/\//.test(challenge.external_resource_url)
           && typeof challenge.creq === 'string' ? { challenge: { externalResourceURL: challenge.external_resource_url, creq: challenge.creq } } : {}) };
     },

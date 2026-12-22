@@ -16,8 +16,11 @@ test('disabled by default, restricted per merchant, isolated network denied', ()
 });
 test('only token and permitted fields: rejects arbitrary price, raw card and unsupported installments', () => {
   assert.deepEqual(normalizeCardToken(card), card);
+  for (const installments of [1, 2, 3, 6, 12, 18, 24]) {
+    assert.equal(normalizeCardToken({ ...card, installments }).installments, installments);
+  }
   for (const invalid of [{ ...card, transaction_amount: 0.01 }, { ...card, card_number: 'test' }, { ...card, cvv: 'test' },
-    { ...card, payer: { ...card.payer, cardholder: 'test' } }, { ...card, installments: 2 }, { ...card, token: '' }]) {
+    { ...card, payer: { ...card.payer, cardholder: 'test' } }, { ...card, installments: 0 }, { ...card, installments: 25 }, { ...card, installments: 1.5 }, { ...card, installments: '3' }, { ...card, token: '' }]) {
     assert.equal(normalizeCardToken(invalid), null);
   }
 });
@@ -40,6 +43,20 @@ test('gateway sends only expected server amount, commission and stable idempoten
   assert.equal(body.three_d_secure_mode, 'optional');
   await assert.rejects(gateway.createCardPayment({ ...input, totalCents: 0 }));
   assert.equal(calls.length, 1);
-  await gateway.createCardPayment({ ...input, feeCents: 0 });
-  assert.equal('application_fee' in JSON.parse(calls[1].init.body), false);
+  await gateway.createCardPayment({ ...input, card: normalizeCardToken({ ...card, installments: 6 }), feeCents: 0 });
+  const multiple = JSON.parse(calls[1].init.body);
+  assert.equal('application_fee' in multiple, false);
+  assert.equal(multiple.installments, 6);
+  assert.equal(multiple.transaction_amount, 2469.2);
+});
+
+test('invalid installments preserves the provider rejection code without leaking provider data', async () => {
+  const gateway = await createMarketplacePaymentGateway({ restaurantId: 'master-test', env,
+    prismaClient: { integrationConfig: { findFirst: async () => ({ restaurantId: 'master-test', mode: 'sandbox',
+      config: JSON.stringify({ accessToken: 'NOT_A_REAL_TOKEN', collectorId: '123' }) }) } },
+    request: async () => ({ ok: true, json: async () => ({ id: 123, status: 'rejected',
+      status_detail: 'cc_rejected_invalid_installments', privateField: 'not exposed' }) }) });
+  assert.deepEqual(await gateway.createCardPayment({ orderId: 'test-order', card, totalCents: 246920, feeCents: 0,
+    currency: 'MXN', idempotencyKey: 'test-key', notificationUrl: 'https://example.test/webhook' }),
+    { paymentId: '123', status: 'rejected', rejectionReason: 'INVALID_INSTALLMENTS' });
 });
