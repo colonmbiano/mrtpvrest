@@ -20,7 +20,12 @@ const crypto = require('crypto');
 const semver = (() => {
   // Mini-comparador semver suficiente para "X.Y.Z" sin pre-release.
   // Evitamos agregar la dep `semver` solo para esto.
-  const parse = (v) => String(v || '0.0.0').split('.').map((n) => parseInt(n, 10) || 0);
+  // Rellena a tres cifras: un APK con versionName "1.0" dejaba el parche en
+  // undefined, la comparación daba false y nunca recibía actualizaciones.
+  const parse = (v) => {
+    const [major = 0, minor = 0, patch = 0] = String(v || '').split('.').map((n) => parseInt(n, 10) || 0);
+    return [major, minor, patch];
+  };
   return {
     gt: (a, b) => {
       const [aM, am, ap] = parse(a);
