@@ -116,8 +116,10 @@ async function prefetchRecipesForMenuItems(prisma, menuItemIds, restaurantId, su
   });
   const recipesByMenuItem = new Map();
   for (const r of allRecipes) {
-    if (!recipesByMenuItem.has(r.menuItemId)) recipesByMenuItem.set(r.menuItemId, []);
-    recipesByMenuItem.get(r.menuItemId).push(r);
+    const key = r.menuItemId ?? (uniqueIds.length === 1 ? uniqueIds[0] : null);
+    if (!key) continue;
+    if (!recipesByMenuItem.has(key)) recipesByMenuItem.set(key, []);
+    recipesByMenuItem.get(key).push(r);
   }
   const allRecipeIds = allRecipes.map((r) => r.id);
   const legacyMenuItemIds = uniqueIds.filter((id) => !recipesByMenuItem.has(id));
@@ -142,8 +144,10 @@ async function prefetchRecipesForMenuItems(prisma, menuItemIds, restaurantId, su
   }
   const itemsByMenuItemId = new Map();
   for (const ri of legacyItems) {
-    if (!itemsByMenuItemId.has(ri.menuItemId)) itemsByMenuItemId.set(ri.menuItemId, []);
-    itemsByMenuItemId.get(ri.menuItemId).push(ri);
+    const key = ri.menuItemId ?? (legacyMenuItemIds.length === 1 ? legacyMenuItemIds[0] : null);
+    if (!key) continue;
+    if (!itemsByMenuItemId.has(key)) itemsByMenuItemId.set(key, []);
+    itemsByMenuItemId.get(key).push(ri);
   }
   return { recipesByMenuItem, itemsByRecipeId, itemsByMenuItemId, subRecipeCache };
 }
@@ -306,25 +310,51 @@ function accumulateOrderInventory(lines, orderId, locationId, orderType, options
 async function flushInventoryWrites(prisma, restaurantId, cfg, options, state) {
   const { movements, orderNeed, snapshotByItem } = state;
 
-  // 1. Decremento de stock: UN updateMany por insumo único, ordenado por id
-  // para un orden de locking estable (evita deadlocks entre cobros
-  // concurrentes). El gate condicional usa la necesidad TOTAL.
-  for (const [, { ingredient, needed }] of [...orderNeed].sort(([a], [b]) => a.localeCompare(b))) {
-    const changed = await prisma.ingredient.updateMany({
-      where: {
-        id: ingredient.id, restaurantId,
-        ...(cfg?.blockOnInsufficientStock && !options.confirmedExternalPayment && needed > 0 ? { stock: { gte: needed } } : {}),
-      },
-      data: { stock: { decrement: needed } },
-    });
-    if (!changed.count) throw Object.assign(new Error(`Sin stock suficiente de ${ingredient.name}`), { status: 409 });
+  // 1. Decremento de stock: en producción ejecuta UN solo UPDATE SQL con unnest
+  // ordenado por id (evita deadlocks y elimina N roundtrips secuenciales).
+  // Cuando solo hay 1 insumo o en mocks sin $queryRawUnsafe, usa updateMany.
+  const sortedEntries = [...orderNeed.values()].sort((a, b) => a.ingredient.id.localeCompare(b.ingredient.id));
+  const enforceStock = Boolean(cfg?.blockOnInsufficientStock && !options.confirmedExternalPayment);
+  if (sortedEntries.length > 1 && typeof prisma.$queryRawUnsafe === 'function') {
+    const ids = sortedEntries.map((e) => e.ingredient.id);
+    const neededs = sortedEntries.map((e) => Number(e.needed));
+    const updatedRows = await prisma.$queryRawUnsafe(
+      `UPDATE "Ingredient" AS i
+       SET "stock" = i."stock" - v.needed,
+           "updatedAt" = NOW()
+       FROM (
+         SELECT * FROM unnest($1::text[], $2::double precision[]) AS t(id, needed)
+         ORDER BY id
+       ) AS v
+       WHERE i."id" = v.id
+         AND i."restaurantId" = $3
+         AND (NOT $4::boolean OR v.needed <= 0 OR i."stock" >= v.needed)
+       RETURNING i."id" AS id`,
+      ids,
+      neededs,
+      restaurantId,
+      enforceStock,
+    );
+    if (!Array.isArray(updatedRows) || updatedRows.length !== sortedEntries.length) {
+      const updatedIds = new Set((updatedRows || []).map((r) => r.id));
+      const missing = sortedEntries.find((e) => !updatedIds.has(e.ingredient.id)) || sortedEntries[0];
+      throw Object.assign(new Error(`Sin stock suficiente de ${missing.ingredient.name}`), { status: 409 });
+    }
+  } else {
+    for (const { ingredient, needed } of sortedEntries) {
+      const changed = await prisma.ingredient.updateMany({
+        where: {
+          id: ingredient.id, restaurantId,
+          ...(enforceStock && needed > 0 ? { stock: { gte: needed } } : {}),
+        },
+        data: { stock: { decrement: needed } },
+      });
+      if (!changed.count) throw Object.assign(new Error(`Sin stock suficiente de ${ingredient.name}`), { status: 409 });
+    }
   }
 
-  // 2. Inserción en bloque de todos los movimientos (createMany = 1 query).
-  if (movements.length) await prisma.stockMovement.createMany({ data: movements });
-
-  // 3. Snapshots de costo: agrupar ítems con el mismo (costSnapshot, recipeIdSnap)
-  // en un updateMany (antes: un UPDATE por ítem, 40 secuenciales en #6665).
+  // 2 y 3. StockMovements (createMany) + snapshots de costo (UPDATE SQL masivo
+  // o updateMany agrupado) se envían en paralelo tras confirmar el stock.
   const snapGroups = new Map();
   for (const s of snapshotByItem) {
     const key = `${s.costSnapshot}|${s.recipeIdSnap ?? ''}`;
@@ -332,9 +362,35 @@ async function flushInventoryWrites(prisma, restaurantId, cfg, options, state) {
     if (g) g.ids.push(s.id);
     else snapGroups.set(key, { costSnapshot: s.costSnapshot, recipeIdSnap: s.recipeIdSnap, ids: [s.id] });
   }
-  for (const { costSnapshot, recipeIdSnap, ids } of snapGroups.values()) {
-    await prisma.orderItem.updateMany({ where: { id: { in: ids } }, data: { costSnapshot, recipeIdSnap } });
+
+  const writeTasks = [];
+  if (movements.length) {
+    writeTasks.push(prisma.stockMovement.createMany({ data: movements }));
   }
+  if (snapGroups.size > 1 && typeof prisma.$executeRawUnsafe === 'function') {
+    const itemIds = snapshotByItem.map((s) => s.id);
+    const costs = snapshotByItem.map((s) => Number(s.costSnapshot));
+    const recipeIds = snapshotByItem.map((s) => s.recipeIdSnap ?? null);
+    writeTasks.push(
+      prisma.$executeRawUnsafe(
+        `UPDATE "order_items" AS oi
+         SET "costSnapshot" = v.cost,
+             "recipeIdSnap" = v.recipe_id
+         FROM unnest($1::text[], $2::double precision[], $3::text[]) AS v(id, cost, recipe_id)
+         WHERE oi."id" = v.id`,
+        itemIds,
+        costs,
+        recipeIds,
+      ),
+    );
+  } else {
+    for (const { costSnapshot, recipeIdSnap, ids } of snapGroups.values()) {
+      writeTasks.push(
+        prisma.orderItem.updateMany({ where: { id: { in: ids } }, data: { costSnapshot, recipeIdSnap } }),
+      );
+    }
+  }
+  if (writeTasks.length) await Promise.all(writeTasks);
 }
 
 async function applyInventory(prisma, orderItems, orderId, restaurantId, locationId, orderType, options = {}) {
@@ -343,7 +399,9 @@ async function applyInventory(prisma, orderItems, orderId, restaurantId, locatio
     throw Object.assign(new Error('El pedido no tiene sucursal para registrar inventario'), { status: 409 });
   }
 
-  const cfg = await prisma.restaurantConfig.findUnique({ where: { restaurantId }, select: { blockOnInsufficientStock: true } });
+  const cfg = options.cfg !== undefined
+    ? options.cfg
+    : await prisma.restaurantConfig.findUnique({ where: { restaurantId }, select: { blockOnInsufficientStock: true } });
   const lines = options.lines || await resolveInventoryLines(prisma, orderItems, restaurantId);
   const state = {
     movements: [],
@@ -558,13 +616,20 @@ async function resolveInventoryLines(tx, items, restaurantId, options = {}) {
 }
 
 async function consumePaidOrder(tx, orderId, restaurantId, options = {}) {
-  const locked = await tx.order.updateMany({ where: { id: orderId, restaurantId }, data: { updatedAt: new Date() } });
-  if (!locked.count) throw Object.assign(new Error('Pedido no encontrado'), { status: 404 });
-  const order = await tx.order.findFirst({ where: { id: orderId, restaurantId }, include: { items: true } });
+  if (!options.alreadyLocked) {
+    const locked = await tx.order.updateMany({ where: { id: orderId, restaurantId }, data: { updatedAt: new Date() } });
+    if (!locked.count) throw Object.assign(new Error('Pedido no encontrado'), { status: 404 });
+  }
+  const order = (options.order && Array.isArray(options.order.items))
+    ? options.order
+    : await tx.order.findFirst({ where: { id: orderId, restaurantId }, include: { items: true } });
   if (!order || order.paymentStatus !== 'PAID' || order.status === 'CANCELLED') return;
   const pending = order.items.filter(i => i.costSnapshot == null);
   if (!pending.length) return;
-  const lines = await resolveInventoryLines(tx, pending, restaurantId);
+  const [cfg, lines] = await Promise.all([
+    tx.restaurantConfig.findUnique({ where: { restaurantId }, select: { blockOnInsufficientStock: true } }),
+    resolveInventoryLines(tx, pending, restaurantId, { batchRecipes: true }),
+  ]);
   let packagingCounts, packagingIngredients;
   if (pending.length === order.items.length && order.packagingPlan && usesPackaging(order.orderType)) {
     const { describePlan } = require('../lib/order-packaging-plan');
@@ -581,7 +646,7 @@ async function consumePaidOrder(tx, orderId, restaurantId, options = {}) {
     }
   }
   await applyInventory(tx, pending, orderId, restaurantId, order.locationId, order.orderType,
-    { ...options, lines, packagingCounts, packagingIngredients });
+    { ...options, cfg, lines, packagingCounts, packagingIngredients });
 }
 
 // Consumo de inventario en lote para múltiples pedidos pagados dentro de una

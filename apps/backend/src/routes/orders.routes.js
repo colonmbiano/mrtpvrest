@@ -2017,8 +2017,10 @@ router.put('/:id/confirm-cash', authenticate, requireTenantAccess, async (req, r
       } catch (err) { console.error('Drawer kick no disponible:', err.message); }
     }
 
-    // Si era dine-in, dejar la mesa limpia y disponible.
-    await releaseTableIfDineIn(order.id);
+    // Si era dine-in con mesa asignada, dejar la mesa limpia y disponible.
+    if (order.orderType === 'DINE_IN' && order.tableId) {
+      await releaseTableIfDineIn(order.id);
+    }
 
     // Avisar a la caja que el efectivo se confirmó (push nativo en el TPV).
     // El cobro en efectivo no pasaba por ningún emit, así que era la única
@@ -2291,12 +2293,18 @@ router.put('/:id/payment', authenticate, requireTenantAccess, requireRole('CASHI
 
     const order = await prisma.$transaction(async (tx) => {
       // Atribuir el cobro al turno abierto AHORA, no al de creación (ver
-      // openShiftIdForCobro). Se resuelve dentro de la $transaction del cobro.
-      const target = await tx.order.findFirst({
-        where: { id: req.params.id, restaurantId },
-        select: { id: true, locationId: true, source: true, status: true, paymentStatus: true,
-          deliveryDriverId: true, orderType: true, total: true, paymentMethod: true },
-      });
+      // openShiftIdForCobro). Si ya conocemos locationId desde existingOrder,
+      // resolvemos target y turno abierto en paralelo (ahorra 1 roundtrip).
+      const prefetchedLocationId = existingOrder?.locationId || null;
+      const canPrefetchShift = Boolean(prefetchedLocationId && tx.cashShift && typeof tx.cashShift.findFirst === 'function');
+      const [target, prefetchedShiftId] = await Promise.all([
+        tx.order.findFirst({
+          where: { id: req.params.id, restaurantId },
+          select: { id: true, locationId: true, source: true, status: true, paymentStatus: true,
+            deliveryDriverId: true, orderType: true, total: true, paymentMethod: true },
+        }),
+        canPrefetchShift ? openShiftIdForCobro(tx, prefetchedLocationId) : Promise.resolve(null),
+      ]);
       // Marketplace: no se cobra en caja si aún no se acepta o si ya se pagó en línea.
       const chargeLocked = marketplaceChargeBlock(target);
       if (chargeLocked) throw Object.assign(new Error(chargeLocked.body.error), { marketplaceBlock: chargeLocked });
@@ -2320,7 +2328,12 @@ router.put('/:id/payment', authenticate, requireTenantAccess, requireRole('CASHI
         throw cashConflict('El pedido ya se liquidó en efectivo en un corte anterior.');
       }
       const paidAt = previous?.at || now;
-      const cobroShiftId = previous?.shiftId || (target ? await openShiftIdForCobro(tx, target.locationId) : null);
+      const cobroShiftId = previous?.shiftId
+        || (target
+          ? (canPrefetchShift && target.locationId && target.locationId === prefetchedLocationId
+            ? prefetchedShiftId
+            : await openShiftIdForCobro(tx, target.locationId))
+          : null);
       let resolvedMethod;
       let cashCollected;
       if (tenderResult) {
@@ -2366,12 +2379,22 @@ router.put('/:id/payment', authenticate, requireTenantAccess, requireRole('CASHI
           // Datos del cliente editados sobre la cuenta (ver detailData arriba).
           ...detailData,
         },
+        include: { items: true },
       });
-      await consumePaidOrder(tx, paid.id, restaurantId);
+      await consumePaidOrder(tx, paid.id, restaurantId, {
+        alreadyLocked: true,
+        ...(Array.isArray(paid?.items) ? { order: paid } : {}),
+      });
+      if (paid && Object.prototype.hasOwnProperty.call(paid, 'items')) {
+        const { items: _items, ...paidOrder } = paid;
+        return paidOrder;
+      }
       return paid;
     }, { timeout: 30000 });
 
-    await releaseTableIfDineIn(order.id);
+    if (order.orderType === 'DINE_IN' && order.tableId) {
+      await releaseTableIfDineIn(order.id);
+    }
 
     const io = req.app.get('io');
     if (io) {

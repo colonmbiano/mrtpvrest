@@ -162,4 +162,43 @@ describe('consumePaidOrders — consumo batcheado multi-orden (corte de repartid
     expect(tx.orderItem.updateMany).toHaveBeenCalledTimes(1);
     expect(tx.orderItem.updateMany.mock.calls[0][0].where.id.in).toEqual(['oi1', 'oi2']);
   });
+
+  it('usa SQL batcheado con unnest cuando $queryRawUnsafe/$executeRawUnsafe están disponibles y evita re-leer orden pre-cargada', async () => {
+    const tx = makeTx();
+    tx.$queryRawUnsafe = jest.fn().mockResolvedValue([{ id: 'ING1' }, { id: 'ING2' }]);
+    tx.$executeRawUnsafe = jest.fn().mockResolvedValue(2);
+    const preloadedOrder = {
+      id: 'ord1', paymentStatus: 'PAID', status: 'DELIVERED', orderType: 'TAKEOUT',
+      locationId: 'locX', packagingPlan: null, items: ITEMS,
+    };
+
+    await consumePaidOrder(tx, 'ord1', 'r1', { alreadyLocked: true, order: preloadedOrder });
+
+    expect(tx.order.updateMany).not.toHaveBeenCalled();
+    expect(tx.order.findFirst).not.toHaveBeenCalled();
+    expect(tx.ingredient.updateMany).not.toHaveBeenCalled();
+    expect(tx.$queryRawUnsafe).toHaveBeenCalledTimes(1);
+    expect(tx.$queryRawUnsafe.mock.calls[0][1]).toEqual(['ING1', 'ING2']);
+    expect(tx.$queryRawUnsafe.mock.calls[0][2]).toEqual([300, 100]);
+    expect(tx.$queryRawUnsafe.mock.calls[0][3]).toBe('r1');
+    expect(tx.$queryRawUnsafe.mock.calls[0][4]).toBe(false);
+    expect(tx.orderItem.updateMany).not.toHaveBeenCalled();
+    expect(tx.$executeRawUnsafe).toHaveBeenCalledTimes(1);
+    expect(tx.$executeRawUnsafe.mock.calls[0][1]).toEqual(['oiA', 'oiB']);
+    expect(tx.$executeRawUnsafe.mock.calls[0][2]).toEqual([60, 50]);
+    expect(tx.stockMovement.createMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('lanza 409 con el insumo faltante si el UPDATE SQL batcheado no actualiza todos los insumos', async () => {
+    const tx = makeTx();
+    tx.restaurantConfig.findUnique.mockResolvedValue({ blockOnInsufficientStock: true });
+    tx.$queryRawUnsafe = jest.fn().mockResolvedValue([{ id: 'ING1' }]); // faltó ING2
+    tx.$executeRawUnsafe = jest.fn().mockResolvedValue(2);
+
+    await expect(consumePaidOrder(tx, 'ord1', 'r1')).rejects.toMatchObject({
+      status: 409,
+      message: 'Sin stock suficiente de Queso',
+    });
+    expect(tx.stockMovement.createMany).not.toHaveBeenCalled();
+  });
 });
