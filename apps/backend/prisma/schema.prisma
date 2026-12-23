@@ -399,6 +399,9 @@ model Restaurant {
   retailPriceListItems RetailPriceListItem[]
   retailFitments       RetailFitment[]
   retailCrossRefs      RetailCrossRef[]
+  retailCustomers      RetailCustomer[]
+  retailCreditEntries  RetailCreditEntry[]
+  retailSaleReturns    RetailSaleReturn[]
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1553,6 +1556,11 @@ model RestaurantConfig {
   // revierte el cierre.
   cashCutEmailEnabled Boolean @default(false)
   cashCutEmails       String?
+
+  // Ajustes de la caja de tienda (MRTPV Retail): corte ciego, bloqueo por
+  // inactividad, turno obligatorio, tasa de IVA informativa y formas de pago
+  // visibles. JSON validado con zod en PUT /api/retail/v1/config/store.
+  retailSettings Json?
 
   updatedAt DateTime @updatedAt
 
@@ -4037,6 +4045,7 @@ enum RetailPaymentMethod {
   CARD_PRESENT
   TRANSFER
   COURTESY
+  CREDIT
 }
 
 enum RetailTransferStatus {
@@ -4210,6 +4219,26 @@ model RetailSale {
   customerPhone String?
   notes         String?
   createdById   String?
+  /// Nombre de quien cobró, para reimprimir el ticket tal como salió.
+  createdByName String?
+
+  /// Cliente registrado (crédito, factura). customerName/Phone siguen siendo la
+  /// foto del momento de la venta.
+  customerId String?
+  customer   RetailCustomer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+
+  /// Efectivo entregado y cambio, para poder reimprimir el ticket.
+  cashReceived Decimal? @db.Decimal(12, 2)
+  cashChange   Decimal? @db.Decimal(12, 2)
+
+  /// Suma ya devuelta. Lo que vale la venta hoy es total - returnedTotal.
+  returnedTotal Decimal @default(0) @db.Decimal(12, 2)
+
+  /// Solicitud de factura: null | REQUESTED | ISSUED. invoiceData guarda los
+  /// datos fiscales del receptor como se capturaron.
+  invoiceStatus String?
+  invoiceData   Json?
+  invoiceUuid   String?
   syncedAt      DateTime?
 
   /// Lista de precios con la que se cobró. Se guarda para poder explicar DESPUÉS
@@ -4221,6 +4250,8 @@ model RetailSale {
 
   lines    RetailSaleLine[]
   payments RetailPayment[]
+  returns  RetailSaleReturn[]
+  creditEntries RetailCreditEntry[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -4230,6 +4261,7 @@ model RetailSale {
   @@index([restaurantId, createdAt])
   @@index([locationId, createdAt])
   @@index([shiftId])
+  @@index([customerId])
   @@map("retail_sales")
 }
 
@@ -4248,6 +4280,8 @@ model RetailSaleLine {
   discount      Decimal @default(0) @db.Decimal(12, 2)
   subtotal      Decimal @db.Decimal(12, 2)
   costSnapshot  Decimal @default(0) @db.Decimal(14, 4)
+  /// Cantidad ya devuelta (en la unidad base). Nunca pasa de quantity.
+  returnedQty   Decimal @default(0) @db.Decimal(12, 3)
 
   @@index([saleId])
   @@index([skuId])
@@ -4262,10 +4296,16 @@ model RetailPayment {
   method RetailPaymentMethod
   amount Decimal @db.Decimal(12, 2)
   reference String?
+  /// Turno de caja en el que el dinero ENTRÓ o SALIÓ. En una devolución puede
+  /// ser distinto del turno de la venta. null = registro anterior a esta
+  /// columna: vale el turno de la venta.
+  shiftId String?
+  shift   RetailCashShift? @relation(fields: [shiftId], references: [id], onDelete: SetNull)
 
   createdAt DateTime @default(now())
 
   @@index([saleId])
+  @@index([shiftId])
   @@map("retail_payments")
 }
 
@@ -4407,10 +4447,19 @@ model RetailCashShift {
   totalCashIn        Decimal @default(0) @db.Decimal(12, 2)
   totalCashOut       Decimal @default(0) @db.Decimal(12, 2)
   salesCount         Int     @default(0)
+  /// Vendido a crédito (no entra al cajón) y abonos cobrados en el turno.
+  totalCreditSales    Decimal @default(0) @db.Decimal(12, 2)
+  totalCreditPaid     Decimal @default(0) @db.Decimal(12, 2)
+  totalCreditPaidCash Decimal @default(0) @db.Decimal(12, 2)
+  /// Efectivo devuelto en este turno por ventas de OTRO turno.
+  totalCashRefunds    Decimal @default(0) @db.Decimal(12, 2)
   notes              String?
 
   sales     RetailSale[]
   movements RetailCashMovement[]
+  payments  RetailPayment[]
+  returns   RetailSaleReturn[]
+  creditEntries RetailCreditEntry[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -4435,6 +4484,111 @@ model RetailCashMovement {
 
   @@index([shiftId])
   @@map("retail_cash_movements")
+}
+
+/// Devolución (total o parcial) o cancelación de una venta. Una fila por
+/// evento: guarda qué regresó, cuánto se reembolsó y por qué método.
+model RetailSaleReturn {
+  id           String     @id @default(cuid())
+  restaurantId String
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  locationId   String
+  saleId       String
+  sale         RetailSale @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  /// Turno del que salió el dinero.
+  shiftId      String?
+  shift        RetailCashShift? @relation(fields: [shiftId], references: [id], onDelete: SetNull)
+
+  /// Llave de idempotencia de la caja: dos toques no devuelven dos veces.
+  clientReturnId String?
+  kind           String  @default("RETURN") // "RETURN" | "CANCEL"
+  total          Decimal @db.Decimal(12, 2)
+  /// [{ lineId, skuId, skuCode, productName, quantity, amount }]
+  lines          Json
+  /// [{ method, amount }]
+  refunds        Json
+  /// false = mercancía dañada: no regresa a la existencia vendible.
+  restocked      Boolean @default(true)
+  notes          String?
+  createdById    String?
+  createdByName  String?
+
+  createdAt DateTime @default(now())
+
+  @@unique([restaurantId, clientReturnId])
+  @@index([saleId])
+  @@index([shiftId])
+  @@map("retail_sale_returns")
+}
+
+/// Cliente de mostrador con datos fiscales y línea de crédito. Es distinto de
+/// Customer (domicilio del restaurante), que exige teléfono y no maneja saldo.
+model RetailCustomer {
+  id           String     @id @default(cuid())
+  restaurantId String
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+
+  name  String
+  phone String?
+  email String?
+  notes String?
+
+  /// Datos para facturar (CFDI 4.0).
+  rfc        String?
+  legalName  String?
+  taxRegime  String?
+  postalCode String?
+  cfdiUse    String?
+
+  /// Lista de precios con la que se le cobra por omisión.
+  priceListId String?
+  /// 0 = sin crédito. Solo un administrador lo cambia.
+  creditLimit Decimal @default(0) @db.Decimal(12, 2)
+  /// Lo que debe hoy. Negativo = saldo a favor.
+  balance     Decimal @default(0) @db.Decimal(12, 2)
+  isActive    Boolean @default(true)
+
+  sales   RetailSale[]
+  entries RetailCreditEntry[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([restaurantId, phone])
+  @@index([restaurantId, name])
+  @@map("retail_customers")
+}
+
+/// Estado de cuenta del cliente. amount siempre positivo; type dice si suma
+/// (CHARGE) o resta (PAYMENT, REFUND) del saldo.
+model RetailCreditEntry {
+  id           String         @id @default(cuid())
+  restaurantId String
+  restaurant   Restaurant     @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  customerId   String
+  customer     RetailCustomer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  locationId   String?
+  saleId       String?
+  sale         RetailSale?    @relation(fields: [saleId], references: [id], onDelete: SetNull)
+  shiftId      String?
+  shift        RetailCashShift? @relation(fields: [shiftId], references: [id], onDelete: SetNull)
+
+  type          String // "CHARGE" | "PAYMENT" | "REFUND"
+  method        RetailPaymentMethod?
+  amount        Decimal @db.Decimal(12, 2)
+  balanceAfter  Decimal @db.Decimal(12, 2)
+  clientEntryId String?
+  reference     String?
+  notes         String?
+  createdById   String?
+  createdByName String?
+
+  createdAt DateTime @default(now())
+
+  @@unique([restaurantId, clientEntryId])
+  @@index([customerId, createdAt])
+  @@index([shiftId])
+  @@map("retail_credit_entries")
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

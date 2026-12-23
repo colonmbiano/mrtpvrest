@@ -4,6 +4,12 @@ const { prisma } = require('@mrtpvrest/database');
 const { localDayRange } = require('../utils/dayRange');
 const { authenticate, requireTenantAccess, requireRole, userHasPermission, hasValidOverride } = require('../middleware/auth.middleware');
 const { sendCashCutEmail } = require('../lib/cash-cut-mailer');
+const {
+  resolveShift, boundSoldAt, computeShiftTotals, shiftSnapshot, refreshClosedShift,
+} = require('../lib/retail-shift');
+const { chargeCredit } = require('../lib/retail-credit');
+const { reverseSale } = require('../lib/retail-returns');
+const { readSettings, settingsSchema } = require('../lib/retail-settings');
 
 const router = express.Router();
 
@@ -11,6 +17,34 @@ const RETAIL_ROLES = ['CASHIER', 'ADMIN', 'MANAGER', 'OWNER', 'SUPER_ADMIN'];
 const ADMIN_ROLES = ['ADMIN', 'MANAGER', 'OWNER', 'SUPER_ADMIN'];
 
 router.use(authenticate, requireTenantAccess, requireRole(...RETAIL_ROLES));
+
+const isAdmin = (req) => ADMIN_ROLES.includes(req.user?.role);
+
+// Correcciones de una venta ya cobrada (cancelar, devolver, registrar a la
+// fuerza una venta sin conexión): administrador, cajero con el permiso
+// "cancelar", o PIN de supervisor.
+const canCorrectSales = (req) =>
+  isAdmin(req) || userHasPermission(req, 'cancel_items') || hasValidOverride(req, 'cancel_items');
+
+function requireCorrection(req, res, next) {
+  if (canCorrectSales(req)) return next();
+  return res.status(403).json({
+    error: 'Hace falta la autorización de un supervisor',
+    code: 'PERMISSION_REQUIRED',
+    requiredPermission: 'cancel_items',
+  });
+}
+
+// El costo es del dueño: un cajero no lo ve ni en el catálogo ni en las ventas.
+const withoutCost = (req, sku) => {
+  if (isAdmin(req)) return sku;
+  const { cost, avgCost, lastCost, ...rest } = sku;
+  return rest;
+};
+const publicSale = (req, sale) => {
+  if (isAdmin(req) || !sale?.lines) return sale;
+  return { ...sale, lines: sale.lines.map(({ costSnapshot, ...l }) => l) };
+};
 
 function restaurantIdFrom(req) {
   return req.restaurantId || req.user?.restaurantId;
@@ -104,51 +138,6 @@ async function nextRetailFolio(tx, restaurantId) {
   }
 }
 
-// Caja ABIERTA de la sucursal (una a la vez). Las ventas se enlazan a ella para
-// que el corte cuadre. Best-effort: si no hay caja abierta, la venta igual se
-// registra con shiftId null (retail puede vender sin turno formal).
-async function findOpenShiftId(client, restaurantId, locationId) {
-  const shift = await client.retailCashShift.findFirst({
-    where: { restaurantId, locationId, status: 'OPEN' },
-    select: { id: true },
-  });
-  return shift?.id || null;
-}
-
-// Totales EN VIVO de una caja (mismo cálculo que el cierre, sin mutar): ventas
-// COMPLETED ligadas al turno por método + movimientos de efectivo + esperado.
-// Fuente única compartida por el cierre y por GET /shifts/:id/summary.
-async function computeShiftTotals(client, shiftId, openingFloat) {
-  const payments = await client.retailPayment.findMany({
-    where: { sale: { shiftId, status: 'COMPLETED' } },
-    select: { method: true, amount: true },
-  });
-  const byMethod = payments.reduce((acc, p) => {
-    const amt = Number(p.amount);
-    if (p.method === 'CASH') acc.cash += amt;
-    else if (p.method === 'CARD_PRESENT') acc.card += amt;
-    else if (p.method === 'TRANSFER') acc.transfer += amt;
-    return acc;
-  }, { cash: 0, card: 0, transfer: 0 });
-  const salesCount = await client.retailSale.count({ where: { shiftId, status: 'COMPLETED' } });
-  const movements = await client.retailCashMovement.findMany({
-    where: { shiftId },
-    select: { type: true, amount: true },
-  });
-  const cashIn = movements.filter((m) => m.type === 'CASH_IN').reduce((s, m) => s + Number(m.amount), 0);
-  const cashOut = movements.filter((m) => m.type === 'CASH_OUT' || m.type === 'EXPENSE').reduce((s, m) => s + Number(m.amount), 0);
-  const expectedCash = Number((Number(openingFloat) + byMethod.cash + cashIn - cashOut).toFixed(2));
-  return {
-    totalCashSales: Number(byMethod.cash.toFixed(2)),
-    totalCardSales: Number(byMethod.card.toFixed(2)),
-    totalTransferSales: Number(byMethod.transfer.toFixed(2)),
-    totalCashIn: Number(cashIn.toFixed(2)),
-    totalCashOut: Number(cashOut.toFixed(2)),
-    salesCount,
-    expectedCash,
-  };
-}
-
 const productSchema = z.object({
   name: z.string().min(1),
   description: z.string().optional(),
@@ -208,6 +197,16 @@ const saleSchema = z.object({
   }).optional(),
   customerName: z.string().optional(),
   customerPhone: z.string().optional(),
+  // Cliente registrado. Obligatorio cuando algún pago es a crédito.
+  customerId: z.string().optional(),
+  // Efectivo entregado por el cliente (solo para reimprimir recibido/cambio).
+  cashReceived: z.number().nonnegative().optional(),
+  // Hora real de una venta cobrada SIN conexión y enviada después.
+  soldAt: z.string().datetime().optional(),
+  // Registrar tal como se cobró una venta sin conexión que ya no cuadra (cambió
+  // el precio, no hay existencia, se dio de baja el producto). La mercancía y el
+  // dinero ya se movieron: exige autorización de supervisor.
+  forceOffline: z.boolean().optional(),
   notes: z.string().optional(),
   isDelivery: z.boolean().optional(),
   deliveryFee: z.number().nonnegative().optional(),
@@ -226,7 +225,7 @@ const saleSchema = z.object({
     discount: z.number().nonnegative().optional(),
   })).min(1),
   payments: z.array(z.object({
-    method: z.enum(['CASH', 'CARD_PRESENT', 'TRANSFER', 'COURTESY']),
+    method: z.enum(['CASH', 'CARD_PRESENT', 'TRANSFER', 'COURTESY', 'CREDIT']),
     amount: z.number().nonnegative(),
     reference: z.string().optional(),
   })).min(1),
@@ -253,11 +252,20 @@ async function createRetailSale(input, req) {
     where: { restaurantId, clientSaleId: body.clientSaleId },
     include: { lines: true, payments: true },
   });
-  if (existing) return { sale: existing, idempotent: true };
+  if (existing) return { sale: publicSale(req, existing), idempotent: true };
+
+  const soldAt = boundSoldAt(body.soldAt);
+  const force = Boolean(body.forceOffline && body.soldAt);
+  if (force && !canCorrectSales(req)) {
+    const err = new Error('Hace falta la autorización de un supervisor');
+    err.status = 403;
+    err.code = 'PERMISSION_REQUIRED';
+    throw err;
+  }
 
   const skuIds = [...new Set(body.lines.map((line) => line.skuId))];
   const skus = await prisma.retailSku.findMany({
-    where: { restaurantId, id: { in: skuIds }, isActive: true },
+    where: { restaurantId, id: { in: skuIds }, ...(force ? {} : { isActive: true }) },
     include: { product: true },
   });
   if (skus.length !== skuIds.length) {
@@ -312,10 +320,15 @@ async function createRetailSale(input, req) {
     // Ordenados por minQty asc ⇒ el último aplicable es el de mayor mínimo.
     return Math.min(base, Number(applicable[applicable.length - 1].price));
   };
+  // Única excepción a "el precio lo pone el servidor": una venta sin conexión ya
+  // cobrada que un supervisor manda registrar tal cual.
+  const linePriceFor = (line, sku) => (
+    force && line.unitPrice != null ? line.unitPrice : priceFor(sku, line.quantity)
+  );
 
   const totals = body.lines.reduce((acc, line) => {
     const sku = skuMap.get(line.skuId);
-    const price = priceFor(sku, line.quantity);
+    const price = linePriceFor(line, sku);
     const gross = line.quantity * price;
     const discount = Math.min(Math.max(toNumber(line.discount), 0), gross);
     return {
@@ -355,7 +368,30 @@ async function createRetailSale(input, req) {
 
   // Sobreventa (stock negativo) solo para administradores; un cajero NO puede
   // saltarse el control de stock pasando allowNegativeStock.
-  const allowNeg = Boolean(body.allowNegativeStock) && ADMIN_ROLES.includes(req.user?.role);
+  const allowNeg = force || (Boolean(body.allowNegativeStock) && isAdmin(req));
+
+  const creditAmount = Number(body.payments
+    .filter((p) => p.method === 'CREDIT')
+    .reduce((sum, p) => sum + p.amount, 0).toFixed(2));
+  if (creditAmount > 0 && !body.customerId) {
+    const err = new Error('Elige al cliente que se lleva la venta a crédito');
+    err.status = 400;
+    throw err;
+  }
+  let customer = null;
+  if (body.customerId) {
+    customer = await prisma.retailCustomer.findFirst({
+      where: { id: body.customerId, restaurantId },
+      select: { id: true, name: true, phone: true },
+    });
+    if (!customer) {
+      const err = new Error('Cliente no encontrado');
+      err.status = 404;
+      throw err;
+    }
+  }
+  const cashAmount = body.payments.filter((p) => p.method === 'CASH').reduce((sum, p) => sum + p.amount, 0);
+  const cashReceived = cashAmount > 0 && body.cashReceived >= cashAmount ? body.cashReceived : null;
 
   const paid = body.payments.reduce((sum, p) => sum + toNumber(p.amount), 0);
   if (Math.abs(paid - total) > 0.01) {
@@ -368,7 +404,10 @@ async function createRetailSale(input, req) {
     return await prisma.$transaction(async (tx) => {
     const device = await getOrCreateDevice(tx, restaurantId, locationId, body.device);
     const folio = `R-${await nextRetailFolio(tx, restaurantId)}`;
-    const shiftId = await findOpenShiftId(tx, restaurantId, locationId);
+    // Venta sin conexión: entra al turno que estaba abierto cuando se cobró, no
+    // al que esté abierto cuando por fin llega.
+    const shift = await resolveShift(tx, restaurantId, locationId, soldAt);
+    const shiftId = shift?.id || null;
 
     const sale = await tx.retailSale.create({
       data: {
@@ -382,24 +421,29 @@ async function createRetailSale(input, req) {
         discount: saleDiscount,
         tax,
         total,
-        customerName: body.customerName || null,
-        customerPhone: body.customerPhone || null,
+        customerId: customer?.id || null,
+        customerName: body.customerName || customer?.name || null,
+        customerPhone: body.customerPhone || customer?.phone || null,
+        cashReceived,
+        cashChange: cashReceived == null ? null : Number((cashReceived - cashAmount).toFixed(2)),
         notes: combinedNotes,
         // Solo si la lista trajo precios de ESTE tenant: guardar un id ajeno
         // dejaría el ticket citando una lista que no explica su total (y la FK
         // lo rechazaría). listItems ya se filtró por restaurantId.
         priceListId: listItems.length ? body.priceListId : null,
         createdById: req.user?.id || null,
+        createdByName: req.user?.name || null,
         syncedAt: new Date(),
+        ...(soldAt ? { createdAt: soldAt } : {}),
       },
     });
 
     for (const line of body.lines) {
       const sku = skuMap.get(line.skuId);
       const quantity = assertPositiveQty(line.quantity, 'quantity');
-      // Mismo priceFor que el subtotal de arriba: si divergieran, el total de la
+      // Mismo linePriceFor que el subtotal de arriba: si divergieran, el total de la
       // venta no cuadraría contra la suma de sus líneas.
-      const unitPrice = priceFor(sku, quantity);
+      const unitPrice = linePriceFor(line, sku);
       const lineDiscount = Math.min(Math.max(toNumber(line.discount), 0), quantity * unitPrice);
       const subtotal = Number((quantity * unitPrice - lineDiscount).toFixed(2));
       const costSnapshot = Number((quantity * Number(sku.cost || 0)).toFixed(4));
@@ -470,15 +514,34 @@ async function createRetailSale(input, req) {
         method: payment.method,
         amount: payment.amount,
         reference: payment.reference || null,
+        shiftId,
       })),
     });
+
+    if (creditAmount > 0) {
+      await chargeCredit(tx, {
+        restaurantId,
+        customerId: customer.id,
+        amount: creditAmount,
+        saleId: sale.id,
+        shiftId,
+        locationId,
+        notes: `Venta ${folio}`,
+        createdById: req.user?.id || null,
+        createdByName: req.user?.name || null,
+      });
+    }
+
+    if (shift?.status === 'CLOSED') {
+      await refreshClosedShift(tx, shift.id, `${folio}: venta sin conexión registrada después del corte`);
+    }
 
     const fullSale = await tx.retailSale.findUnique({
       where: { id: sale.id },
       include: { lines: true, payments: true },
     });
-    return { sale: fullSale, idempotent: false };
-    });
+    return { sale: publicSale(req, fullSale), idempotent: false };
+    }, { timeout: 30000, maxWait: 10000 });
   } catch (e) {
     // Carrera concurrente (multi-tap / reintento del outbox): el UNIQUE
     // (restaurantId, clientSaleId) gana y el segundo intento revienta con P2002.
@@ -489,111 +552,41 @@ async function createRetailSale(input, req) {
         where: { restaurantId, clientSaleId: body.clientSaleId },
         include: { lines: true, payments: true },
       });
-      if (dup) return { sale: dup, idempotent: true };
+      if (dup) return { sale: publicSale(req, dup), idempotent: true };
     }
     throw e;
   }
 }
 
-async function reverseRetailSale(saleId, req, action) {
+const returnSchema = z.object({
+  // Sin lines = todo lo que falta por devolver.
+  lines: z.array(z.object({ lineId: z.string().min(1), quantity: z.number().positive() })).min(1).optional(),
+  notes: z.string().max(500).optional(),
+  restock: z.boolean().optional(),
+  clientReturnId: z.string().min(6).max(100).optional(),
+});
+
+async function reverseRetailSale(req, action) {
   const restaurantId = restaurantIdFrom(req);
   if (!restaurantId) {
     const err = new Error('Restaurante no identificado');
     err.status = 400;
     throw err;
   }
-
-  const nextStatus = action === 'cancel' ? 'CANCELLED' : 'RETURNED';
-  const refType = action === 'cancel' ? 'retailSaleCancel' : 'retailSaleReturn';
-  const movementReason = action === 'cancel' ? 'CANCEL' : 'RETURN';
-  const actionLabel = action === 'cancel' ? 'Cancelacion' : 'Devolucion';
-  const notes = String(req.body?.notes || '').trim();
-
-  const sale = await prisma.retailSale.findFirst({
-    where: { id: saleId, restaurantId },
-    include: { lines: { include: { sku: true } }, payments: true },
+  const body = returnSchema.parse(req.body || {});
+  const result = await reverseSale(prisma, {
+    restaurantId,
+    saleId: req.params.saleId,
+    action,
+    lines: body.lines || null,
+    notes: (body.notes || '').trim(),
+    restock: body.restock !== false,
+    clientReturnId: body.clientReturnId || null,
+    actor: { id: req.user?.id, name: req.user?.name },
+    // Un cajero solo corrige ventas de su propia sucursal.
+    onlyLocationId: isAdmin(req) ? null : (req.user?.locationId || null),
   });
-  if (!sale) {
-    const err = new Error('Venta retail no encontrada');
-    err.status = 404;
-    throw err;
-  }
-  if (sale.status !== 'COMPLETED') {
-    const err = new Error(`La venta ${sale.folio} ya fue revertida o no esta completada`);
-    err.status = 409;
-    throw err;
-  }
-
-  return prisma.$transaction(async (tx) => {
-    // Transición atómica COMPLETED → nextStatus ANTES de reponer/reembolsar: solo
-    // el primer reverso gana. Un segundo (doble clic / reintento concurrente) ve
-    // count 0 → 409, evitando doble reposición de stock y doble asiento negativo.
-    const flip = await tx.retailSale.updateMany({
-      where: { id: sale.id, status: 'COMPLETED' },
-      data: {
-        status: nextStatus,
-        notes: [sale.notes, notes ? `${actionLabel}: ${notes}` : actionLabel].filter(Boolean).join('\n'),
-      },
-    });
-    if (flip.count === 0) {
-      const err = new Error(`La venta ${sale.folio} ya fue revertida`);
-      err.status = 409;
-      throw err;
-    }
-
-    for (const line of sale.lines) {
-      const balance = await tx.retailStockByLocation.upsert({
-        where: { locationId_skuId: { locationId: sale.locationId, skuId: line.skuId } },
-        create: { restaurantId, locationId: sale.locationId, skuId: line.skuId, qty: 0, minQty: 0 },
-        update: {},
-        select: { id: true },
-      });
-      const updated = await tx.retailStockByLocation.update({
-        where: { id: balance.id },
-        data: { qty: { increment: Number(line.quantity) } },
-        select: { qty: true },
-      });
-
-      await tx.retailStockMovement.create({
-        data: {
-          restaurantId,
-          locationId: sale.locationId,
-          skuId: line.skuId,
-          delta: Number(line.quantity),
-          reason: movementReason,
-          refType,
-          refId: sale.id,
-          balanceAfter: Number(updated.qty),
-          unitCostAtMove: Number(line.sku?.cost || line.costSnapshot || 0),
-          createdById: req.user?.id || null,
-          notes: `${actionLabel} retail ${sale.folio}${notes ? `: ${notes}` : ''}`,
-        },
-      });
-    }
-
-    // Asiento de reembolso: contrapartida negativa de cada pago original para
-    // que el ledger de RetailPayment de la venta neteé a 0 tras un reverso total.
-    // Deja rastro financiero real del dinero devuelto (no solo stock + estado).
-    if (sale.payments.length) {
-      await tx.retailPayment.createMany({
-        data: sale.payments
-          .filter((p) => Number(p.amount) > 0)
-          .map((p) => ({
-            saleId: sale.id,
-            method: p.method,
-            amount: -Number(p.amount),
-            reference: `${actionLabel} ${sale.folio}`,
-          })),
-      });
-    }
-
-    const updatedSale = await tx.retailSale.findUnique({
-      where: { id: sale.id },
-      include: { lines: true, payments: true, location: { select: { id: true, name: true } } },
-    });
-
-    return { sale: updatedSale };
-  });
+  return { ...result, sale: publicSale(req, result.sale) };
 }
 
 router.get('/catalog', async (req, res) => {
@@ -650,6 +643,7 @@ router.get('/catalog', async (req, res) => {
           deliveryMode: true,
           currency: true,
           timezone: true,
+          retailSettings: true,
         },
       }),
       locationId
@@ -703,10 +697,11 @@ router.get('/catalog', async (req, res) => {
 
     // Un tenant sin fila de config todavía opera como ropa (default del schema).
     res.json({
-      products,
+      products: isAdmin(req) ? products : products.map((p) => ({ ...p, skus: p.skus.map((k) => withoutCost(req, k)) })),
       giro: config?.retailGiro || 'ROPA',
       priceLists,
       storeInfo,
+      settings: readSettings(config?.retailSettings),
       serverTime: new Date().toISOString(),
     });
   } catch (e) {
@@ -1126,6 +1121,53 @@ router.put('/config/giro', requireRole(...ADMIN_ROLES), async (req, res) => {
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
 
+// Datos de la tienda (salen en el ticket) y ajustes de la caja. Antes la
+// pantalla de Configuración mostraba valores de muestra y "Guardar" no hacía
+// nada; esto es lo que lee y escribe de verdad.
+const storeConfigSchema = z.object({
+  locationId: z.string().optional(),
+  store: z.object({
+    businessName: z.string().trim().min(1).max(120),
+    address: z.string().trim().max(300),
+    phone: z.string().trim().max(40),
+    rfc: z.string().trim().max(13),
+    footer: z.string().trim().max(300),
+  }).partial().optional(),
+  settings: settingsSchema.partial().optional(),
+});
+
+router.put('/config/store', requireRole(...ADMIN_ROLES), async (req, res) => {
+  try {
+    const restaurantId = restaurantIdFrom(req);
+    if (!restaurantId) return res.status(400).json({ error: 'Restaurante no identificado' });
+    const data = storeConfigSchema.parse(req.body);
+    const locationId = locationIdFrom(req, data.locationId);
+    if (data.store) {
+      if (!locationId) return res.status(400).json({ error: 'Sucursal requerida' });
+      const location = await assertLocation(restaurantId, locationId);
+      await prisma.ticketConfig.upsert({
+        where: { locationId },
+        create: { locationId, ...data.store, businessName: data.store.businessName || location.name },
+        update: data.store,
+      });
+    }
+    let settings = null;
+    if (data.settings) {
+      const current = await prisma.restaurantConfig.findUnique({ where: { restaurantId }, select: { retailSettings: true } });
+      settings = { ...readSettings(current?.retailSettings), ...data.settings };
+      await prisma.restaurantConfig.upsert({
+        where: { restaurantId },
+        create: { restaurantId, retailSettings: settings },
+        update: { retailSettings: settings },
+      });
+    }
+    res.json({ ok: true, ...(settings ? { settings } : {}) });
+  } catch (e) {
+    if (e instanceof z.ZodError) return res.status(400).json({ error: 'Revisa los datos de la tienda', details: e.errors });
+    res.status(e.status || 500).json({ error: e.message });
+  }
+});
+
 // ── Listas de precio (tipo de cliente: Público / Contratista / …) ───────────
 const priceListSchema = z.object({
   name: z.string().min(1),
@@ -1464,7 +1506,7 @@ router.get('/catalog/search', async (req, res) => {
         include: { sku: { include: { product: true } } },
         take: 50,
       });
-      return res.json({ skus: refs.map((r) => r.sku) });
+      return res.json({ skus: refs.map((r) => withoutCost(req, r.sku)) });
     }
 
     if (make) {
@@ -1487,7 +1529,7 @@ router.get('/catalog/search', async (req, res) => {
         include: { product: { include: { skus: { where: { isActive: true } } } } },
         take: 50,
       });
-      return res.json({ skus: fitments.flatMap((f) => f.product.skus) });
+      return res.json({ skus: fitments.flatMap((f) => f.product.skus.map((k) => withoutCost(req, k))) });
     }
 
     return res.status(400).json({ error: 'Indica partNumber o make' });
@@ -1509,7 +1551,7 @@ router.get('/stock', async (req, res) => {
       },
       orderBy: [{ locationId: 'asc' }, { skuId: 'asc' }],
     });
-    res.json(rows);
+    res.json(isAdmin(req) ? rows : rows.map((r) => ({ ...r, sku: withoutCost(req, r.sku) })));
   } catch (e) {
     res.status(e.status || 500).json({ error: e.message });
   }
@@ -1551,7 +1593,7 @@ router.post('/sales', async (req, res) => {
     res.status(result.idempotent ? 200 : 201).json(result);
   } catch (e) {
     if (e instanceof z.ZodError) return res.status(400).json({ error: 'Payload de venta invalido', details: e.errors });
-    res.status(e.status || 500).json({ error: e.message });
+    res.status(e.status || 500).json({ error: e.message, ...(typeof e.code === 'string' && e.status ? { code: e.code } : {}) });
   }
 });
 
@@ -1583,35 +1625,100 @@ router.get('/sales', async (req, res) => {
       dayFilter = true;
     }
 
+    // Búsqueda en el servidor: un ticket de hace un mes no está en "las últimas
+    // 40", que era lo único donde se podía buscar para devolver o reimprimir.
+    const q = String(req.query.q || '').trim().slice(0, 60);
+    if (q) {
+      where.OR = [
+        { folio: { contains: q, mode: 'insensitive' } },
+        { customerName: { contains: q, mode: 'insensitive' } },
+        { customerPhone: { contains: q } },
+      ];
+    }
+    if (req.query.invoice === 'REQUESTED') where.invoiceStatus = 'REQUESTED';
+
     const sales = await prisma.retailSale.findMany({
       where,
-      include: { lines: true, payments: true, location: { select: { id: true, name: true } } },
+      include: { lines: true, payments: true, returns: true, location: { select: { id: true, name: true } } },
       orderBy: { createdAt: 'desc' },
       // Con filtro de día el universo ya está acotado a un día ⇒ tope alto para no
       // truncar el total (el bug de "solo las primeras 40" de "Ventas del día").
       // Sin filtro (p. ej. la pantalla de devoluciones) sigue el tope conservador.
       take: dayFilter ? 2000 : Math.min(Number(req.query.limit) || 80, 200),
     });
-    res.json(sales);
+    res.json(sales.map((sale) => publicSale(req, sale)));
   } catch (e) {
     res.status(e.status || 500).json({ error: e.message });
   }
 });
 
-router.post('/sales/:saleId/cancel', requireRole(...ADMIN_ROLES), async (req, res) => {
+router.post('/sales/:saleId/cancel', requireCorrection, async (req, res) => {
   try {
-    const result = await reverseRetailSale(req.params.saleId, req, 'cancel');
-    res.json(result);
+    res.json(await reverseRetailSale(req, 'cancel'));
   } catch (e) {
+    if (e instanceof z.ZodError) return res.status(400).json({ error: 'Datos de cancelación inválidos', details: e.errors });
+    res.status(e.status || 500).json({ error: e.message, ...(e.status && e.code ? { code: e.code } : {}) });
+  }
+});
+
+router.post('/sales/:saleId/return', requireCorrection, async (req, res) => {
+  try {
+    res.json(await reverseRetailSale(req, 'return'));
+  } catch (e) {
+    if (e instanceof z.ZodError) return res.status(400).json({ error: 'Datos de devolución inválidos', details: e.errors });
+    res.status(e.status || 500).json({ error: e.message, ...(e.status && e.code ? { code: e.code } : {}) });
+  }
+});
+
+// ── Factura ──────────────────────────────────────────────────────────────────
+// La caja captura los datos fiscales y la venta queda "por facturar". El timbre
+// lo hace el contador o el portal del negocio: aquí NO se emite CFDI. Cuando ya
+// existe, un administrador guarda el folio fiscal (UUID).
+const invoiceSchema = z.object({
+  rfc: z.string().trim().toUpperCase().regex(/^[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}$/, 'RFC inválido'),
+  legalName: z.string().trim().min(2).max(250),
+  taxRegime: z.string().trim().regex(/^\d{3}$/, 'Régimen fiscal inválido'),
+  postalCode: z.string().trim().regex(/^\d{5}$/, 'Código postal inválido'),
+  cfdiUse: z.string().trim().toUpperCase().regex(/^[A-Z]{1,2}\d{2}$/, 'Uso de CFDI inválido'),
+  email: z.string().trim().email('Correo inválido').optional().or(z.literal('')),
+});
+
+router.post('/sales/:saleId/invoice-request', async (req, res) => {
+  try {
+    const restaurantId = restaurantIdFrom(req);
+    if (!restaurantId) return res.status(400).json({ error: 'Restaurante no identificado' });
+    const data = invoiceSchema.parse(req.body);
+    const upd = await prisma.retailSale.updateMany({
+      where: {
+        id: req.params.saleId,
+        restaurantId,
+        status: { in: ['COMPLETED', 'PARTIAL_RETURN'] },
+        // Una factura ya emitida no se pisa con otra solicitud.
+        OR: [{ invoiceStatus: null }, { invoiceStatus: 'REQUESTED' }],
+      },
+      data: { invoiceStatus: 'REQUESTED', invoiceData: data },
+    });
+    if (upd.count === 0) return res.status(409).json({ error: 'Esta venta no se puede facturar: no existe, está devuelta o ya tiene factura' });
+    res.json({ ok: true, invoiceStatus: 'REQUESTED' });
+  } catch (e) {
+    if (e instanceof z.ZodError) return res.status(400).json({ error: e.issues?.[0]?.message || 'Datos fiscales inválidos' });
     res.status(e.status || 500).json({ error: e.message });
   }
 });
 
-router.post('/sales/:saleId/return', requireRole(...ADMIN_ROLES), async (req, res) => {
+router.put('/sales/:saleId/invoice', requireRole(...ADMIN_ROLES), async (req, res) => {
   try {
-    const result = await reverseRetailSale(req.params.saleId, req, 'return');
-    res.json(result);
+    const restaurantId = restaurantIdFrom(req);
+    if (!restaurantId) return res.status(400).json({ error: 'Restaurante no identificado' });
+    const { uuid } = z.object({ uuid: z.string().trim().uuid('El folio fiscal no es válido') }).parse(req.body);
+    const upd = await prisma.retailSale.updateMany({
+      where: { id: req.params.saleId, restaurantId, invoiceStatus: 'REQUESTED' },
+      data: { invoiceStatus: 'ISSUED', invoiceUuid: uuid.toUpperCase() },
+    });
+    if (upd.count === 0) return res.status(409).json({ error: 'La venta no tiene una factura pendiente' });
+    res.json({ ok: true, invoiceStatus: 'ISSUED' });
   } catch (e) {
+    if (e instanceof z.ZodError) return res.status(400).json({ error: e.issues?.[0]?.message || 'Folio fiscal inválido' });
     res.status(e.status || 500).json({ error: e.message });
   }
 });
@@ -1860,7 +1967,10 @@ router.get('/sync/bootstrap', async (req, res) => {
       }),
     ]);
 
-    res.json({ products, stock, employees, serverTime: new Date().toISOString() });
+    res.json({
+      products: isAdmin(req) ? products : products.map((p) => ({ ...p, skus: p.skus.map((k) => withoutCost(req, k)) })),
+      stock, employees, serverTime: new Date().toISOString(),
+    });
   } catch (e) {
     res.status(e.status || 500).json({ error: e.message });
   }
@@ -1925,7 +2035,21 @@ router.post('/sync/outbox', async (req, res) => {
   }
 });
 
+// ── Clientes, crédito y abonos ───────────────────────────────────────────────
+router.use('/customers', require('./retail-customers.routes')({ ADMIN_ROLES, restaurantIdFrom, locationIdFrom, assertLocation }));
+
 // ── Caja / turno retail ──────────────────────────────────────────────────────
+
+// Corte ciego: con cualquiera de estas cifras el cajero deduce cuánto "debe"
+// haber en el cajón, así que se ocultan todas juntas.
+function hideBlind(data) {
+  const {
+    expectedCash, difference, totalCashSales, totalCardSales, totalTransferSales, totalCourtesySales,
+    totalCreditSales, totalQrSales, totalMsiSales, totalCreditPaid, totalCreditPaidCash, totalCashRefunds,
+    totalCardRefunds, totalTransferRefunds, ...rest
+  } = data;
+  return { ...rest, blindHidden: true };
+}
 
 // Salidas y gastos sacan dinero del cajón: el motivo es obligatorio para que el
 // corte se pueda auditar. Las entradas (feria, cambio) pueden ir sin motivo.
@@ -1963,6 +2087,9 @@ router.post('/shifts/open', async (req, res) => {
       deviceId = device?.id || null;
     }
 
+    const config = await prisma.restaurantConfig.findUnique({ where: { restaurantId }, select: { retailSettings: true } });
+    const settings = readSettings(config?.retailSettings);
+
     const shift = await prisma.retailCashShift.create({
       data: {
         restaurantId,
@@ -1971,7 +2098,11 @@ router.post('/shifts/open', async (req, res) => {
         openedById: req.user?.id || null,
         openedByName: req.user?.name || null,
         openingFloat: Math.max(toNumber(req.body.openingFloat), 0),
-        blindClose: Boolean(req.body.blindClose),
+        // El corte ciego lo decide el dueño: a un cajero no se le pregunta si
+        // quiere que lo revisen a ciegas.
+        blindClose: isAdmin(req) && req.body.blindClose !== undefined
+          ? Boolean(req.body.blindClose)
+          : settings.blindClose,
       },
     });
     res.status(201).json(shift);
@@ -2028,7 +2159,8 @@ router.post('/shifts/:id/cash-movement', async (req, res) => {
 
 // Cierra la caja: calcula esperado (float + ventas efectivo + entradas - salidas)
 // vs contado y congela snapshots. Solo en la transición real OPEN → CLOSED.
-router.post('/shifts/:id/close', requireRole(...ADMIN_ROLES), async (req, res) => {
+// El cajero entrega su propia caja: puede cerrar el turno de SU sucursal.
+router.post('/shifts/:id/close', async (req, res) => {
   try {
     const restaurantId = restaurantIdFrom(req);
     if (!restaurantId) return res.status(400).json({ error: 'Restaurante no identificado' });
@@ -2037,7 +2169,8 @@ router.post('/shifts/:id/close', requireRole(...ADMIN_ROLES), async (req, res) =
 
     const result = await prisma.$transaction(async (tx) => {
       const shift = await tx.retailCashShift.findFirst({ where: { id: req.params.id, restaurantId } });
-      if (!shift) { const e = new Error('Caja no encontrada'); e.status = 404; throw e; }
+      const foreign = shift && !isAdmin(req) && req.user?.locationId && shift.locationId !== req.user.locationId;
+      if (!shift || foreign) { const e = new Error('Caja no encontrada'); e.status = 404; throw e; }
       if (shift.status !== 'OPEN') { const e = new Error('La caja ya esta cerrada'); e.status = 409; throw e; }
 
       // Mismo cálculo que el corte en vivo (fuente única). Las ventas canceladas/
@@ -2054,14 +2187,8 @@ router.post('/shifts/:id/close', requireRole(...ADMIN_ROLES), async (req, res) =
           closedAt: new Date(),
           closedById: req.user?.id || null,
           countedCash,
-          expectedCash: t.expectedCash,
           difference,
-          totalCashSales: t.totalCashSales,
-          totalCardSales: t.totalCardSales,
-          totalTransferSales: t.totalTransferSales,
-          totalCashIn: t.totalCashIn,
-          totalCashOut: t.totalCashOut,
-          salesCount: t.salesCount,
+          ...shiftSnapshot(t),
           notes: [shift.notes, closeNotes].filter(Boolean).join('\n') || null,
         },
       });
@@ -2087,10 +2214,13 @@ router.post('/shifts/:id/close', requireRole(...ADMIN_ROLES), async (req, res) =
         totalTransfer: result.totalTransferSales,
         totalCourtesy: 0,
         totalSales:
-          Number(result.totalCashSales) + Number(result.totalCardSales) + Number(result.totalTransferSales),
+          Number(result.totalCashSales) + Number(result.totalCardSales) + Number(result.totalTransferSales)
+          + Number(result.totalCreditSales),
         openingFloat: result.openingFloat,
-        totalCashIn: result.totalCashIn,
-        totalExpenses: result.totalCashOut,
+        // Los abonos en efectivo son entrada de caja; lo devuelto de ventas
+        // anteriores, salida. Así el correo cuadra con el esperado.
+        totalCashIn: Number(result.totalCashIn) + Number(result.totalCreditPaidCash),
+        totalExpenses: Number(result.totalCashOut) + Number(result.totalCashRefunds),
         expectedCash: result.expectedCash,
         closingFloat: result.countedCash,
         variance: result.difference == null ? null : Number(result.difference),
@@ -2100,10 +2230,7 @@ router.post('/shifts/:id/close', requireRole(...ADMIN_ROLES), async (req, res) =
 
     // Corte ciego: el cajero no ve esperado/diferencia al cerrar; el supervisor
     // los consulta con GET /shifts/:id.
-    if (result.blindClose) {
-      const { expectedCash, difference, totalCashSales, totalCardSales, totalTransferSales, ...rest } = result;
-      return res.json({ shift: { ...rest, blindHidden: true } });
-    }
+    if (result.blindClose && !isAdmin(req)) return res.json({ shift: hideBlind(result) });
     res.json({ shift: result });
   } catch (e) {
     res.status(e.status || 500).json({ error: e.message });
@@ -2124,7 +2251,7 @@ router.get('/shifts', async (req, res) => {
       orderBy: { openedAt: 'desc' },
       take: Math.min(Number(req.query.limit) || 50, 200),
     });
-    res.json(shifts);
+    res.json(shifts.map((s) => (s.blindClose && !isAdmin(req) ? hideBlind(s) : s)));
   } catch (e) {
     res.status(e.status || 500).json({ error: e.message });
   }
@@ -2145,11 +2272,7 @@ router.get('/shifts/:id', async (req, res) => {
     if (!shift) return res.status(404).json({ error: 'Caja no encontrada' });
     // Corte ciego: el cajero NO ve esperado/diferencia/ventas; solo un admin. Cierra
     // la fuga por la que un CASHIER leía aquí lo que el cierre ciego le ocultaba.
-    const isAdmin = ADMIN_ROLES.includes(req.user?.role);
-    if (shift.blindClose && !isAdmin) {
-      const { expectedCash, difference, totalCashSales, totalCardSales, totalTransferSales, ...rest } = shift;
-      return res.json({ ...rest, blindHidden: true });
-    }
+    if (shift.blindClose && !isAdmin(req)) return res.json(hideBlind(shift));
     res.json(shift);
   } catch (e) {
     res.status(e.status || 500).json({ error: e.message });
@@ -2168,10 +2291,8 @@ router.get('/shifts/:id/summary', async (req, res) => {
     });
     if (!shift) return res.status(404).json({ error: 'Caja no encontrada' });
     const totals = await computeShiftTotals(prisma, shift.id, shift.openingFloat);
-    const isAdmin = ADMIN_ROLES.includes(req.user?.role);
-    if (shift.blindClose && !isAdmin) {
-      const { expectedCash, totalCashSales, totalCardSales, totalTransferSales, ...safe } = totals;
-      return res.json({ shift, totals: { ...safe, blindHidden: true } });
+    if (shift.blindClose && !isAdmin(req)) {
+      return res.json({ shift: hideBlind(shift), totals: hideBlind(totals) });
     }
     res.json({ shift, totals });
   } catch (e) {
