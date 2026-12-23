@@ -7,19 +7,26 @@ import { buildTest, getPrinterConfig, isNativePrinter, isPrinterIp, setPrinterIp
 import { APP_VERSION } from "@/lib/version";
 import { isAdmin, usePerm, useData } from "./context";
 import { OtaStatus } from "./access";
+import { Icon } from "./icons";
 import { kickDrawer, sendToPrinter } from "./print";
 import { Btn, Card, Confirm, Fld, Note, ScreenHead, Segmented, SetRow, Toggle, inputCls, useAction } from "./ui";
 
-const TABS = [["printer", "Impresora y cajón"], ["store", "Datos del ticket"], ["rules", "Cobro y seguridad"], ["device", "Este equipo"]];
+const TABS = [["printer", "Impresora y cajón", "printer"], ["store", "Datos del ticket", "receipt"], ["rules", "Cobro y seguridad", "shield"], ["device", "Este equipo", "tablet"]];
 
 export function SettingsScreen() {
   const [tab, setTab] = useState("printer");
   const Panel = { printer: PrinterPanel, store: StorePanel, rules: RulesPanel, device: DevicePanel }[tab];
   return (
     <div className="flex flex-col pos:h-full pos:min-h-0">
-      <ScreenHead icon="gear" title="Configuración" />
-      <div className="overflow-x-auto shrink-0 pb-3"><Segmented label="Sección" value={tab} set={setTab} options={TABS.map(([k, t]) => [k, <span key={k} className="whitespace-nowrap">{t}</span>])} /></div>
-      <Card className="p-4 pos:overflow-y-auto min-h-0 max-w-3xl w-full"><Panel key={tab} /></Card>
+      <ScreenHead title="Configuración" />
+      <div className="flex flex-col pos:grid pos:grid-cols-[208px_minmax(0,1fr)] xl:grid-cols-[250px_minmax(0,820px)] gap-3 pos:min-h-0 pos:flex-1 pos:grid-rows-[minmax(0,1fr)]">
+        <div role="radiogroup" aria-label="Sección" className="flex pos:flex-col gap-1.5 overflow-x-auto shrink-0 -m-0.5 p-0.5 [scrollbar-width:none]">
+          {TABS.map(([k, t, icon]) => (
+            <button key={k} type="button" role="radio" aria-checked={tab === k} onClick={() => setTab(k)}
+              className={"min-h-[52px] px-3 rounded-xl flex items-center gap-2.5 text-[14px] text-left whitespace-nowrap transition duration-100 active:scale-[.98] outline-none focus-visible:ring-2 focus-visible:ring-brand-500 " + (tab === k ? "bg-card text-brand-700 font-semibold shadow-card ring-1 ring-line" : "text-ink-700 font-medium hover:bg-card")}><Icon n={icon} s={20} cls="shrink-0" />{t}</button>))}
+        </div>
+        <Card className="p-4 pos:p-5 pos:overflow-y-auto min-h-0 w-full"><Panel key={tab} /></Card>
+      </div>
     </div>
   );
 }

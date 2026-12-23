@@ -1,11 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  Users, UserPlus, RefreshCcw, Crown, Star, Repeat, Clock, RefreshCw, Search, type LucideIcon,
-} from "lucide-react";
+import { Users, UserPlus, RefreshCcw, Crown, Star, Repeat, Search, type LucideIcon } from "lucide-react";
 import AdminTopbar from "@/components/admin/AdminTopbar";
-import { StatCard, DataCard, StatusBadge, TablePagination, Donut, EmptyState } from "@/components/admin/atoms";
+import { DataCard, EmptyState, LoadError, RefreshButton, RowsLoading, ShareBars, StatCard, StatusBadge, TablePagination } from "@/components/admin/atoms";
+import { Avatar } from "@/pos/ui";
 import { money, num } from "@/lib/admin-format";
 import api from "@/lib/admin-api";
 import { ADMIN_KEYS } from "@/lib/admin-auth";
@@ -34,11 +33,6 @@ type ClientRow = {
   segment: "VIP" | "Frecuente" | "Nuevo";
 };
 
-const segColor: Record<ClientRow["segment"], string> = {
-  VIP: "#16a34a",
-  Frecuente: "#4ade80",
-  Nuevo: "#86efac",
-};
 const segIcon: Record<ClientRow["segment"], LucideIcon> = {
   VIP: Crown,
   Frecuente: Repeat,
@@ -59,6 +53,7 @@ const fmtDate = (iso: string) => {
 export default function ClientesPage() {
   const [sales, setSales] = useState<RetailSale[]>([]);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
 
@@ -70,8 +65,9 @@ export default function ClientesPage() {
     try {
       const res = await api.get<RetailSale[]>(`/api/retail/v1/sales?${qs.toString()}`);
       setSales(Array.isArray(res.data) ? res.data : []);
+      setFailed(false);
     } catch {
-      setSales([]);
+      setFailed(true);
     } finally {
       setLoading(false);
     }
@@ -134,115 +130,83 @@ export default function ClientesPage() {
     const recurrent = allClients.filter((c) => c.tickets >= 2).length;
     const vip = allClients.filter((c) => c.segment === "VIP").length;
     const nuevos = allClients.filter((c) => c.segment === "Nuevo").length;
-    const rate = total > 0 ? ((recurrent / total) * 100).toFixed(1) + "%" : "0%";
+    const rate = total > 0 ? Math.round((recurrent / total) * 100) + "%" : "0%";
     return { total, recurrent, vip, nuevos, rate };
   }, [allClients]);
 
-  const segments = useMemo(() => {
-    const total = allClients.length || 1;
-    const order: ClientRow["segment"][] = ["VIP", "Frecuente", "Nuevo"];
-    return order.map((label) => {
-      const count = allClients.filter((c) => c.segment === label).length;
-      const pct = allClients.length > 0 ? Math.round((count / total) * 1000) / 10 : 0;
-      return { label, count, pct, color: segColor[label] };
-    });
-  }, [allClients]);
+  const segments = useMemo(() => (["VIP", "Frecuente", "Nuevo"] as const).map((label) => {
+    const value = allClients.filter((c) => c.segment === label).length;
+    return { label, value, text: num(value), icon: segIcon[label] };
+  }), [allClients]);
+
+  // Sin datos no se pintan ceros: "$0.00" se leería como que no se vendió.
+  if (failed && !loading && !sales.length) return <div className="mx-auto w-full max-w-[1320px]"><AdminTopbar title="Clientes" /><LoadError onRetry={load} /></div>;
 
   return (
     <div className="mx-auto w-full max-w-[1320px]">
-      <AdminTopbar
-        title="Clientes"
-        subtitle="Clientes identificados en tus ventas de mostrador."
-      />
+      <AdminTopbar title="Clientes" subtitle="Quién te compra y quién te debe" actions={<RefreshButton onClick={load} loading={loading} />} />
+      {failed && <LoadError onRetry={load} />}
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard icon={Users} tone="green" title="Total clientes" value={loading ? "—" : num(kpi.total)} />
-        <StatCard icon={UserPlus} tone="green" title="Clientes de 1 compra" value={loading ? "—" : num(kpi.nuevos)} />
-        <StatCard icon={RefreshCcw} tone="green" title="Tasa de recompra" value={loading ? "—" : kpi.rate} />
-        <StatCard icon={Crown} tone="orange" title="Clientes VIP" value={loading ? "—" : num(kpi.vip)} />
+      <div className="grid grid-cols-2 gap-3 pos:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4">
+        <StatCard strong icon={Users} title="Clientes con compras" value={num(kpi.total)} loading={loading} />
+        <StatCard icon={UserPlus} title="Con una sola compra" value={num(kpi.nuevos)} loading={loading} />
+        <StatCard icon={RefreshCcw} title="Volvieron a comprar" value={kpi.rate} loading={loading} />
+        <StatCard icon={Crown} tone="orange" title="Clientes VIP" value={num(kpi.vip)} loading={loading} />
       </div>
 
       <CreditCustomers />
 
-      <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+      <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,2.4fr)_minmax(0,1fr)]">
         <DataCard
-          title="Clientes registrados en ventas"
+          title="Historial de compras"
           action={
-            <div className="flex items-center gap-2">
-              <label className="flex h-9 items-center gap-2 rounded-lg border bg-[var(--surf-1)] px-2.5 text-[12px]" style={{ borderColor: "var(--bd-1)" }}>
-                <Search size={13} className="text-[var(--tx-dim)]" />
-                <input
-                  value={query}
-                  onChange={(e) => { setQuery(e.target.value); setPage(1); }}
-                  placeholder="Buscar nombre o teléfono…"
-                  className="w-40 bg-transparent text-[var(--tx-hi)] outline-none placeholder:text-[var(--tx-dim)]"
-                />
-              </label>
-              <button
-                type="button"
-                onClick={load}
-                disabled={loading}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-[12px] font-semibold text-[var(--tx-mut)] disabled:opacity-50"
-                style={{ borderColor: "var(--bd-1)" }}
-              >
-                <RefreshCw size={14} className={loading ? "animate-spin" : ""} /> Actualizar
-              </button>
-            </div>
+            <label className="flex h-11 min-w-0 items-center gap-2 rounded-xl border bg-[var(--surf-1)] px-3" style={{ borderColor: "var(--bd-1)" }}>
+              <Search size={17} className="shrink-0 text-[var(--tx-mut)]" />
+              <input type="search" aria-label="Buscar cliente en ventas" value={query} onChange={(e) => { setQuery(e.target.value); setPage(1); }} placeholder="Nombre o teléfono" className="min-w-0 flex-1 bg-transparent text-[14px] text-[var(--tx-hi)] outline-none placeholder:text-[var(--tx-dim)]" />
+            </label>
           }
         >
           {loading ? (
-            <EmptyState icon={RefreshCw} title="Cargando clientes…" hint="Consultando historial de ventas de tu tienda." />
+            <RowsLoading rows={5} />
           ) : filtered.length === 0 ? (
             <EmptyState
-              icon={Clock}
+              icon={Users}
               title={query ? "Sin coincidencias" : "Aún no hay clientes identificados"}
               hint={
                 query
                   ? "Prueba con otro nombre o teléfono."
-                  : "Cuando captures el nombre o teléfono del cliente al cobrar en el POS, aparecerá aquí con su historial y nivel."
+                  : "Cuando captures el nombre o teléfono del cliente al cobrar, aparecerá aquí con lo que te ha comprado."
               }
             />
           ) : (
             <>
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[620px] text-left">
+                <table className="w-full text-left sm:min-w-[620px]">
                   <thead>
-                    <tr className="border-b text-[11px] font-semibold uppercase tracking-wide text-[var(--tx-dim)]" style={{ borderColor: "var(--bd-1)" }}>
+                    <tr className="border-b text-[13px] font-medium text-[var(--tx-mut)]" style={{ borderColor: "var(--bd-1)" }}>
                       <th className="py-2.5 pr-3">Cliente</th>
-                      <th className="py-2.5 pr-3">Contacto</th>
-                      <th className="py-2.5 pr-3">Compras</th>
-                      <th className="py-2.5 pr-3">Última compra</th>
-                      <th className="py-2.5 pr-3">Total gastado</th>
-                      <th className="py-2.5">Segmento</th>
+                      <th className="hidden py-2.5 pr-3 sm:table-cell">Contacto</th>
+                      <th className="py-2.5 pr-3 text-right sm:pr-6">Compras</th>
+                      <th className="hidden py-2.5 pr-3 sm:table-cell">Última compra</th>
+                      <th className="py-2.5 text-right sm:pr-6">Total</th>
+                      <th className="hidden py-2.5 sm:table-cell">Tipo</th>
                     </tr>
                   </thead>
                   <tbody>
                     {pageRows.map((c) => {
-                      const initials = c.name
-                        .split(" ")
-                        .filter(Boolean)
-                        .map((n) => n[0])
-                        .slice(0, 2)
-                        .join("")
-                        .toUpperCase() || "CL";
                       return (
-                        <tr key={c.key} className="border-b text-[13px]" style={{ borderColor: "var(--bd-1)" }}>
+                        <tr key={c.key} className="border-b text-[14px]" style={{ borderColor: "var(--bd-1)" }}>
                           <td className="py-2.5 pr-3">
                             <div className="flex items-center gap-2.5">
-                              <span
-                                className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-[11px] font-bold"
-                                style={{ background: "var(--iris-soft)", color: "var(--brand-dark)" }}
-                              >
-                                {initials}
-                              </span>
+                              <Avatar name={c.name} className="!h-9 !w-9" />
                               <span className="truncate font-semibold text-[var(--tx-hi)]">{c.name}</span>
                             </div>
                           </td>
-                          <td className="py-2.5 pr-3 text-[var(--tx-mut)]">{c.contact}</td>
-                          <td className="tnum py-2.5 pr-3 font-semibold text-[var(--tx-hi)]">{num(c.tickets)}</td>
-                          <td className="py-2.5 pr-3 text-[var(--tx-mut)]">{fmtDate(c.lastIso)}</td>
-                          <td className="tnum py-2.5 pr-3 font-bold text-[var(--tx-hi)]">{money(c.spent)}</td>
-                          <td className="py-2.5">
+                          <td className="hidden py-2.5 pr-3 text-[var(--tx-mut)] sm:table-cell">{c.contact}</td>
+                          <td className="tnum py-2.5 pr-3 text-right font-medium sm:pr-6 text-[var(--tx-hi)]">{num(c.tickets)}</td>
+                          <td className="hidden whitespace-nowrap py-2.5 pr-3 text-[var(--tx-mut)] sm:table-cell">{fmtDate(c.lastIso)}</td>
+                          <td className="tnum py-2.5 text-right font-semibold sm:pr-6 text-[var(--tx-hi)]">{money(c.spent)}</td>
+                          <td className="hidden py-2.5 sm:table-cell">
                             <StatusBadge status={c.segment} label={c.segment} />
                           </td>
                         </tr>
@@ -261,63 +225,10 @@ export default function ClientesPage() {
           )}
         </DataCard>
 
-        <div className="space-y-4">
-          <DataCard title="Segmentos de clientes">
-            <ul className="space-y-3">
-              {segments.map((s) => {
-                const Icon = segIcon[s.label] || Users;
-                return (
-                  <li key={s.label}>
-                    <div className="flex items-center justify-between gap-3 text-[12px]">
-                      <span className="flex items-center gap-2 text-[var(--tx-hi)]">
-                        <span className="grid h-6 w-6 place-items-center rounded-md" style={{ background: "var(--surf-2)", color: s.color }}>
-                          <Icon size={13} />
-                        </span>
-                        {s.label}
-                      </span>
-                      <span className="text-[var(--tx-mut)]">
-                        <span className="tnum font-semibold text-[var(--tx-hi)]">{num(s.count)}</span> · {s.pct}%
-                      </span>
-                    </div>
-                    <div className="mt-1.5 h-1.5 overflow-hidden rounded-full" style={{ background: "var(--surf-2)" }}>
-                      <div className="h-full rounded-full" style={{ width: `${s.pct}%`, background: s.color }} />
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          </DataCard>
-
-          <DataCard title="Distribución de recompra">
-            {allClients.length === 0 ? (
-              <p className="text-[13px] text-[var(--tx-mut)]">Sin datos de clientes identificados en el periodo.</p>
-            ) : (
-              <div className="flex items-center gap-4">
-                <Donut
-                  size={130}
-                  segments={segments.map((r) => ({ label: r.label, value: r.pct, color: r.color }))}
-                  center={
-                    <span>
-                      <span className="tnum block text-[18px] font-extrabold text-[var(--tx-hi)]">{kpi.rate}</span>
-                      <span className="block text-[9px] text-[var(--tx-mut)]">recompra</span>
-                    </span>
-                  }
-                />
-                <ul className="flex-1 space-y-2">
-                  {segments.map((r) => (
-                    <li key={r.label} className="flex items-center justify-between gap-3 text-[12px]">
-                      <span className="flex items-center gap-2 text-[var(--tx-mut)]">
-                        <span className="h-2.5 w-2.5 rounded-full" style={{ background: r.color }} />
-                        {r.label}
-                      </span>
-                      <span className="tnum font-semibold text-[var(--tx-hi)]">{r.pct}%</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </DataCard>
-        </div>
+        <DataCard title="Tipo de cliente">
+          {loading ? <RowsLoading rows={3} /> : <ShareBars rows={segments} empty="Sin clientes identificados todavía." />}
+          <p className="mt-4 text-[13px] text-[var(--tx-mut)]">VIP: 4 compras o más, o desde {money(2500)}. Frecuente: 2 o 3 compras.</p>
+        </DataCard>
       </div>
     </div>
   );

@@ -110,7 +110,7 @@ export default function QuickAddSheet({
 
   return (
     <div className="moda-admin fixed inset-0 z-[70] flex items-start justify-center overflow-y-auto overscroll-contain bg-black/40 sm:p-4" role="dialog" aria-modal="true" aria-label="Alta rápida de producto" style={{ background: "rgba(0,0,0,.4)" }}>
-      <form onSubmit={submit} className="min-h-full w-full bg-[var(--surf-1)] sm:my-6 sm:min-h-0 sm:max-w-md sm:rounded-[20px] sm:shadow-2xl">
+      <form onSubmit={submit} className="min-h-full w-full bg-[var(--surf-1)] sm:my-6 sm:min-h-0 sm:max-w-md sm:rounded-[18px] sm:shadow-2xl">
         <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b bg-[var(--surf-1)] px-5 pb-3 sm:rounded-t-[20px]" style={{ borderColor: "var(--bd-1)", paddingTop: "max(0.75rem, env(safe-area-inset-top))" }}>
           <div className="min-w-0">
             <h2 className="truncate text-[17px] font-bold text-[var(--tx-hi)]">Alta rápida</h2>

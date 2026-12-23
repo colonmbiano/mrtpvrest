@@ -4,10 +4,11 @@ import * as Retail from "@/lib/retail";
 import { giroConfig, isBulkUnit, unitLabel } from "@/lib/giro";
 import { useData, useGiro, useProducts } from "./context";
 import { ProductPanel } from "./sale";
-import { Btn, Card, Empty, Modal, Thumb, mx, swatch } from "./ui";
+import { Icon } from "./icons";
+import { Btn, Card, Empty, Modal, Stock, Thumb, family, mx, swatch } from "./ui";
 
 const PAGE = 48;
-const selCls = "min-h-[48px] px-3 rounded-xl border border-line bg-card text-[14px] text-ink-900 outline-none focus:border-brand-500";
+const selCls = "flex-1 sm:flex-none min-w-0 min-h-[48px] px-3 rounded-xl border border-line bg-card shadow-card text-[14px] text-ink-900 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-200";
 
 export function CatalogScreen({ query, onAdd }) {
   const products = useProducts();
@@ -36,32 +37,44 @@ export function CatalogScreen({ query, onAdd }) {
   return (
     <div className="flex flex-col gap-3 pos:h-full pos:min-h-0">
       <div className="flex items-center gap-2 flex-wrap shrink-0">
-        <h1 className="text-lg font-semibold text-ink-900 mr-auto">Catálogo <span className="tnum text-[13px] font-normal text-ink-500">{list.length} productos</span></h1>
-        <select aria-label="Categoría" value={cat} onChange={(e) => setCat(e.target.value)} className={selCls + " max-w-[190px]"}><option value="">Todas las categorías</option>{cats.map((c) => <option key={c}>{c}</option>)}</select>
+        <h1 className="font-display text-[22px] font-bold text-ink-900 mr-auto basis-full sm:basis-auto">Catálogo <span className="tnum font-sans text-[13px] tracking-normal font-normal text-ink-500">{list.length} {list.length === 1 ? "producto" : "productos"}</span></h1>
         {colors.length > 1 && <select aria-label="Color" value={color} onChange={(e) => setColor(e.target.value)} className={selCls}><option value="">Todos los colores</option>{colors.map((c) => <option key={c}>{c}</option>)}</select>}
         <select aria-label="Existencia" value={stock} onChange={(e) => setStock(e.target.value)} className={selCls}><option value="">Toda existencia</option><option value="in">Con existencia</option><option value="low">Por agotarse</option><option value="out">Agotados</option></select>
         <select aria-label="Orden" value={sort} onChange={(e) => setSort(e.target.value)} className={selCls}><option value="name">Por nombre</option><option value="low">Menor precio</option><option value="high">Mayor precio</option></select>
       </div>
-      <div className="flex-1 min-h-0 pos:overflow-y-auto">
+      {cats.length > 1 && (
+        <div role="radiogroup" aria-label="Categoría" className="flex gap-2 overflow-x-auto shrink-0 -mx-3 px-3 py-0.5 [scrollbar-width:none]">
+          {["", ...cats].map((c) => {
+            const on = c === cat;
+            const f = family(c);
+            return (
+              <button key={c} type="button" role="radio" aria-checked={on} onClick={() => setCat(c)}
+                className={"shrink-0 h-12 rounded-xl border flex items-center gap-2 text-[14px] whitespace-nowrap transition duration-100 active:scale-95 outline-none focus-visible:ring-2 focus-visible:ring-brand-500 " + (c ? "pl-1.5 pr-3.5 " : "px-4 ") + (on ? "border-brand-600 ring-1 ring-brand-600 bg-brand-50 text-brand-700 font-semibold" : "border-line bg-card text-ink-700 font-medium hover:bg-field")}>
+                {c && <span className={"w-9 h-9 grid place-items-center rounded-lg fam-" + f.tone}><Icon n={f.icon} s={19} /></span>}{c || "Todo"}</button>
+            );
+          })}
+        </div>
+      )}
+      <div className="flex-1 min-h-0 pos:overflow-y-auto -mx-3 px-3 pb-1">
         {list.length === 0 ? (
           <Card><Empty icon="tag" title={products.length ? "Nada coincide" : "Sin productos para vender"}
             text={products.length ? "Cambia el texto o los filtros." : online ? "Captura precio y existencia en el panel del negocio para que aparezcan aquí." : "Conéctate una vez para descargar el catálogo a este equipo."} /></Card>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 pos:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-2.5">
             {list.slice(0, shown).map((p) => (
-              <Card key={p.id} className="p-3 flex flex-col gap-2">
-                <button type="button" onClick={() => setDetail(p)} aria-label={`Ver ${p.name}`} className="flex gap-3 text-left min-w-0 rounded-lg focus-visible:ring-2 focus-visible:ring-brand-500">
-                  <Thumb p={p} size={56} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-[14px] font-semibold text-ink-900 leading-tight line-clamp-2">{p.name}</span>
+              <Card key={p.id} className={"p-2.5 flex flex-col gap-2 " + (p.stock <= 0 ? "opacity-75" : "")}>
+                <button type="button" onClick={() => setDetail(p)} aria-label={`Ver ${p.name}`} className="flex gap-3 text-left min-w-0 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+                  <Thumb p={p} size={54} />
+                  <span className="min-w-0 flex-1 pt-0.5">
+                    <span className="block text-[15px] font-semibold text-ink-900 leading-[1.2] line-clamp-2">{p.name}</span>
                     <span className="tnum block text-[12px] text-ink-500 truncate">{[p.variantLabel, p.sku].filter(Boolean).join(" · ")}</span>
                     {colors.length > 1 && <span className="flex gap-1 mt-1">{p.colors.slice(0, 6).map((c) => <span key={c} title={c} style={{ background: swatch[c] || "#ccc" }} className="w-3.5 h-3.5 rounded-full border border-black/20" />)}</span>}
                   </span>
                 </button>
-                <div className="flex items-center gap-2 mt-auto">
-                  <div className="min-w-0 flex-1"><div className="tnum text-[17px] font-bold text-ink-900">{mx(p.price)}{isBulkUnit(p.unit) && <span className="text-[12px] font-normal text-ink-500">/{unitLabel(p.unit)}</span>}</div>
-                    <div className={"text-[12px] font-medium " + (p.stock <= 0 ? "text-red-700" : Retail.isLowStock(p) ? "text-amber-800" : "text-ink-500")}>{p.stock <= 0 ? "Agotado" : `${p.stock} ${unitLabel(p.unit)}${Retail.isLowStock(p) ? " · por agotarse" : ""}`}</div></div>
-                  <Btn tone="soft" icon="plus" aria-label={`Agregar ${p.name}`} onClick={() => pick(p)}>Agregar</Btn>
+                <div className="flex items-end gap-2 mt-auto pl-0.5">
+                  <div className="min-w-0 flex-1"><div className="fig text-[21px] leading-6 text-ink-900">{mx(p.price)}{isBulkUnit(p.unit) && <span className="font-sans text-[12px] tracking-normal font-normal text-ink-500">/{unitLabel(p.unit)}</span>}</div>
+                    <Stock qty={p.stock} unit={unitLabel(p.unit)} low={Retail.isLowStock(p)} /></div>
+                  <Btn tone="soft" aria-label={`Agregar ${p.name}`} title={`Agregar ${p.name}`} onClick={() => pick(p)} className="!w-14 !px-0 active:!bg-brand-600 active:!text-white"><Icon n="plus" s={24} sw={2.4} /></Btn>
                 </div>
               </Card>
             ))}

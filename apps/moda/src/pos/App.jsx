@@ -220,14 +220,14 @@ function Pos() {
   const closingCart = view.find((t) => t.id === closing)?.cart || [];
   const placeholder = "Escanea o escribe código o nombre";
   return (
-    <div className="h-full flex flex-col bg-surf">
+    <div className="h-full flex flex-col pos:flex-row bg-surf">
+      <Nav screen={screen} go={go} />
+      <div className="flex-1 min-w-0 min-h-0 flex flex-col">
       <Header onCamera={() => setOpen("camera")} onOutbox={() => { notify(null); setOpen("outbox"); }} search={
         <div id="pos-search" onKeyDown={onSearchKey}>
-          <SearchField value={query} onChange={(v) => { setQuery(v); setActive(-1); }} placeholder={placeholder} />
+          <SearchField value={query} onChange={(v) => { setQuery(v); setActive(-1); }} placeholder={placeholder} icon="scan" className="!bg-card shadow-card" />
           {showResults && <SearchResults results={results} total={found.length} active={active} onPick={pick} onAll={() => setScreen("catalogo")} />}
         </div>} />
-      <div className="flex-1 min-h-0 flex flex-col pos:flex-row">
-        <Nav screen={screen} go={go} />
         <main ref={mainRef} className="flex-1 min-w-0 min-h-0 p-3 overflow-y-auto pos:overflow-hidden">
           {screen === "venta" && <SaleScreen ticket={ticket} patch={patch} setCart={setCart} sel={sel} go={go} onOpenQuote={() => setOpen("quote")} onPickCustomer={() => setOpen("customer")}
             tabs={<TicketTabs tickets={view} activeId={ticket.id} onAdd={addTicket} onSwitch={(id) => setState((s) => ({ ...s, activeId: id }))}

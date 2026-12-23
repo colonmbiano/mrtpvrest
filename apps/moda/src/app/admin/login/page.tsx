@@ -1,8 +1,11 @@
 "use client";
 
 import { FormEvent, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Eye, EyeOff, LockKeyhole, Mail, ShoppingBag, ArrowRight, AlertCircle } from "lucide-react";
+import { Eye, EyeOff, LockKeyhole, Mail, ArrowRight, Store, AlertCircle } from "lucide-react";
+import { btnPrimary } from "@/components/admin/atoms";
+import { Mark } from "@/pos/shell";
 import api from "@/lib/admin-api";
 import { ADMIN_KEYS, setAdminRefreshToken, setAdminToken } from "@/lib/admin-auth";
 
@@ -64,40 +67,36 @@ export default function AdminLoginPage() {
   }
 
   return (
-    <main className="grid min-h-screen place-items-center px-4 py-10">
-      <div className="w-full max-w-md">
-        <div className="mb-7 flex flex-col items-center text-center">
-          <div
-            className="grid h-14 w-14 place-items-center rounded-2xl text-white"
-            style={{ background: "var(--brand-primary)", boxShadow: "0 12px 34px var(--iris-glow)" }}
-          >
-            <ShoppingBag size={26} strokeWidth={2.4} />
-          </div>
-          <h1
-            className="mt-4 text-2xl font-black tracking-tight text-[var(--tx-hi)]"
-            style={{ fontFamily: "var(--font-syne), Syne, sans-serif" }}
-          >
-            MRT<span className="text-[var(--brand-primary)]">PV</span> Retail · Admin
-          </h1>
-          <p className="mt-1 text-sm text-[var(--tx-mut)]">Catálogo, stock y ventas de tu tienda</p>
+    <main className="grid min-h-dvh grid-rows-[auto_1fr] md:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] md:grid-rows-1">
+      <div className="flex flex-col justify-between gap-6 px-6 pb-12 pt-6 text-white md:p-10" style={{ background: "var(--sidebar)" }}>
+        <div className="flex items-center gap-3"><Mark size={44} /><span className="font-display text-[20px] font-extrabold leading-5">MRTPV<span className="block text-[13px] font-semibold text-[#fdba74]">Retail</span></span></div>
+        <div>
+          <p className="font-display text-[26px] font-bold leading-tight md:text-[40px]">Tu tienda,<br className="hidden md:block" /> al día.</p>
+          <p className="mt-2 max-w-sm text-[15px] text-[#b6c2d4]">Ventas, existencias, precios y clientes en un solo lugar.</p>
         </div>
+        <Link href="/" className="hidden h-11 w-fit items-center gap-2 rounded-xl border px-4 text-[14px] font-semibold hover:bg-white/10 md:inline-flex" style={{ borderColor: "var(--sidebar-bd)" }}><Store size={18} />Ir a la caja</Link>
+      </div>
+      <div className="-mt-6 grid content-start rounded-t-[24px] px-5 pb-8 pt-8 md:mt-0 md:content-center md:rounded-none md:p-8" style={{ background: "var(--bg)" }}>
+      <div className="mx-auto w-full max-w-[400px]">
+        <h1 className="font-display text-[26px] font-bold text-[var(--tx-hi)]">Entra a tu panel</h1>
+        <p className="mb-5 mt-1 text-[14px] text-[var(--tx-mut)]">Con el correo y la contraseña de tu cuenta.</p>
 
         <form
           onSubmit={handleSubmit}
-          className="space-y-4 rounded-[1.75rem] border border-[var(--bd-1)] bg-[var(--surf-1)] p-6 shadow-2xl"
+          className="space-y-4"
         >
           {error && (
-            <div className="flex items-start gap-2 rounded-2xl border border-[var(--err)]/30 bg-[var(--err-soft)] px-3 py-2.5 text-[13px] font-semibold text-[var(--err)]">
+            <div role="alert" className="flex items-start gap-2 rounded-xl border border-[var(--err)]/30 bg-[var(--err-soft)] px-3 py-2.5 text-[13px] font-semibold text-[var(--err)]">
               <AlertCircle size={16} className="mt-0.5 shrink-0" />
               <span>{error}</span>
             </div>
           )}
 
           <label className="block">
-            <span className="mb-1.5 ml-1 block font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--tx-mut)]">
+            <span className="mb-1.5 block text-[14px] font-medium text-[var(--tx-hi)]">
               Correo
             </span>
-            <div className="flex min-h-12 items-center gap-3 rounded-2xl border border-[var(--bd-1)] bg-[var(--surf-2)] px-4">
+            <div className="flex h-[52px] items-center gap-3 rounded-xl border border-[var(--bd-2)] bg-[var(--surf-1)] px-4 focus-within:border-[var(--brand-primary)]">
               <Mail size={17} className="text-[var(--tx-dim)]" />
               <input
                 type="email"
@@ -106,16 +105,16 @@ export default function AdminLoginPage() {
                 required
                 autoComplete="email"
                 placeholder="dueno@mitienda.com"
-                className="min-w-0 flex-1 bg-transparent text-sm font-semibold text-[var(--tx-hi)] outline-none placeholder:text-[var(--tx-dim)]"
+                className="min-w-0 flex-1 bg-transparent text-[16px] text-[var(--tx-hi)] outline-none placeholder:text-[var(--tx-dim)]"
               />
             </div>
           </label>
 
           <label className="block">
-            <span className="mb-1.5 ml-1 block font-mono text-[10px] font-bold uppercase tracking-widest text-[var(--tx-mut)]">
+            <span className="mb-1.5 block text-[14px] font-medium text-[var(--tx-hi)]">
               Contraseña
             </span>
-            <div className="flex min-h-12 items-center gap-3 rounded-2xl border border-[var(--bd-1)] bg-[var(--surf-2)] px-4">
+            <div className="flex h-[52px] items-center gap-3 rounded-xl border border-[var(--bd-2)] bg-[var(--surf-1)] px-4 focus-within:border-[var(--brand-primary)]">
               <LockKeyhole size={17} className="text-[var(--tx-dim)]" />
               <input
                 type={showPass ? "text" : "password"}
@@ -124,13 +123,13 @@ export default function AdminLoginPage() {
                 required
                 autoComplete="current-password"
                 placeholder="••••••••"
-                className="min-w-0 flex-1 bg-transparent text-sm font-semibold text-[var(--tx-hi)] outline-none placeholder:text-[var(--tx-dim)]"
+                className="min-w-0 flex-1 bg-transparent text-[16px] text-[var(--tx-hi)] outline-none placeholder:text-[var(--tx-dim)]"
               />
               <button
                 type="button"
                 onClick={() => setShowPass((v) => !v)}
                 aria-label={showPass ? "Ocultar contraseña" : "Mostrar contraseña"}
-                className="text-[var(--tx-dim)] transition-colors hover:text-[var(--tx-hi)]"
+                className="-mr-3 grid h-11 w-11 place-items-center rounded-xl text-[var(--tx-mut)] hover:text-[var(--tx-hi)]"
               >
                 {showPass ? <EyeOff size={17} /> : <Eye size={17} />}
               </button>
@@ -140,21 +139,18 @@ export default function AdminLoginPage() {
           <button
             type="submit"
             disabled={loading}
-            className="flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl text-sm font-bold text-white transition-all active:scale-[.98] disabled:opacity-60"
-            style={{ background: "var(--brand-primary)", boxShadow: "0 10px 30px var(--iris-glow)" }}
+            className={`${btnPrimary} !h-[52px] w-full !text-[16px]`}
           >
             {loading ? "Entrando…" : "Entrar"}
             {!loading && <ArrowRight size={17} />}
           </button>
         </form>
 
-        <p className="mt-5 text-center text-xs text-[var(--tx-dim)]">
+        <p className="mt-5 text-[14px] text-[var(--tx-mut)]">
           ¿Eres cajero? Tu acceso es por <span className="font-bold text-[var(--tx-mut)]">PIN</span> en la pantalla
           principal de la caja.
         </p>
-        {/* Mismo sello que la pantalla de la caja: una sola app, dos entradas. */}
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/mrtpv-logo.png" alt="MRTPV Retail" className="mx-auto mt-6 block h-8 w-auto rounded-lg" />
+      </div>
       </div>
     </main>
   );

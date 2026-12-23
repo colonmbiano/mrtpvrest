@@ -27,7 +27,7 @@ import {
 } from "lucide-react";
 import api from "@/lib/admin-api";
 import { money, num } from "@/lib/admin-format";
-import { DataCard } from "@/components/admin/atoms";
+import { DataCard, RowsLoading } from "@/components/admin/atoms";
 import AdminTopbar from "@/components/admin/AdminTopbar";
 import { DEFAULT_GIRO, giroConfig, isGiro, type Giro, type SkuAttrKey } from "@/lib/giro";
 import { setGiro as cacheGiro } from "@/lib/tenant";
@@ -287,7 +287,7 @@ export default function ListasPage() {
 
   return (
     <div className="mx-auto w-full max-w-[1320px]">
-      <AdminTopbar title="Listas de precio" subtitle="Un precio distinto por tipo de cliente. El mostrador elige la lista al cobrar." searchPlaceholder="Buscar SKU, producto…" />
+      <AdminTopbar title="Listas de precio" subtitle="Un precio distinto por tipo de cliente; la caja elige la lista al cobrar" />
 
       {/* Selector de lista */}
       <div className="mb-4 flex flex-wrap items-center gap-2">
@@ -296,7 +296,7 @@ export default function ListasPage() {
           return (
             <button
               key={l.id} type="button" onClick={() => setSelectedId(l.id)}
-              className="inline-flex h-10 items-center gap-2 rounded-xl border px-3.5 text-[13px] font-semibold transition-colors"
+              className="inline-flex h-11 items-center gap-2 rounded-xl border px-3.5 text-[14px] font-semibold transition duration-100 active:scale-[.97]"
               style={{
                 borderColor: active ? "var(--brand-primary)" : "var(--bd-1)",
                 background: active ? "var(--iris-soft)" : "var(--surf-1)",
@@ -310,13 +310,13 @@ export default function ListasPage() {
           );
         })}
         <button type="button" onClick={() => { setListForm({ name: "", isDefault: lists.length === 0 }); setModal("new"); }}
-          className="inline-flex h-10 items-center gap-2 rounded-xl px-4 text-[13px] font-bold text-white" style={{ background: "var(--brand-primary)" }}>
+          className="inline-flex h-11 items-center gap-2 rounded-xl px-4 text-[14px] font-semibold text-white transition duration-100 active:scale-[.97]" style={{ background: "var(--brand-primary)" }}>
           <Plus size={16} /> Nueva lista
         </button>
       </div>
 
       {loading ? (
-        <DataCard title="Precios"><p className="py-10 text-center text-[13px] text-[var(--tx-mut)]">Cargando…</p></DataCard>
+        <DataCard title="Precios"><RowsLoading rows={6} /></DataCard>
       ) : !selected ? (
         <DataCard title="Sin listas de precio">
           <div className="px-2 py-8 text-center">
@@ -329,7 +329,7 @@ export default function ListasPage() {
               Sin listas, todos pagan el precio de catálogo. No hace falta capturar todo el catálogo: los SKUs que no toques siguen en su precio normal.
             </p>
             <button type="button" onClick={() => { setListForm({ name: "", isDefault: true }); setModal("new"); }}
-              className="mx-auto mt-5 inline-flex h-10 items-center gap-2 rounded-xl px-4 text-[13px] font-bold text-white" style={{ background: "var(--brand-primary)" }}>
+              className="mx-auto mt-5 inline-flex h-11 items-center gap-2 rounded-xl px-4 text-[14px] font-semibold text-white transition duration-100 active:scale-[.97]" style={{ background: "var(--brand-primary)" }}>
               <Plus size={16} /> Crear la primera lista
             </button>
           </div>
@@ -340,13 +340,13 @@ export default function ListasPage() {
           action={
             <div className="flex items-center gap-1.5">
               {selected.isDefault ? (
-                <span className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-bold" style={{ background: "var(--warn-soft)", color: "var(--warn)" }}><Star size={12} fill="currentColor" /> Predeterminada</span>
+                <span className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] font-bold" style={{ background: "var(--warn-soft)", color: "var(--warn)" }}><Star size={12} fill="currentColor" /> Predeterminada</span>
               ) : (
-                <button type="button" onClick={() => makeDefault(selected)} disabled={saving} className="inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-semibold text-[var(--tx-mut)] disabled:opacity-50" style={{ borderColor: "var(--bd-1)" }}><Star size={12} /> Hacer predeterminada</button>
+                <button type="button" onClick={() => makeDefault(selected)} disabled={saving} className="inline-flex h-10 items-center gap-1.5 rounded-xl border px-3 text-[13px] font-semibold text-[var(--tx-mut)] disabled:opacity-50" style={{ borderColor: "var(--bd-1)" }}><Star size={12} /> Hacer predeterminada</button>
               )}
-              <button type="button" onClick={() => { setListForm({ name: selected.name, isDefault: selected.isDefault }); setModal("rename"); }} aria-label="Renombrar lista" title="Renombrar" className="grid h-10 w-10 sm:h-8 sm:w-8 place-items-center rounded-lg border text-[var(--tx-mut)] hover:bg-[var(--surf-2)]" style={{ borderColor: "var(--bd-1)" }}><Pencil size={14} /></button>
-              <button type="button" onClick={() => deleteList(selected)} disabled={saving} aria-label="Eliminar lista" title="Eliminar" className="grid h-10 w-10 sm:h-8 sm:w-8 place-items-center rounded-lg border text-[var(--tx-mut)] hover:text-red-500 disabled:opacity-50" style={{ borderColor: "var(--bd-1)" }}><Trash2 size={14} /></button>
-              <button type="button" onClick={load} disabled={loading} aria-label="Actualizar" className="grid h-10 w-10 sm:h-8 sm:w-8 place-items-center rounded-lg border text-[var(--tx-mut)] disabled:opacity-50" style={{ borderColor: "var(--bd-1)" }}><RefreshCw size={14} className={loading ? "animate-spin" : ""} /></button>
+              <button type="button" onClick={() => { setListForm({ name: selected.name, isDefault: selected.isDefault }); setModal("rename"); }} aria-label="Renombrar lista" title="Renombrar" className="grid h-10 w-10 place-items-center rounded-lg border text-[var(--tx-mut)] hover:bg-[var(--surf-2)]" style={{ borderColor: "var(--bd-1)" }}><Pencil size={14} /></button>
+              <button type="button" onClick={() => deleteList(selected)} disabled={saving} aria-label="Eliminar lista" title="Eliminar" className="grid h-10 w-10 place-items-center rounded-lg border text-[var(--tx-mut)] hover:text-red-500 disabled:opacity-50" style={{ borderColor: "var(--bd-1)" }}><Trash2 size={14} /></button>
+              <button type="button" onClick={load} disabled={loading} aria-label="Actualizar" className="grid h-10 w-10 place-items-center rounded-lg border text-[var(--tx-mut)] disabled:opacity-50" style={{ borderColor: "var(--bd-1)" }}><RefreshCw size={14} className={loading ? "animate-spin" : ""} /></button>
             </div>
           }
         >
@@ -380,7 +380,7 @@ export default function ListasPage() {
           {rows.length === 0 ? (
             <div className="py-10 px-4 text-center text-[13px] text-[var(--tx-mut)]">
               {allRows.length === 0
-                ? "Aún no hay SKUs activos en el catálogo. Captura precios y activa tus productos en Catálogo & Stock para asignarlos a esta lista."
+                ? "Aún no hay SKUs activos en el catálogo. Captura precios y activa tus productos en Catálogo para asignarlos a esta lista."
                 : "Ningún SKU coincide con los filtros."}
             </div>
           ) : (
@@ -399,9 +399,9 @@ export default function ListasPage() {
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <div className="text-[14px] font-bold text-[var(--tx-hi)]">{r.product.name}</div>
-                          <div className="font-mono text-[11px] text-[var(--tx-mut)]">{r.sku} · Catálogo {money(catalog)}</div>
+                          <div className="font-mono text-[12px] text-[var(--tx-mut)]">{r.sku} · Catálogo {money(catalog)}</div>
                         </div>
-                        {m != null && <span className="tnum text-[11px] font-semibold text-[var(--tx-mut)]">{m.toFixed(0)}%</span>}
+                        {m != null && <span className="tnum text-[12px] font-semibold text-[var(--tx-mut)]">{m.toFixed(0)}%</span>}
                       </div>
                       <div className="flex items-center gap-2">
                         <input
@@ -430,7 +430,7 @@ export default function ListasPage() {
               <div tabIndex={0} role="region" aria-label="Precios por lista" className="hidden md:block overflow-x-auto">
                 <table className="w-full min-w-[760px] text-left">
               <thead>
-                <tr className="border-b text-[11px] font-semibold uppercase tracking-wide text-[var(--tx-dim)]" style={{ borderColor: "var(--bd-1)" }}>
+                <tr className="border-b text-[13px] font-medium text-[var(--tx-mut)]" style={{ borderColor: "var(--bd-1)" }}>
                   <th className="py-2.5 pr-3">Producto</th>
                   <th className="py-2.5 pr-3">SKU</th>
                   <th className="py-2.5 pr-3 text-right">Catálogo</th>
@@ -452,7 +452,7 @@ export default function ListasPage() {
                     <tr key={r.id} className="border-b text-[13px]" style={{ borderColor: "var(--bd-1)" }}>
                       <td className="py-2.5 pr-3">
                         <span className="block truncate font-semibold text-[var(--tx-hi)]">{r.product.name}</span>
-                        {variant && <span className="block truncate text-[11px] text-[var(--tx-mut)]">{variant}</span>}
+                        {variant && <span className="block truncate text-[12px] text-[var(--tx-mut)]">{variant}</span>}
                       </td>
                       <td className="py-2.5 pr-3 font-mono text-[12px] text-[var(--tx-mut)]">{r.sku}</td>
                       <td className="tnum py-2.5 pr-3 text-right text-[var(--tx-hi)]">{money(catalog)}</td>
@@ -487,7 +487,7 @@ export default function ListasPage() {
                           ) : item ? (
                             <button type="button" onClick={() => clearPrice(r, item.id)} title="Quitar precio (vuelve a catálogo)" aria-label={`Quitar precio de ${r.sku}`} className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-[var(--tx-dim)] hover:text-red-500"><X size={13} /></button>
                           ) : (
-                            <span className="shrink-0 text-[11px] text-[var(--tx-dim)]">hereda</span>
+                            <span className="shrink-0 text-[12px] text-[var(--tx-dim)]">hereda</span>
                           )}
                         </div>
                       </td>
@@ -526,7 +526,7 @@ export default function ListasPage() {
                 <label className="flex items-center justify-between gap-3 rounded-xl border px-3.5 py-3" style={{ borderColor: "var(--bd-1)" }}>
                   <span>
                     <span className="block text-[13px] font-semibold text-[var(--tx-hi)]">Preseleccionar en la caja</span>
-                    <span className="block text-[11px] text-[var(--tx-mut)]">El mostrador arranca con esta lista. Solo una puede serlo.</span>
+                    <span className="block text-[12px] text-[var(--tx-mut)]">El mostrador arranca con esta lista. Solo una puede serlo.</span>
                   </span>
                   <input type="checkbox" checked={listForm.isDefault} onChange={(e) => setListForm({ ...listForm, isDefault: e.target.checked })} className="h-5 w-5 shrink-0 accent-[var(--brand-primary)]" />
                 </label>
@@ -574,7 +574,7 @@ export default function ListasPage() {
                       <span className="tnum shrink-0 font-bold text-[var(--tx-hi)]">{money(bulkPriceFor(r))}</span>
                     </div>
                   ))}
-                  {rows.length > 3 && <div className="px-3 py-1.5 text-center text-[11px] text-[var(--tx-dim)]">y {num(rows.length - 3)} más</div>}
+                  {rows.length > 3 && <div className="px-3 py-1.5 text-center text-[12px] text-[var(--tx-dim)]">y {num(rows.length - 3)} más</div>}
                 </div>
                 {bulkUnderCost > 0 && (
                   <div className="flex items-start gap-2 rounded-xl px-3 py-2 text-[12px]" style={{ background: "var(--err-soft)", color: "var(--err)" }}>
@@ -598,7 +598,7 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   return (
     <div className="fixed inset-0 z-[60] flex items-start justify-center overflow-y-auto bg-black/40 p-4">
-      <div className="my-6 w-full max-w-xl rounded-[20px] border bg-[var(--surf-1)] p-5 shadow-2xl" style={{ borderColor: "var(--bd-1)" }}>
+      <div className="my-6 w-full max-w-xl rounded-[18px] border bg-[var(--surf-1)] p-5 shadow-2xl" style={{ borderColor: "var(--bd-1)" }}>
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-[17px] font-bold text-[var(--tx-hi)]">{title}</h2>
           <button type="button" onClick={onClose} aria-label="Cerrar" className="grid h-9 w-9 place-items-center rounded-lg text-[var(--tx-mut)] hover:bg-[var(--surf-2)]"><X size={18} /></button>

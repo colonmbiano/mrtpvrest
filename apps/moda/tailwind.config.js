@@ -7,7 +7,9 @@ module.exports = {
     // `lg` para no mover el panel /admin.
     screens: { sm: "640px", md: "768px", pos: "900px", lg: "1024px", xl: "1280px", "2xl": "1536px" },
     extend: {
-      fontFamily: { sans: ["Inter Variable", "system-ui", "sans-serif"], mono: ["DM Mono", "monospace"] },
+      fontFamily: { sans: ["Inter Variable", "system-ui", "sans-serif"], mono: ["DM Mono", "monospace"], display: ["Archivo Variable", "Inter Variable", "sans-serif"] },
+      // Una sola escala de elevación: tarjeta sobre el fondo y ventana sobre todo.
+      boxShadow: { card: "var(--sh-card)", pop: "var(--sh-pop)" },
       colors: {
         // Acento de MRTPV Retail: NARANJA (coincide con el logo). Antes era verde
         // (#3c7d5d…). Escala naranja de Tailwind. Los verdes de ÉXITO/stock viven
@@ -22,7 +24,9 @@ module.exports = {
         line: "var(--line)",
         surf: "var(--app)",
         card: "var(--card)",
-        titlebar: "var(--titlebar)",
+        field: "var(--field)",
+        // Oscuros en los dos temas: el menú y el visor del total.
+        rail: { DEFAULT: "var(--rail)", line: "var(--rail-line)", ink: "var(--rail-ink)" },
       },
     },
   },

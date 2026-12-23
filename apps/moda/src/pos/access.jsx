@@ -8,17 +8,45 @@ import { checkPin, rememberPin } from "@/lib/pin-cache";
 import { getTenant } from "@/lib/tenant";
 import { APP_VERSION } from "@/lib/version";
 import { Icon } from "./icons";
+import { Mark } from "./shell";
 import { Btn, Confirm, Fld, Note, Spinner, inputCls, useAction } from "./ui";
 
 const STORE_HINT = { ROPA: "Boutique Aurora", FERRETERIA: "Ferretería El Tornillo", REFACCIONARIA: "Refaccionaria Del Valle", ABARROTES: "Abarrotes La Esquina" };
 
-const Brand = () => (
-  <div className="text-center mb-4"><div className="text-3xl font-bold tracking-tight text-ink-900">MRT<span className="text-brand-600">PV</span> Retail</div></div>
-);
+const Brand = () => <div className="flex items-center justify-center gap-3 mb-5"><Mark size={44} /><div className="font-display text-[26px] leading-none font-extrabold text-ink-900">MRTPV <span className="text-brand-700">Retail</span></div></div>;
 const Shell = ({ children, wide }) => (
-  <div className="h-full overflow-y-auto bg-surf"><div className="min-h-full grid place-items-center p-4"><div className={"w-full " + (wide ? "max-w-[440px]" : "max-w-[380px]")}>{children}</div></div></div>
+  <div className="h-full overflow-y-auto bg-surf"><div className="min-h-full grid place-items-center p-4"><div className={"w-full a-rise " + (wide ? "max-w-[460px]" : "max-w-[380px]")}>{children}</div></div></div>
 );
-export const BootSplash = () => <div className="h-full grid place-items-center bg-surf"><div className="text-center text-ink-500"><Brand /><Spinner /><span className="sr-only" role="status">Abriendo la caja…</span></div></div>;
+export const BootSplash = () => <div className="h-full grid place-items-center bg-rail text-white"><div className="flex flex-col items-center gap-5"><Mark size={72} /><Spinner /><span className="sr-only" role="status">Abriendo la caja…</span></div></div>;
+
+/** Hora grande: la caja bloqueada sirve de reloj del mostrador. */
+function Clock() {
+  const [now, setNow] = useState(null);
+  useEffect(() => { queueMicrotask(() => setNow(new Date())); const t = setInterval(() => setNow(new Date()), 5000); return () => clearInterval(t); }, []);
+  if (!now) return null;
+  return (
+    <div className="hidden pos:block">
+      <div className="fig text-[76px] leading-none">{now.toLocaleTimeString("es-MX", { hour: "numeric", minute: "2-digit", hour12: true }).replace(/\s?[ap]\.?\s?m\.?/i, "")}</div>
+      <div className="mt-2 text-[17px] text-rail-ink first-letter:uppercase">{now.toLocaleDateString("es-MX", { weekday: "long", day: "numeric", month: "long" })}</div>
+    </div>
+  );
+}
+/** Entrada con PIN: la tienda a la izquierda, el teclado a la derecha. */
+const PinShell = ({ children, foot }) => {
+  const loc = Retail.getLinkedName();
+  return (
+    <div className="h-full overflow-y-auto bg-rail text-white">
+      <div className="min-h-full flex flex-col pos:grid pos:grid-cols-[minmax(0,1fr)_minmax(420px,.85fr)]">
+        <div className="flex flex-col justify-between gap-4 px-6 pt-6 pb-5 pos:p-9">
+          <div className="flex items-center gap-3"><Mark size={44} /><div className="font-display text-[20px] leading-[1.15] font-extrabold">MRTPV<span className="block text-[13px] font-semibold text-[#fdba74]">Retail</span></div></div>
+          <Clock />
+          <div><div className="font-display text-[20px] pos:text-[22px] font-bold leading-tight">{loc.restaurant || "Tu tienda"}</div><div className="text-[14px] text-rail-ink">{loc.location || "Acceso de empleado"}</div>{foot}</div>
+        </div>
+        <div className="flex-1 bg-surf rounded-t-3xl pos:rounded-none grid place-items-center p-5"><div className="w-full max-w-[340px] a-rise">{children}</div></div>
+      </div>
+    </div>
+  );
+};
 
 // `unsupported` (web y APK) e `idle` no pintan nada: ahí no hay actualizador de escritorio.
 export const OTA_UI = {
@@ -29,9 +57,9 @@ export const OTA_UI = {
 };
 export function OtaStatus({ ota }) {
   const s = OTA_UI[ota?.status];
-  return s ? <span className="inline-flex items-center gap-1.5 text-[12px] text-ink-500"><span className={"w-2 h-2 rounded-full " + s[1]} />{s[0]}</span> : null;
+  return s ? <span className="inline-flex items-center gap-1.5 text-[12px]"><span className={"w-2 h-2 rounded-full " + s[1]} />{s[0]}</span> : null;
 }
-const VersionBadge = ({ ota }) => <div className="mt-3 flex flex-col items-center gap-1 text-[12px] text-ink-500"><span className="tnum">Versión {APP_VERSION}</span><OtaStatus ota={ota} /></div>;
+const VersionBadge = ({ ota, className = "mt-3 items-center text-ink-500" }) => <div className={"flex flex-col gap-1 text-[12px] " + className}><span className="tnum">Versión {APP_VERSION}</span><OtaStatus ota={ota} /></div>;
 
 /** Teclado de PIN. También responde al teclado físico. */
 function PinPad({ busy, error, setError, onSubmit }) {
@@ -54,18 +82,18 @@ function PinPad({ busy, error, setError, onSubmit }) {
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   });
-  const k = "h-14 rounded-xl border border-line bg-surf hover:bg-card active:bg-brand-50 tnum text-xl text-ink-900 grid place-items-center focus-visible:ring-2 focus-visible:ring-brand-500 outline-none";
+  const k = "fig h-[60px] rounded-2xl border border-line bg-card shadow-card hover:bg-field text-[24px] text-ink-900 grid place-items-center transition duration-75 active:scale-95 active:bg-brand-100 focus-visible:ring-2 focus-visible:ring-brand-500 outline-none";
   return (
     <>
-      <div className="flex justify-center gap-3 my-3" role="status" aria-label={`${pin.length} de 4 dígitos`}>
-        {[0, 1, 2, 3].map((i) => <div key={i} className={"w-4 h-4 rounded-full border-2 " + (pin.length > i ? "bg-brand-600 border-brand-600" : "border-ink-400")} />)}
+      <div key={error} className={"flex justify-center gap-4 my-4 " + (error ? "a-shake" : "")} role="status" aria-label={`${pin.length} de 4 dígitos`}>
+        {[0, 1, 2, 3].map((i) => <div key={i} className={"w-4 h-4 rounded-full border-2 transition duration-100 " + (pin.length > i ? "bg-brand-600 border-brand-600 scale-110" : error ? "border-red-600" : "border-ink-400")} />)}
       </div>
-      {error && <Note type="error" className="mb-3 text-center">{error}</Note>}
-      <div className="grid grid-cols-3 gap-2">
+      {error && <Note type="error" className="mb-3">{error}</Note>}
+      <div className="grid grid-cols-3 gap-2.5">
         {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((d) => <button key={d} type="button" onClick={() => press(d)} className={k}>{d}</button>)}
-        <button type="button" onClick={() => press("del")} aria-label="Borrar" className={k}><Icon n="arrow" s={20} /></button>
+        <button type="button" onClick={() => press("del")} aria-label="Borrar" className={k}><Icon n="backspace" s={24} cls="text-ink-500" /></button>
         <button type="button" onClick={() => press("0")} className={k}>0</button>
-        <button type="button" onClick={send} disabled={busy} aria-label="Entrar" className="h-14 rounded-xl bg-brand-600 hover:bg-brand-800 text-white grid place-items-center disabled:opacity-60">{busy ? <Spinner /> : <Icon n="check" s={22} />}</button>
+        <button type="button" onClick={send} disabled={busy} aria-label="Entrar" className="h-[60px] rounded-2xl bg-brand-600 hover:bg-brand-800 text-white grid place-items-center transition duration-75 active:scale-95 shadow-card outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 disabled:opacity-60">{busy ? <Spinner /> : <Icon n="check" s={26} sw={2.4} />}</button>
       </div>
     </>
   );
@@ -83,24 +111,21 @@ async function serverLogin(pin) {
 export function LoginScreen({ ota, onLogin, onRelink }) {
   const { busy, error, setError, run } = useAction();
   const [relink, setRelink] = useState(false);
-  const loc = Retail.getLinkedName();
   const hint = Retail.takeDefaultPinHint();
   const pending = Outbox.loadOutbox().length;
   return (
-    <Shell>
-      <Brand />
-      <div className="bg-card border border-line rounded-2xl p-5">
-        <h1 className="text-[16px] font-semibold text-ink-900 text-center">Ingresa tu PIN</h1>
-        <div className="text-[13px] text-ink-500 text-center">{[loc.restaurant, loc.location].filter(Boolean).join(" · ") || "Acceso de empleado"}</div>
+    <PinShell foot={<VersionBadge ota={ota} className="mt-3 text-rail-ink hidden pos:flex" />}>
+      <div>
+        <h1 className="font-display text-[24px] font-bold text-ink-900 text-center">Ingresa tu PIN</h1>
         {hint && <Note type="ok" className="mt-3 text-center">Tienda creada. Tu PIN inicial es <b className="tnum">{hint}</b>. Cámbialo en el panel del negocio.</Note>}
         <PinPad busy={busy} error={error} setError={setError} onSubmit={(pin) => run(async () => { try { onLogin(await serverLogin(pin)); } catch (e) { throw new Error(pinError(e)); } })} />
         <button type="button" onClick={() => setRelink(true)} className="w-full mt-2 min-h-[44px] text-[13px] text-ink-500 hover:text-ink-900">Cambiar de sucursal</button>
       </div>
-      <VersionBadge ota={ota} />
+      <div className="pos:hidden"><VersionBadge ota={ota} /></div>
       {relink && (pending
         ? <Confirm title="Hay ventas sin enviar" action="Entendido" tone="primary" onOk={() => setRelink(false)} onClose={() => setRelink(false)}>Esta caja guarda {pending} venta(s) que todavía no llegan al servidor. Entra con tu PIN, revísalas y después cambia de sucursal.</Confirm>
         : <Confirm title="¿Desligar esta caja?" action="Desligar" onOk={onRelink} onClose={() => setRelink(false)}>Para volver a usarla hará falta el correo y la contraseña del dueño.</Confirm>)}
-    </Shell>
+    </PinShell>
   );
 }
 
@@ -120,14 +145,13 @@ export function LockOverlay({ session, expired, online, onUnlock }) {
   });
   return (
     <div ref={box} role="dialog" aria-modal="true" aria-label="Caja bloqueada" tabIndex={-1} className="fixed inset-0 z-[90] outline-none">
-      <Shell>
-        <div className="bg-card border border-line rounded-2xl p-5">
-          <Icon n="lock" s={24} cls="mx-auto text-brand-600" />
-          <h1 className="text-[16px] font-semibold text-ink-900 text-center mt-1">{expired ? "Tu sesión venció" : "Caja bloqueada"}</h1>
+      <PinShell>
+        <div>
+          <h1 className="font-display text-[24px] font-bold text-ink-900 text-center flex items-center justify-center gap-2"><Icon n="lock" s={22} sw={2.2} cls="text-brand-700" />{expired ? "Tu sesión venció" : "Caja bloqueada"}</h1>
           <div className="text-[13px] text-ink-500 text-center">{session.name} · tus ventas en curso siguen aquí</div>
           <PinPad busy={busy} error={error} setError={setError} onSubmit={submit} />
         </div>
-      </Shell>
+      </PinShell>
     </div>
   );
 }
@@ -173,9 +197,9 @@ export function SetupScreen({ ota, onLinked }) {
   return (
     <Shell wide>
       <Brand />
-      <div className="bg-card border border-line rounded-2xl p-5">
+      <div className="bg-card border border-line rounded-3xl shadow-card p-5 sm:p-6">
         {step === "login" && <form onSubmit={(e) => { e.preventDefault(); login(); }} className="space-y-3">
-          <div className="text-center"><h1 className="text-[16px] font-semibold text-ink-900">Configurar esta caja</h1><p className="text-[13px] text-ink-500">Entra con la cuenta del dueño o administrador</p></div>
+          <div className="text-center"><h1 className="font-display text-[20px] font-bold text-ink-900">Configurar esta caja</h1><p className="text-[13px] text-ink-500">Entra con la cuenta del dueño o administrador</p></div>
           <Fld label="Correo"><input value={v.email} onChange={on("email")} type="email" autoCapitalize="none" autoComplete="username" className={inputCls} /></Fld>
           <Fld label="Contraseña"><input value={v.password} onChange={on("password")} type="password" autoComplete="current-password" className={inputCls} /></Fld>
           {cfg && <Fld label="Dirección del servidor"><input value={url} onChange={(e) => setUrl(e.target.value)} inputMode="url" autoCapitalize="none" className={inputCls} /></Fld>}
@@ -185,7 +209,7 @@ export function SetupScreen({ ota, onLinked }) {
           {!cfg && <button type="button" onClick={() => setCfg(true)} className="w-full min-h-[44px] text-[13px] text-ink-500">Configurar conexión</button>}
         </form>}
         {step === "register" && <form onSubmit={(e) => { e.preventDefault(); register(); }} className="space-y-3">
-          <div className="text-center"><h1 className="text-[16px] font-semibold text-ink-900">Crear tu tienda</h1><p className="text-[13px] text-ink-500">Hasta 6 meses gratis, sin tarjeta</p></div>
+          <div className="text-center"><h1 className="font-display text-[20px] font-bold text-ink-900">Crear tu tienda</h1><p className="text-[13px] text-ink-500">Hasta 6 meses gratis, sin tarjeta</p></div>
           {/* El giro nombra los atributos del catálogo: se elige antes de capturar. */}
           <div role="radiogroup" aria-label="¿Qué vendes?"><div className="text-[13px] font-medium text-ink-700 mb-1">¿Qué vendes?</div>
             <div className="grid grid-cols-2 gap-2">{Object.keys(STORE_HINT).map((g) => (
@@ -200,9 +224,9 @@ export function SetupScreen({ ota, onLinked }) {
           <button type="button" onClick={() => go("login")} className="w-full min-h-[44px] text-[13px] text-ink-500">Ya tengo cuenta</button>
         </form>}
         {step === "location" && <>
-          <h1 className="text-[16px] font-semibold text-ink-900 text-center">Elige la sucursal</h1><p className="text-[13px] text-ink-500 text-center mb-3">Esta caja quedará ligada a ella</p>
+          <h1 className="font-display text-[20px] font-bold text-ink-900 text-center">Elige la sucursal</h1><p className="text-[13px] text-ink-500 text-center mb-3">Esta caja quedará ligada a ella</p>
           <div className="space-y-2 max-h-[50dvh] overflow-y-auto">{places.map((w) => (
-            <button key={w.id} type="button" onClick={() => { Retail.linkLocation(w); onLinked(); }} className="w-full min-h-[60px] px-3 rounded-xl border border-line hover:border-brand-600 text-left">
+            <button key={w.id} type="button" onClick={() => { Retail.linkLocation(w); onLinked(); }} className="w-full min-h-[60px] px-3 rounded-xl border border-line hover:border-brand-600 hover:bg-brand-50 text-left transition duration-100 active:scale-[.98]">
               <span className="block text-[14px] font-semibold text-ink-900 truncate">{w.name}</span><span className="block text-[13px] text-ink-500 truncate">{w.restaurantName}{w.businessType !== "RETAIL" && " · no es tienda"}</span></button>))}</div>
           <button type="button" onClick={() => go("login")} className="w-full mt-2 min-h-[44px] text-[13px] text-ink-500">Volver</button>
         </>}

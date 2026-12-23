@@ -6,10 +6,13 @@ import { getDevice } from "@/lib/device";
 import { useData, usePerm } from "./context";
 import { InvoiceModal } from "./invoice";
 import { ReceiptModal, SlipModal, kickDrawer } from "./print";
-import { Btn, Card, Empty, Fld, IconBtn, Loading, Modal, Note, ScreenHead, SearchField, SetRow, Toggle, TotRow, inputCls, mx, newId, num, useAction, when } from "./ui";
+import { Btn, Card, Empty, Fld, IconBtn, Loading, Modal, Note, ScreenHead, SearchField, SetRow, Toggle, TotRow, inputCls, mx, newId, num, useAction, whenShort } from "./ui";
+import { Icon } from "./icons";
 
 const BADGE = { COMPLETED: "bg-emerald-50 text-emerald-700", PARTIAL_RETURN: "bg-amber-50 text-amber-800", RETURNED: "bg-surf text-ink-500", CANCELLED: "bg-red-50 text-red-700" };
-const Badge = ({ s }) => <span className={"text-[12px] font-medium px-2 py-0.5 rounded-md whitespace-nowrap " + (BADGE[s] || "bg-surf")}>{Retail.SALE_STATUS[s] || s}</span>;
+const Badge = ({ s }) => <span className={"font-sans tracking-normal text-[12px] font-medium px-2 py-0.5 rounded-md whitespace-nowrap " + (BADGE[s] || "bg-surf")}>{Retail.SALE_STATUS[s] || s}</span>;
+const PAY_ICON = { CASH: "cash", CARD_PRESENT: "card", TRANSFER: "swap", CREDIT: "users" };
+const payIcon = (s) => { const m = [...new Set((s.payments || []).filter((p) => num(p.amount) > 0).map((p) => p.method))]; return m.length === 1 ? PAY_ICON[m[0]] || "receipt" : "receipt"; };
 const left = (l) => Math.round((num(l.quantity) - num(l.returnedQty)) * 1000) / 1000;
 
 /** Ventas pasadas: buscar, reimprimir, facturar y devolver. */
@@ -35,10 +38,10 @@ export function SalesHistoryScreen() {
   const sale = state.sales.find((s) => s.id === selId) || null;
   const value = sale ? round2(num(sale.total) - num(sale.returnedTotal)) : 0;
   const live = sale && ["COMPLETED", "PARTIAL_RETURN"].includes(sale.status);
-  if (!online) return <><ScreenHead icon="receipt" title="Ventas y devoluciones" /><Card><Empty icon="offline" title="Sin conexión" text="Las ventas pasadas se consultan en el servidor. Aparecerán al volver la conexión." /></Card></>;
+  if (!online) return <><ScreenHead title="Ventas y devoluciones" /><Card><Empty icon="offline" title="Sin conexión" text="Las ventas pasadas se consultan en el servidor. Aparecerán al volver la conexión." /></Card></>;
   return (
     <div className="flex flex-col pos:h-full pos:min-h-0">
-      <ScreenHead icon="receipt" title="Ventas y devoluciones" right={<SearchField value={q} onChange={setQ} placeholder="Folio, cliente o teléfono" className="w-full sm:w-80" />} />
+      <ScreenHead title="Ventas y devoluciones" right={<SearchField value={q} onChange={setQ} placeholder="Folio, cliente o teléfono" className="w-full sm:w-80" />} />
       <div className="grid grid-cols-1 pos:grid-cols-[minmax(0,1fr)_minmax(320px,.8fr)] gap-3 pos:min-h-0 pos:flex-1 pos:grid-rows-[minmax(0,1fr)]">
         <Card className={"overflow-hidden min-h-0 flex-col " + (sale ? "hidden pos:flex" : "flex")}>
           <div className="pos:overflow-y-auto min-h-0">
@@ -46,24 +49,25 @@ export function SalesHistoryScreen() {
               : state.sales.length === 0 ? <Empty icon="receipt" title={q ? "Ninguna venta coincide" : "Aún no hay ventas"} />
               : state.sales.map((s) => (
                 <button key={s.id} type="button" aria-pressed={s.id === selId} onClick={() => setSelId(s.id)}
-                  className={"w-full flex items-center gap-3 px-4 py-2.5 min-h-[60px] text-left border-b border-line " + (s.id === selId ? "bg-brand-50" : "hover:bg-surf")}>
+                  className={"w-full flex items-center gap-3 px-3 py-2 min-h-[62px] text-left border-b border-line transition-colors active:bg-brand-100 " + (s.id === selId ? "bg-brand-50 shadow-[inset_3px_0_0_#ea580c]" : "hover:bg-field")}>
+                  <span className={"w-10 h-10 shrink-0 grid place-items-center rounded-xl " + (s.id === selId ? "bg-brand-600 text-white" : "bg-surf text-ink-500")}><Icon n={payIcon(s)} s={20} /></span>
                   <span className="min-w-0 flex-1"><span className="flex items-center gap-2 text-[14px] font-semibold text-ink-900"><span className="tnum">{s.folio}</span>{s.status !== "COMPLETED" && <Badge s={s.status} />}</span>
-                    <span className="block text-[13px] text-ink-500 truncate">{when(s.createdAt)} · {s.customerName || "Mostrador"}</span></span>
-                  <span className="tnum text-[15px] font-semibold text-ink-900">{mx(s.total)}</span>
+                    <span className="block text-[13px] text-ink-500 truncate">{whenShort(s.createdAt)} · {s.customerName || "Mostrador"}</span></span>
+                  <span className={"fig text-[17px] " + (s.status === "CANCELLED" || s.status === "RETURNED" ? "text-ink-400 line-through" : "text-ink-900")}>{mx(s.total)}</span>
                 </button>
               ))}
           </div>
         </Card>
         <Card className={"overflow-hidden min-h-0 flex-col " + (sale ? "flex" : "hidden pos:flex")}>
           {!sale ? <Empty icon="receipt" title="Elige una venta" text="Podrás ver el detalle, reimprimir el ticket, pedir factura o devolver." /> : <>
-            <div className="flex items-center gap-1 px-2 py-1 border-b border-line shrink-0">
+            <div className="flex items-center gap-1 px-2 py-2.5 border-b border-line shrink-0">
               <IconBtn icon="arrow" label="Volver a la lista" className="pos:hidden" onClick={() => setSelId(null)} />
-              <div className="flex-1 px-2"><div className="flex items-center gap-2 font-semibold text-ink-900"><span className="tnum">{sale.folio}</span><Badge s={sale.status} /></div>
-                <div className="text-[13px] text-ink-500">{when(sale.createdAt)} · {sale.createdByName || "—"}</div></div>
+              <div className="flex-1 px-2"><div className="flex items-center gap-2 font-display text-[19px] font-bold text-ink-900"><span className="tnum">{sale.folio}</span><Badge s={sale.status} /></div>
+                <div className="text-[13px] text-ink-500">{whenShort(sale.createdAt)} · {sale.createdByName || "—"}</div></div>
             </div>
             <div className="p-4 space-y-2 pos:overflow-y-auto min-h-0 flex-1">
               {(sale.lines || []).map((l) => (
-                <div key={l.id} className="flex justify-between gap-3 text-[14px]"><span className="min-w-0"><span className="block text-ink-900 truncate">{l.productName}</span>
+                <div key={l.id} className="flex justify-between gap-3 text-[14px]"><span className="min-w-0"><span className="block text-ink-900 font-medium truncate">{l.productName}</span>
                   <span className="tnum block text-[12px] text-ink-500">{num(l.quantity)} × {mx(l.unitPrice)}{num(l.returnedQty) > 0 && ` · devuelto ${num(l.returnedQty)}`}</span></span><span className="tnum text-ink-900">{mx(l.subtotal)}</span></div>
               ))}
               <div className="border-t border-line pt-2 space-y-1">

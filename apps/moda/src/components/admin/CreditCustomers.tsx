@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { UserPlus } from "lucide-react";
-import { DataCard, EmptyState } from "@/components/admin/atoms";
+import { DataCard, EmptyState, RowsLoading } from "@/components/admin/atoms";
 import { money } from "@/lib/admin-format";
 import api from "@/lib/admin-api";
 import type { Customer } from "@/lib/retail";
@@ -45,16 +45,16 @@ export default function CreditCustomers() {
         <label className="flex h-11 items-center gap-2 text-[13px] text-[var(--tx-mut)]"><input type="checkbox" checked={debt} onChange={(e) => setDebt(e.target.checked)} className="h-5 w-5" />Solo los que deben</label>
       </div>}>
       {err && <p role="alert" className="mb-3 rounded-xl px-3 py-2 text-[13px] font-semibold" style={{ background: "var(--err-soft)", color: "var(--err)" }}>{err}</p>}
-      {list === null ? <p className="py-6 text-center text-[13px] text-[var(--tx-mut)]">Cargando…</p>
+      {list === null ? <RowsLoading rows={3} />
         : !list.length ? <EmptyState icon={UserPlus} title={q || debt ? "Nadie coincide" : "Aún no registras clientes"} hint={q || debt ? "Cambia la búsqueda." : "Se dan de alta en la caja, en Clientes. Ahí también se reciben sus abonos."} />
         : <>
           <p className="mb-2 text-[13px] text-[var(--tx-mut)]">Te deben <b className="tnum text-[var(--tx-hi)]">{money(owed)}</b></p>
-          <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-left text-[13px]">
-            <thead><tr className="border-b text-[11px] font-semibold uppercase tracking-wide text-[var(--tx-mut)]" style={bd}><th className="py-2.5 pr-3">Cliente</th><th className="py-2.5 pr-3">Teléfono</th><th className="py-2.5 pr-3 text-right">Debe</th><th className="py-2.5 text-right">Límite</th></tr></thead>
+          <div className="overflow-x-auto"><table className="w-full text-left text-[14px] sm:min-w-[560px]">
+            <thead><tr className="border-b text-[13px] font-medium text-[var(--tx-mut)]" style={bd}><th className="py-2.5 pr-3">Cliente</th><th className="hidden py-2.5 pr-3 sm:table-cell">Teléfono</th><th className="py-2.5 pr-3 text-right">Debe</th><th className="py-2.5 text-right">Límite</th></tr></thead>
             <tbody>{list.map((c) => (
               <tr key={c.id} className="border-b" style={bd}>
                 <td className="py-2.5 pr-3 font-semibold text-[var(--tx-hi)]">{c.name}</td>
-                <td className="tnum py-2.5 pr-3 text-[var(--tx-mut)]">{c.phone || "—"}</td>
+                <td className="tnum hidden py-2.5 pr-3 text-[var(--tx-mut)] sm:table-cell">{c.phone || "—"}</td>
                 <td className="tnum py-2.5 pr-3 text-right font-bold" style={{ color: Number(c.balance) > 0 ? "var(--err)" : "var(--tx-mut)" }}>{money(Number(c.balance || 0))}</td>
                 <td className="py-1.5 text-right">{edit?.id === c.id ? (
                   <form className="inline-flex gap-2" onSubmit={(e) => { e.preventDefault(); save(); }}>

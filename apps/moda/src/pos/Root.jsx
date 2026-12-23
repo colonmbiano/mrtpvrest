@@ -87,7 +87,8 @@ export function Root() {
     setReady(true);
   })().catch(() => setReady(true)); }, [apply]);
 
-  useEffect(() => { document.documentElement.setAttribute("data-theme", device.theme); }, [device.theme]);
+  // Al salir hacia /admin se quita: el panel es siempre claro.
+  useEffect(() => { const el = document.documentElement; el.setAttribute("data-theme", device.theme); return () => el.removeAttribute("data-theme"); }, [device.theme]);
 
   /* ---------- Conexión ---------- */
   useEffect(() => {

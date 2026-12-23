@@ -6,7 +6,7 @@ import { addLine, cartTotals, discountAmount, itemCount, linePrice, lineTotal } 
 import { useData, useGiro, useProducts, usePerm } from "./context";
 import { LabelModal } from "./print";
 import { Icon } from "./icons";
-import { Btn, Card, Empty, Fld, IconBtn, Modal, Note, Segmented, Thumb, TotRow, decimal, inputCls, mx, num, swatch } from "./ui";
+import { Avatar, Btn, Card, Empty, Fld, IconBtn, Modal, Note, Segmented, Stock, Thumb, TotRow, Visor, decimal, inputCls, mx, num, swatch } from "./ui";
 
 const plain = (v) => (v && v !== "Único" && v !== "Única" ? v : "");
 
@@ -21,20 +21,20 @@ function stockFor(p, l) {
 /** Ventas en curso. Cada pestaña es un botón y su ✕ es otro, uno junto al otro. */
 export function TicketTabs({ tickets, activeId, onSwitch, onAdd, onClose }) {
   return (
-    <div className="flex items-stretch gap-2 overflow-x-auto shrink-0 pb-0.5" role="group" aria-label="Ventas en espera">
+    <div className="flex items-stretch gap-2 overflow-x-auto shrink-0 -m-0.5 p-0.5 [scrollbar-width:none]" role="group" aria-label="Ventas en espera">
       {tickets.map((t, i) => {
         const on = t.id === activeId;
         return (
-          <div key={t.id} className={"flex items-center rounded-xl border shrink-0 " + (on ? "bg-brand-100 border-brand-600" : "bg-card border-line")}>
-            <button type="button" onClick={() => onSwitch(t.id)} aria-pressed={on} className="min-h-[48px] pl-3 pr-1 text-left rounded-l-xl">
-              <span className={"block text-[13px] font-semibold " + (on ? "text-brand-700" : "text-ink-900")}>{t.customer?.name || `Venta ${i + 1}`}</span>
+          <div key={t.id} className={"flex items-center rounded-xl border shrink-0 transition-colors " + (on ? "bg-card border-brand-600 ring-1 ring-brand-600 shadow-card" : "bg-transparent border-line hover:bg-card")}>
+            <button type="button" onClick={() => onSwitch(t.id)} aria-pressed={on} className="min-h-[46px] pl-3.5 pr-1 text-left rounded-l-xl">
+              <span className={"block text-[13px] font-semibold " + (on ? "text-brand-700" : "text-ink-700")}>{t.customer?.name || `Venta ${i + 1}`}</span>
               <span className="tnum block text-[12px] text-ink-500">{itemCount(t.cart)} art · {mx(cartTotals(t.cart, t).total)}</span>
             </button>
-            <IconBtn icon="x" s={16} label={`Cerrar venta ${i + 1}`} onClick={() => onClose(t.id)} />
+            <IconBtn icon="x" s={16} label={`Cerrar venta ${i + 1}`} className="!h-[46px]" onClick={() => onClose(t.id)} />
           </div>
         );
       })}
-      <Btn icon="plus" onClick={onAdd} className="shrink-0 border-dashed">Nueva</Btn>
+      <Btn icon="plus" onClick={onAdd} className="shrink-0 !bg-transparent border-dashed !border-ink-400 hover:!bg-card">Nueva</Btn>
     </div>
   );
 }
@@ -56,12 +56,12 @@ function QtyInput({ l, onQty }) {
   const step = (d) => { setText(null); onQty(round3(Math.max(pack, num(l.qty) + d * pack))); };
   const what = l.byPackage ? `Cajas de ${l.name}` : `Cantidad de ${l.name}`;
   return (
-    <div className="flex items-center rounded-xl border border-line bg-surf">
+    <div className="flex items-center rounded-xl border border-line bg-field">
       <IconBtn icon="minus" s={16} label={`Restar ${l.name}`} disabled={num(l.qty) <= pack} onClick={() => step(-1)} />
       <input data-testid="cart-qty-input" aria-label={what} inputMode={free ? "decimal" : "numeric"} autoComplete="off"
         value={text ?? String(shown)} onChange={(e) => type(e.target.value)} onFocus={(e) => e.target.select()} onBlur={() => setText(null)}
         onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
-        className="tnum w-14 h-12 text-center text-[15px] font-semibold text-ink-900 bg-transparent outline-none focus:bg-card" />
+        className="fig w-12 sm:w-14 pos:w-11 xl:w-14 h-12 text-center text-[17px] text-ink-900 bg-transparent outline-none rounded-md focus:bg-card focus:ring-2 focus:ring-brand-500" />
       <IconBtn icon="plus" s={16} label={`Sumar ${l.name}`} onClick={() => step(1)} />
     </div>
   );
@@ -78,13 +78,13 @@ function CartRow({ l, priceListId, product, onChange, onRemove }) {
   const size = plain(l.size);
   const isSwatch = giroConfig(giro).attrs.find((a) => a.key === "color")?.swatch;
   return (
-    <div data-testid="cart-row" className={"flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 pos:px-4 py-2 border-b border-line " + COLS}>
-      <div className="flex items-center gap-3 min-w-0 basis-full sm:basis-0 sm:flex-1">
-        <Thumb p={l} size={42} />
+    <div data-testid="cart-row" className={"a-added flex flex-wrap items-center gap-x-3 pos:gap-x-2 xl:gap-x-3 gap-y-1.5 pl-3 pr-1.5 py-2 border-b border-line " + COLS}>
+      <div className="flex items-center gap-3 pos:gap-2.5 min-w-0 basis-full sm:basis-0 sm:flex-1">
+        <Thumb p={{ ...l, cat: product?.cat }} size={46} />
         <div className="min-w-0">
-          <div className="text-[14px] font-semibold text-ink-900 leading-tight line-clamp-2">{l.name}</div>
-          <div className="text-[12px] text-ink-500"><span className="tnum">{l.sku}</span>
-            <span className="2xl:hidden">{[size, color].filter(Boolean).map((v) => ` · ${v}`)} · <span className="tnum">{mx(unit)}</span>{isBulkUnit(l.unit) && `/${unitLabel(l.unit)}`}</span></div>
+          <div className="text-[15px] font-semibold text-ink-900 leading-[1.2] line-clamp-2">{l.name}</div>
+          <div className="text-[12px] text-ink-500 mt-0.5"><span className="2xl:hidden"><span className="tnum font-medium text-ink-700">{mx(unit)}</span>{isBulkUnit(l.unit) ? `/${unitLabel(l.unit)}` : " c/u"}{[size, color].filter(Boolean).map((v) => ` · ${v}`)} <span className="pos:hidden xl:inline">· </span></span>
+            <span className="tnum inline pos:block xl:inline truncate">{l.sku}</span></div>
           {unit < l.price && <div className="text-[12px] text-emerald-700 font-medium">Precio especial (normal {mx(l.price)})</div>}
           {short && <div className="text-[12px] text-red-700 font-medium">{stock > 0 ? `Solo hay ${stock} ${unitLabel(l.unit)}` : "Sin existencia"}</div>}
         </div>
@@ -101,11 +101,17 @@ function CartRow({ l, priceListId, product, onChange, onRemove }) {
           </button>
         )}
       </div>
-      <span className="tnum ml-auto text-right text-[15px] font-bold text-ink-900 min-w-[84px]">{mx(lineTotal(l, priceListId))}</span>
-      <IconBtn icon="trash" s={17} label={`Quitar ${l.name}`} onClick={onRemove} className="hover:!text-red-700" />
+      <span className="fig ml-auto text-right text-[16px] text-ink-900 min-w-[88px]"><span key={l.qty} className="a-bump">{mx(lineTotal(l, priceListId))}</span></span>
+      <IconBtn icon="trash" s={17} label={`Quitar ${l.name}`} onClick={onRemove} className="!w-11 hover:!text-red-700" />
     </div>
   );
 }
+
+/** Acción secundaria de la venta: ícono arriba, nombre abajo. */
+const Tile = ({ icon, children, ...rest }) => (
+  <button type="button" {...rest} className="min-h-[60px] rounded-xl border border-line bg-field text-ink-700 text-[12px] font-medium flex flex-col items-center justify-center gap-1 transition duration-100 hover:bg-surf hover:text-ink-900 active:scale-95 disabled:opacity-45 disabled:active:scale-100 outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+    <Icon n={icon} s={20} />{children}</button>
+);
 
 export function SaleScreen({ ticket, patch, setCart, sel, go, tabs, onOpenQuote, onPickCustomer }) {
   const { priceLists, settings, online } = useData();
@@ -121,7 +127,7 @@ export function SaleScreen({ ticket, patch, setCart, sel, go, tabs, onOpenQuote,
   return (
     <div className="flex flex-col gap-3 pos:h-full pos:min-h-0">
       {tabs}
-      <div className="flex-1 min-h-0 grid grid-cols-1 pos:grid-cols-[minmax(0,1fr)_316px] xl:grid-cols-[minmax(0,1fr)_380px] gap-3 pos:grid-rows-[minmax(0,1fr)]">
+      <div className="flex-1 min-h-0 flex flex-col pos:grid pos:grid-cols-[minmax(0,1fr)_304px] xl:grid-cols-[minmax(0,1fr)_380px] gap-3 pos:grid-rows-[minmax(0,1fr)]">
         <Card className="flex flex-col min-w-0 min-h-0 overflow-hidden">
           <div className={"hidden px-4 h-9 border-b border-line text-[12px] font-semibold text-ink-500 " + COLS}>
             <span>Artículo</span><span data-testid="cart-col-size">{attrLabel(giro, "size") || "Talla"}</span><span data-testid="cart-col-color">{attrLabel(giro, "color") || "Color"}</span>
@@ -130,7 +136,7 @@ export function SaleScreen({ ticket, patch, setCart, sel, go, tabs, onOpenQuote,
           <div className="flex-1 min-h-0 pos:overflow-y-auto">
             {cart.map((l) => <CartRow key={l.key} l={l} priceListId={listId} product={byId.get(l.id)} onChange={(c) => change(l.key, c)} onRemove={() => setCart((c) => c.filter((x) => x.key !== l.key))} />)}
             {cart.length === 0 && (
-              <Empty icon="scan" title="Lista para vender"
+              <Empty icon="scan" title="Listo para vender"
                 text={products.length ? "Escanea un código o busca el producto por nombre arriba." : online ? "Todavía no hay productos con precio y existencia. Captúralos en el panel del negocio." : "Sin conexión y sin catálogo guardado en este equipo. Conéctate una vez para descargarlo."}>
                 {products.length > 0 && <Btn icon="tag" onClick={() => go("catalogo")}>Ver catálogo</Btn>}
               </Empty>
@@ -138,17 +144,22 @@ export function SaleScreen({ ticket, patch, setCart, sel, go, tabs, onOpenQuote,
           </div>
         </Card>
 
-        <div className="flex flex-col gap-3 min-h-0">
+        {/* En teléfono estas piezas van sueltas: así el total se queda pegado abajo. */}
+        <div className="contents pos:flex pos:flex-col gap-3 min-h-0">
           <div className="hidden xl:flex flex-col flex-1 min-h-0">
             {sel ? <ProductPanel key={sel.id} p={sel} onAdd={(line) => setCart((c) => addLine(c, line))} /> : <Card className="flex-1"><Empty icon="tag" title="Sin producto seleccionado" text="Aquí verás el detalle de lo último que agregues." /></Card>}
           </div>
           <Card className="flex flex-col xl:flex-none flex-1 min-h-0 overflow-hidden">
             <div className="p-3 space-y-2 pos:overflow-y-auto min-h-0 flex-1">
-              <div className="grid grid-cols-2 gap-2">
-                <Btn icon="users" onClick={onPickCustomer} className="!justify-start !px-3 min-w-0"><span className="truncate">{ticket.customer?.name || "Cliente"}</span></Btn>
-                <Btn icon="percent" disabled={!cart.length} className="!justify-start !px-3" onClick={() => authorize("apply_discount", (token) => setDiscount({ token }))}>Descuento</Btn>
-                <Btn icon="file" className="!justify-start !px-3" onClick={onOpenQuote}>Cotizar</Btn>
-                <Btn icon="tag" className="!justify-start !px-3" onClick={() => go("catalogo")}>Catálogo</Btn>
+              <button type="button" onClick={onPickCustomer} className={"w-full min-h-[52px] pl-1.5 pr-3 rounded-xl border flex items-center gap-2.5 text-left transition duration-100 active:scale-[.98] outline-none focus-visible:ring-2 focus-visible:ring-brand-500 " + (ticket.customer ? "border-line bg-card hover:bg-surf" : "border-dashed border-ink-400 hover:bg-surf")}>
+                {ticket.customer ? <Avatar name={ticket.customer.name} /> : <span className="w-10 h-10 grid place-items-center text-ink-400"><Icon n="users" s={20} /></span>}
+                <span className={"flex-1 min-w-0 truncate text-[14px] " + (ticket.customer ? "font-semibold text-ink-900" : "font-medium text-ink-700")}>{ticket.customer?.name || "Cliente"}</span>
+                <Icon n={ticket.customer ? "pencil" : "plus"} s={17} cls="text-ink-400" />
+              </button>
+              <div className="grid grid-cols-3 gap-2">
+                <Tile icon="percent" disabled={!cart.length} onClick={() => authorize("apply_discount", (token) => setDiscount({ token }))}>Descuento</Tile>
+                <Tile icon="file" onClick={onOpenQuote}>Cotizar</Tile>
+                <Tile icon="tag" onClick={() => go("catalogo")}>Catálogo</Tile>
               </div>
               {priceLists.length > 0 && (
                 <label className="flex items-center gap-2 text-[13px] text-ink-500">Precio
@@ -159,20 +170,24 @@ export function SaleScreen({ ticket, patch, setCart, sel, go, tabs, onOpenQuote,
                 </label>
               )}
             </div>
-            <div className="p-3 border-t border-line space-y-1.5 shrink-0 bg-card sticky bottom-0 pos:static rounded-b-2xl">
+          </Card>
+          <div className="sticky -bottom-3 -mx-3 px-3 py-2 bg-surf border-t border-line pos:static pos:m-0 pos:p-0 pos:border-0 shrink-0 space-y-2">
               {t.discount > 0 && <TotRow k="Subtotal" v={mx(t.subtotal)} />}
               {t.discount > 0 && (
                 <div className="flex items-center justify-between text-[13px]"><span className="text-ink-500">Descuento{ticket.discount.type === "percent" && ` ${ticket.discount.value}%`}</span>
                   <span className="flex items-center"><span className="tnum text-emerald-700 font-medium">-{mx(t.discount)}</span><IconBtn icon="x" s={15} label="Quitar descuento" className="!w-11 !h-9" onClick={() => patch({ discount: null })} /></span></div>
               )}
-              <div className="flex items-baseline justify-between"><span className="text-[15px] font-semibold text-ink-900">Total</span>
-                <span data-testid="sale-total" className="tnum text-[30px] leading-9 font-bold text-ink-900">{mx(t.total)}</span></div>
-              {settings.ivaRate > 0 && <TotRow k={`IVA ${settings.ivaRate}% incluido`} v={mx(t.iva)} />}
-              <Btn tone="primary" testid="btn-cobrar" disabled={!cart.length} onClick={() => go("checkout")} className="w-full !min-h-[56px] !text-[17px]">
-                Cobrar{cart.length > 0 && <span className="tnum">{mx(t.total)}</span>}
+              <div className="flex pos:flex-col gap-2">
+              <Visor className="flex-1 min-w-0 text-right !px-3 !py-1.5 pos:!px-4 pos:!py-3">
+                <div className="flex justify-between gap-2 text-[12px] pos:text-[13px] text-rail-ink"><span>Total</span><span className="tnum">{itemCount(cart)} {itemCount(cart) === 1 ? "artículo" : "artículos"}</span></div>
+                <div data-testid="sale-total" className="fig text-[24px] pos:text-[36px] leading-[1.15]">{mx(t.total)}</div>
+                {settings.ivaRate > 0 && <div className="hidden pos:block tnum text-[12px] text-rail-ink">Incluye {mx(t.iva)} de IVA ({settings.ivaRate}%)</div>}
+              </Visor>
+              <Btn tone="primary" testid="btn-cobrar" disabled={!cart.length} onClick={() => go("checkout")} className="w-[42%] pos:w-full !min-h-[60px] !text-[19px] font-display !font-bold">
+                Cobrar{cart.length > 0 && <Icon n="arrow" s={21} cls="rotate-180" />}
               </Btn>
-            </div>
-          </Card>
+              </div>
+          </div>
         </div>
       </div>
       {discount && <DiscountModal subtotal={t.subtotal} current={ticket.discount} onClose={() => setDiscount(false)}
@@ -219,13 +234,13 @@ export function ProductPanel({ p, onAdd }) {
     <Card className="flex flex-col flex-1 min-h-0 overflow-hidden">
       <div className="flex items-center gap-3 p-4 pb-2 shrink-0">
         <Thumb p={p} size={64} />
-        <div className="min-w-0 flex-1"><div className="font-semibold text-ink-900 leading-tight">{p.name}</div><div className="tnum text-[12px] text-ink-500">{p.sku}</div></div>
+        <div className="min-w-0 flex-1"><div className="font-display text-[17px] font-bold text-ink-900 leading-tight">{p.name}</div><div className="tnum text-[12px] text-ink-500">{p.sku}</div></div>
         <IconBtn icon="barcode" label="Imprimir etiqueta" onClick={() => setLabel(true)} />
       </div>
       <div className="px-4 pb-3 overflow-y-auto min-h-0 flex-1 space-y-3">
         <div className="flex items-end justify-between">
-          <div className="tnum text-2xl font-bold text-ink-900">{mx(line.price)}{isBulkUnit(p.unit) && <span className="text-[13px] font-normal text-ink-500">/{unitLabel(p.unit)}</span>}</div>
-          <div className={"text-[13px] font-medium " + (stock <= 0 ? "text-red-700" : low ? "text-amber-800" : "text-emerald-700")}>{stock > 0 ? `${stock} ${unitLabel(p.unit)}${low ? " · por agotarse" : ""}` : "Sin existencia"}</div>
+          <div className="fig text-[28px] leading-8 text-ink-900">{mx(line.price)}{isBulkUnit(p.unit) && <span className="font-sans text-[13px] font-normal text-ink-500">/{unitLabel(p.unit)}</span>}</div>
+          <Stock qty={stock} unit={unitLabel(p.unit)} low={low} className="!text-[13px]" />
         </div>
         {line.priceTiers?.length > 0 && <Note>{line.priceTiers.map((t) => <div key={t.minQty} className="flex justify-between"><span>Desde {t.minQty} {unitLabel(p.unit)}</span><span className="tnum font-medium">{mx(t.price)}</span></div>)}</Note>}
         {cfg.useVariantMatrix ? <>
@@ -251,7 +266,7 @@ function VariantPick({ label, value, set, options }) {
       <div className="text-[13px] text-ink-500 mb-1.5">{label}: <span className="text-ink-900 font-medium">{plain(value) || "Única"}</span></div>
       <div className="flex flex-wrap gap-2">{options.map((v) => (
         <button key={v} type="button" role="radio" aria-checked={v === value} onClick={() => set(v)}
-          className={"min-h-[48px] min-w-[48px] px-3 rounded-xl border text-[13px] font-medium inline-flex items-center gap-2 " + (v === value ? "border-brand-600 bg-brand-100 text-brand-700" : "border-line text-ink-700 hover:bg-surf")}>
+          className={"min-h-[48px] min-w-[48px] px-3 rounded-xl border text-[13px] font-medium inline-flex items-center gap-2 transition duration-100 active:scale-95 " + (v === value ? "border-brand-600 ring-1 ring-brand-600 bg-brand-50 text-brand-700" : "border-line text-ink-700 hover:bg-surf")}>
           {swatch[v] && <span style={{ background: swatch[v] }} className="w-5 h-5 rounded-full border border-black/20" />}{v}</button>))}</div>
     </div>
   );
@@ -260,14 +275,14 @@ function VariantPick({ label, value, set, options }) {
 /** Resultados del buscador de arriba: un toque agrega y se puede seguir. */
 export function SearchResults({ results, total, active, onPick, onAll }) {
   return (
-    <div role="listbox" aria-label="Productos encontrados" className="absolute inset-x-0 top-full mt-1 z-40 max-h-[60dvh] overflow-y-auto bg-card border border-line rounded-xl shadow-2xl">
+    <div role="listbox" aria-label="Productos encontrados" className="a-rise absolute inset-x-0 top-full mt-2 z-40 max-h-[64dvh] overflow-y-auto bg-card border border-line rounded-2xl shadow-pop p-1.5">
       {results.map((p, i) => (
         <button key={p.id} type="button" role="option" aria-selected={i === active} onClick={() => onPick(p)}
-          className={"w-full flex items-center gap-3 px-3 py-2 min-h-[56px] text-left border-b border-line " + (i === active ? "bg-brand-50" : "hover:bg-surf")}>
-          <Thumb p={p} size={38} />
+          className={"w-full flex items-center gap-3 px-2.5 py-1.5 min-h-[58px] text-left rounded-xl transition-colors active:bg-brand-100 " + (i === active ? "bg-brand-50" : "hover:bg-surf")}>
+          <Thumb p={p} size={44} />
           <span className="min-w-0 flex-1"><span className="block text-[14px] font-semibold text-ink-900 truncate">{p.name}{p.variantLabel && <span className="font-normal text-ink-500"> · {p.variantLabel}</span>}</span>
-            <span className="tnum block text-[12px] text-ink-500">{p.sku} · {p.stock > 0 ? `${p.stock} ${unitLabel(p.unit)}` : "sin existencia"}</span></span>
-          <span className="tnum text-[14px] font-bold text-ink-900">{mx(p.price)}</span><Icon n="plus" s={18} cls="text-brand-600" />
+            <span className="flex items-center gap-2 text-[12px] text-ink-500"><span className="tnum">{p.sku}</span><Stock qty={p.stock} unit={unitLabel(p.unit)} low={Retail.isLowStock(p)} /></span></span>
+          <span className="fig text-[16px] text-ink-900">{mx(p.price)}</span><span className="w-9 h-9 grid place-items-center rounded-lg bg-brand-100 text-brand-700"><Icon n="plus" s={18} sw={2.3} /></span>
         </button>
       ))}
       {results.length === 0 && <div className="px-4 py-5 text-[14px] text-ink-500 text-center">No hay productos con ese texto o código.</div>}

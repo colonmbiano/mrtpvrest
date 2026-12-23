@@ -7,7 +7,7 @@ import { useData, usePerm } from "./context";
 import { InvoiceModal } from "./invoice";
 import { ReceiptModal } from "./print";
 import { Icon } from "./icons";
-import { Btn, Card, Fld, IconBtn, Modal, Note, TotRow, Toggle, decimal, dialogOpen, hasMouse, inputCls, mx, num, useAction } from "./ui";
+import { Btn, Card, Fld, IconBtn, Modal, Note, TotRow, Toggle, Visor, decimal, dialogOpen, hasMouse, inputCls, mx, num, useAction } from "./ui";
 
 export function CheckoutScreen({ ticket, patch, go, onApprove, onPickCustomer }) {
   const { settings, storeInfo, priceLists, online, shift } = useData();
@@ -19,6 +19,8 @@ export function CheckoutScreen({ ticket, patch, go, onApprove, onPickCustomer })
   const [askShift, setAskShift] = useState(false);
   const { busy, run } = useAction();
   const amtRef = useRef(null);
+  // Con el teclado de la pantalla a la vista no hace falta el de Android.
+  const [ownPad] = useState(() => !hasMouse() && window.matchMedia("(min-width: 900px)").matches);
 
   const delivery = ticket.delivery || { on: false, fee: String(storeInfo?.deliveryFee || 0), address: "" };
   const setDelivery = (c) => patch({ delivery: { ...delivery, ...c } });
@@ -73,56 +75,74 @@ export function CheckoutScreen({ ticket, patch, go, onApprove, onPickCustomer })
   });
 
   const sug = isCash ? cashSuggestions(remaining) : [];
+  const key10 = (k) => setAmt((v) => (k === "del" ? v.slice(0, -1) : decimal(v + k).replace(/^0+(?=\d)/, "").slice(0, 9)));
   return (
-    <div className="grid grid-cols-1 pos:grid-cols-[minmax(0,1fr)_minmax(340px,.8fr)] gap-3 pos:h-full pos:min-h-0 pos:grid-rows-[minmax(0,1fr)]">
-      <Card className="p-3 flex flex-col gap-2.5 pos:overflow-y-auto min-h-0">
-        <div className="flex items-center gap-1 -my-1">
-          <IconBtn icon="arrow" label="Volver a la venta" onClick={() => go("venta")} />
-          <h1 className="text-lg font-semibold text-ink-900">Cobrar</h1>
-          <span className="tnum ml-auto text-[13px] text-ink-500">{lines.length > 0 ? `Faltan ${mx(remaining)}` : `${itemCount(cart)} artículos`}</span>
-        </div>
-        <div role="radiogroup" aria-label="Forma de pago" className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-          {options.map((o) => (
-            <button key={o.key} type="button" role="radio" aria-checked={o.key === opt.key} onClick={() => select(o.key)}
-              className={"flex items-center gap-2 px-2.5 py-1.5 min-h-[52px] rounded-xl border-2 text-left focus-visible:ring-2 focus-visible:ring-brand-500 " + (o.key === opt.key ? "border-brand-600 bg-brand-50" : "border-line hover:bg-surf")}>
-              <Icon n={o.icon} s={19} cls={o.key === opt.key ? "text-brand-600 shrink-0" : "text-ink-500 shrink-0"} />
-              <span className="min-w-0"><span className="block text-[13px] xl:text-[14px] font-semibold text-ink-900 leading-tight">{o.label}</span><span className="hidden xl:block text-[12px] text-ink-500 truncate">{o.sub}</span></span>
-            </button>
-          ))}
-        </div>
-        <Fld label={isCash ? "¿Con cuánto paga?" : "Cantidad a cobrar"}>
-          <input ref={amtRef} value={amt} onChange={(e) => setAmt(decimal(e.target.value))} onFocus={(e) => e.target.select()} inputMode="decimal" autoComplete="off" placeholder={mx(remaining)}
-            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); submit(); } }}
-            className={inputCls + " !h-14 tnum text-right !text-2xl font-bold"} />
-        </Fld>
-        {sug.length > 0 && (
-          <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${sug.length}, minmax(0, 1fr))` }}>
-            {sug.map((v, i) => <Btn key={v} tone={i === 0 ? "soft" : "ghost"} className="!px-1 tnum" onClick={() => setAmt(String(v))}>{i === 0 ? "Exacto" : mx(v).replace(/\.00$/, "")}</Btn>)}
+    <div className="flex flex-col pos:grid pos:grid-cols-[minmax(0,1fr)_296px] xl:grid-cols-[minmax(0,1fr)_400px] gap-3 pos:h-full pos:min-h-0 pos:grid-rows-[minmax(0,1fr)]">
+      <Card className="p-3 pos:overflow-y-auto min-h-0 flex flex-col pos:grid pos:grid-cols-[164px_minmax(0,1fr)] xl:grid-cols-[230px_minmax(0,1fr)] gap-3 pos:content-start">
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center gap-1 pos:h-12">
+            <IconBtn icon="arrow" label="Volver a la venta" onClick={() => go("venta")} />
+            <h1 className="font-display text-[22px] font-bold text-ink-900">Cobrar</h1>
           </div>
-        )}
-        {isCash && (
-          <div className="flex items-baseline justify-between"><span className="text-[14px] text-ink-500">Cambio</span>
-            <span aria-live="polite" className={"tnum text-2xl font-bold " + (change > 0 ? "text-emerald-700" : "text-ink-400")}>{mx(change)}</span></div>
-        )}
-        {["CARD_PRESENT", "TRANSFER"].includes(opt.method) && <Note>Cobra primero en tu terminal o confirma que llegó el dinero. La caja solo registra el pago; no está conectada al banco.</Note>}
-        {tooMuch && <Note type="error">Solo faltan {mx(remaining)}. Con {opt.label.toLowerCase()} no se entrega cambio.</Note>}
-        {absurd && <Note type="error">Revisa la cantidad: el cambio sería de {mx(change)}.</Note>}
-        {creditProblem && <Note type="error">{creditProblem}</Note>}
-        {isCredit && !creditProblem && c && <Note>{c.name} quedará debiendo <b className="tnum">{mx(num(c.balance) + creditUsed)}</b> de un límite de <span className="tnum">{mx(c.creditLimit)}</span>.</Note>}
-        {isCredit && !c?.id && <Btn icon="users" onClick={onPickCustomer}>Elegir cliente</Btn>}
-        {lines.length > 0 && (
-          <div className="rounded-xl border border-line divide-y divide-line">
-            {lines.map((l, i) => (
-              <div key={i} className="flex items-center gap-2 pl-3 text-[14px]"><Icon n="check" s={16} cls="text-emerald-700" /><span className="flex-1 text-ink-700">{l.label}</span>
-                <span className="tnum font-semibold text-ink-900">{mx(l.amount)}</span><IconBtn icon="x" s={15} label={`Quitar pago de ${mx(l.amount)}`} onClick={() => setLines((x) => x.filter((_, j) => j !== i))} /></div>
+          <div role="radiogroup" aria-label="Forma de pago" className="grid grid-cols-2 sm:grid-cols-3 pos:grid-cols-1 gap-2">
+            {options.map((o) => {
+              const on = o.key === opt.key;
+              return (
+                <button key={o.key} type="button" role="radio" aria-checked={on} onClick={() => select(o.key)}
+                  className={"flex items-center gap-2.5 pl-1.5 pr-2 min-h-[52px] pos:min-h-[50px] xl:min-h-[60px] rounded-xl border text-left transition duration-100 active:scale-[.97] outline-none focus-visible:ring-2 focus-visible:ring-brand-500 " + (on ? "border-brand-600 ring-1 ring-brand-600 bg-brand-50" : "border-line bg-card hover:bg-surf")}>
+                  <span className={"w-9 h-9 shrink-0 grid place-items-center rounded-lg transition-colors " + (on ? "bg-brand-600 text-white" : "bg-surf text-ink-500")}><Icon n={o.icon} s={20} /></span>
+                  <span className="min-w-0"><span className="block text-[13px] xl:text-[15px] font-semibold text-ink-900 leading-tight">{o.label}</span><span className="hidden xl:block text-[12px] text-ink-500 truncate">{o.sub}</span></span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-2 min-w-0 pos:pl-3 pos:border-l border-line">
+          <label className="block">
+            <span className="flex items-baseline justify-between text-[13px] font-medium text-ink-700 mb-1"><span>{isCash ? "¿Con cuánto paga?" : "Cantidad a cobrar"}</span>{lines.length > 0 && <span className="tnum text-brand-700 font-semibold">Faltan {mx(remaining)}</span>}</span>
+            <input ref={amtRef} aria-label={isCash ? "¿Con cuánto paga?" : "Cantidad a cobrar"} value={amt} onChange={(e) => setAmt(decimal(e.target.value))} onFocus={(e) => e.target.select()} inputMode={ownPad ? "none" : "decimal"} autoComplete="off" placeholder={mx(remaining)}
+              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); submit(); } }}
+              className={inputCls + " !h-[60px] fig text-right !text-[30px]"} />
+          </label>
+          {sug.length > 0 && (
+            <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${sug.length}, minmax(0, 1fr))` }}>
+              {sug.map((v, i) => <Btn key={v} tone="soft" className="!px-1 tnum !text-[15px]" onClick={() => setAmt(String(v))}>{i === 0 ? "Exacto" : mx(v).replace(/\.00$/, "")}</Btn>)}
+            </div>
+          )}
+          {/* Teclado propio: el de Android tapa media tablet justo al cobrar. */}
+          <div className="hidden pos:grid grid-cols-3 gap-2" role="group" aria-label="Teclado de cantidad">
+            {["7", "8", "9", "4", "5", "6", "1", "2", "3", ".", "0", "del"].map((k) => (
+              <button key={k} type="button" tabIndex={-1} onMouseDown={(e) => e.preventDefault()} onClick={() => key10(k)} aria-label={k === "del" ? "Borrar último número" : k === "." ? "Punto" : `Tecla ${k}`}
+                className="fig h-12 xl:h-14 rounded-xl border border-line bg-field text-[21px] text-ink-900 grid place-items-center transition duration-75 hover:bg-surf active:scale-95 active:bg-brand-100">
+                {k === "del" ? <Icon n="backspace" s={23} cls="text-ink-500" /> : k}</button>
             ))}
           </div>
-        )}
+          {isCash && (
+            <div className={"flex items-center justify-between rounded-xl px-3 min-h-[48px] border " + (change > 0 ? "bg-emerald-50 border-emerald-600/30 text-emerald-700" : "border-line text-ink-500")}><span className="text-[14px] font-medium">Cambio</span>
+              <span aria-live="polite" className="fig text-[26px]">{mx(change)}</span></div>
+          )}
+          {["CARD_PRESENT", "TRANSFER"].includes(opt.method) && <Note>Cobra primero en tu terminal o confirma que llegó el dinero. La caja solo registra el pago; no está conectada al banco.</Note>}
+          {tooMuch && <Note type="error">Solo faltan {mx(remaining)}. Con {opt.label.toLowerCase()} no se entrega cambio.</Note>}
+          {absurd && <Note type="error">Revisa la cantidad: el cambio sería de {mx(change)}.</Note>}
+          {creditProblem && <Note type="error">{creditProblem}</Note>}
+          {isCredit && !creditProblem && c && <Note>{c.name} quedará debiendo <b className="tnum">{mx(num(c.balance) + creditUsed)}</b> de un límite de <span className="tnum">{mx(c.creditLimit)}</span>.</Note>}
+          {isCredit && !c?.id && <Btn icon="users" onClick={onPickCustomer}>Elegir cliente</Btn>}
+          {lines.length > 0 && (
+            <div className="rounded-xl border border-line divide-y divide-line">
+              {lines.map((l, i) => (
+                <div key={i} className="a-added flex items-center gap-2 pl-3 text-[14px]"><Icon n="check" s={16} cls="text-emerald-700" /><span className="flex-1 text-ink-700">{l.label}</span>
+                  <span className="fig text-ink-900">{mx(l.amount)}</span><IconBtn icon="x" s={15} label={`Quitar pago de ${mx(l.amount)}`} onClick={() => setLines((x) => x.filter((_, j) => j !== i))} /></div>
+              ))}
+            </div>
+          )}
+        </div>
       </Card>
 
-      <Card className="flex flex-col min-h-0 overflow-hidden">
-        <div className="p-4 space-y-3 pos:overflow-y-auto min-h-0 flex-1">
-          <div className="divide-y divide-line">
+      <div className="contents pos:flex pos:flex-col gap-3 min-h-0">
+      <Card className="flex flex-col pos:flex-1 min-h-0 overflow-hidden">
+        <div className="p-3 space-y-3 pos:overflow-y-auto min-h-0 flex-1">
+          <div className="divide-y divide-line px-1">
             {cart.map((l) => (
               <div key={l.key} data-testid="checkout-row" className="flex justify-between gap-3 py-1.5 text-[13px]">
                 <span className="min-w-0"><span className="block text-ink-900 font-medium truncate">{l.name}</span><span className="tnum text-ink-500">{num(l.qty)} {unitLabel(l.unit)} × {mx(linePrice(l, ticket.priceListId))}</span></span>
@@ -131,7 +151,7 @@ export function CheckoutScreen({ ticket, patch, go, onApprove, onPickCustomer })
             ))}
           </div>
           <div className="flex items-center gap-2">
-            <Btn icon="users" onClick={onPickCustomer} className="flex-1 !justify-start min-w-0"><span className="truncate">{c ? [c.name, c.phone].filter(Boolean).join(" · ") : "Agregar cliente (opcional)"}</span></Btn>
+            <Btn icon="users" onClick={onPickCustomer} className="flex-1 !justify-start !px-3 min-w-0"><span className="truncate">{c ? [c.name, c.phone].filter(Boolean).join(" · ") : "Agregar cliente"}</span></Btn>
             {c && <IconBtn icon="x" label="Quitar cliente" onClick={() => patch({ customer: null })} />}
           </div>
           {priceLists.length > 0 && (
@@ -150,18 +170,24 @@ export function CheckoutScreen({ ticket, patch, go, onApprove, onPickCustomer })
             </div>
           )}
         </div>
-        <div className="p-4 pt-3 border-t border-line space-y-1.5 shrink-0 bg-card sticky bottom-0 pos:static rounded-b-2xl">
+      </Card>
+        <div className="sticky -bottom-3 -mx-3 px-3 py-2 bg-surf border-t border-line pos:static pos:m-0 pos:p-0 pos:border-0 shrink-0 space-y-2">
           {(t.discount > 0 || t.deliveryFee > 0) && <TotRow k="Subtotal" v={mx(t.subtotal)} />}
           {t.discount > 0 && <TotRow k="Descuento" v={"-" + mx(t.discount)} />}
           {t.deliveryFee > 0 && <TotRow k="Envío" v={mx(t.deliveryFee)} />}
-          <div className="flex items-baseline justify-between"><span className="font-semibold text-ink-900">Total</span><span data-testid="checkout-total" className="tnum text-[32px] leading-10 font-bold text-ink-900">{mx(t.total)}</span></div>
+          <div className="flex pos:flex-col gap-2">
+          <Visor className="flex-1 min-w-0 text-right !px-3 !py-1.5 pos:!px-4 pos:!py-3">
+            <div className="flex justify-between gap-2 text-[12px] pos:text-[13px] text-rail-ink"><span>Total</span><span className="tnum">{itemCount(cart)} {itemCount(cart) === 1 ? "artículo" : "artículos"}</span></div>
+            <div data-testid="checkout-total" className="fig text-[24px] pos:text-[36px] leading-[1.15]">{mx(t.total)}</div>
+          </Visor>
           {shift === null && <Note type="warn">No hay caja abierta: esta venta no entraría al corte.</Note>}
           {!online && <Note type="warn">Sin conexión: la venta se guarda aquí y se envía sola después.</Note>}
-          <Btn tone="primary" testid="btn-confirmar-cobro" busy={busy} disabled={blocked} onClick={submit} className="w-full !min-h-[56px] !text-[17px]">
-            {busy ? "Registrando…" : badQty ? "Revisa las cantidades" : partial ? `Agregar pago de ${mx(typed)}` : `Cobrar ${mx(t.total)}`}
+          <Btn tone="primary" testid="btn-confirmar-cobro" busy={busy} disabled={blocked} onClick={submit} className="w-[46%] pos:w-full !px-2 !min-h-[60px] !text-[16px] pos:!text-[18px] flex-wrap !gap-x-1.5 !gap-y-0 font-display !font-bold tnum">
+            {busy ? "Registrando…" : badQty ? "Revisa las cantidades" : partial ? <>Agregar pago de <span>{mx(typed)}</span></> : <>Cobrar <span>{mx(t.total)}</span></>}
           </Btn>
+          </div>
         </div>
-      </Card>
+      </div>
       {askShift && <NoShiftModal canSkip={!settings.requireShift} online={online} onClose={() => setAskShift(false)} onReady={() => { setAskShift(false); charge(); }} admin={can("manage_users")} />}
     </div>
   );
@@ -198,21 +224,29 @@ export function SuccessScreen({ sale, change, balance, newSale }) {
   const pending = !sale.folio;
   const methods = (sale.payments || []).map((p) => Retail.paymentLabel(p));
   return (
-    <Card className="pos:h-full p-5 flex flex-col items-center justify-center text-center gap-4 pos:overflow-y-auto">
-      <div className={"w-16 h-16 rounded-full grid place-items-center shrink-0 " + (pending ? "bg-amber-50 text-amber-800" : "bg-emerald-50 text-emerald-700")}><Icon n={pending ? "clock" : "check"} s={34} sw={2.4} /></div>
-      <div>
-        <h1 className="text-xl font-bold text-ink-900">{pending ? "Venta guardada en esta caja" : "Venta registrada"}</h1>
-        <p className="text-[14px] text-ink-500">{pending ? "Se enviará sola en cuanto vuelva la conexión." : <>Folio <span className="tnum" data-testid="sale-success-folio">{sale.folio}</span></>}</p>
+    <Card className="pos:h-full p-4 pos:p-5 grid pos:grid-cols-2 gap-5 content-center pos:content-stretch pos:overflow-y-auto">
+      {/* Lo que el cajero necesita ahora: cuánto dinero regresar. */}
+      <div className="rounded-2xl bg-rail text-white p-6 flex flex-col justify-center text-center min-h-[230px]">
+        <div className={"a-rise w-16 h-16 mx-auto rounded-full grid place-items-center shrink-0 text-rail " + (pending ? "bg-amber-500" : "bg-[#4ade80]")}><Icon n={pending ? "clock" : "check"} s={36} sw={2.8} cls={pending ? "" : "a-draw"} /></div>
+        {change > 0 ? <>
+          <div className="mt-4 text-[15px] text-rail-ink">Cambio</div>
+          <div data-testid="sale-success-change" className="fig text-[52px] leading-none text-[#86efac] mt-1">{mx(change)}</div>
+        </> : <div className="font-display text-[26px] font-bold mt-4">{pending ? "Guardada" : "Cobrada"}</div>}
       </div>
-      <div className="flex flex-wrap justify-center gap-3">
-        <div className="px-5 py-2 rounded-xl border border-line"><div className="text-[13px] text-ink-500">Total · {[...new Set(methods)].join(" + ")}</div><div data-testid="sale-success-total" className="tnum text-2xl font-bold text-ink-900">{mx(sale.total)}</div></div>
-        {change > 0 && <div className="px-5 py-2 rounded-xl bg-emerald-50 border border-emerald-600/40"><div className="text-[13px] text-emerald-700">Cambio</div><div data-testid="sale-success-change" className="tnum text-3xl font-bold text-emerald-700">{mx(change)}</div></div>}
-        {balance !== undefined && <div className="px-5 py-2 rounded-xl border border-line"><div className="text-[13px] text-ink-500">Saldo del cliente</div><div className="tnum text-2xl font-bold text-ink-900">{mx(balance)}</div></div>}
-      </div>
-      <div className="flex flex-wrap justify-center gap-2 w-full max-w-lg">
-        <Btn icon="printer" className="flex-1" onClick={() => setOpen("ticket")}>Ticket</Btn>
-        {!pending && <Btn icon="file" className="flex-1" disabled={!online || asked} onClick={() => setOpen("invoice")}>{asked ? "Factura solicitada" : "Pidió factura"}</Btn>}
-        <Btn tone="primary" icon="cart" className="basis-full !min-h-[56px] !text-[16px]" onClick={newSale}>Nueva venta</Btn>
+      <div className="flex flex-col justify-center gap-4 min-w-0">
+        <div>
+          <h1 className="font-display text-[26px] leading-8 font-bold text-ink-900">{pending ? "Venta guardada en esta caja" : "Venta registrada"}</h1>
+          <p className="text-[14px] text-ink-500">{pending ? "Se enviará sola en cuanto vuelva la conexión." : <>Folio <span className="tnum font-semibold text-ink-700" data-testid="sale-success-folio">{sale.folio}</span></>}</p>
+        </div>
+        <div className="border-y border-line py-3 space-y-1.5">
+          <div className="flex items-baseline justify-between gap-3"><span className="text-[14px] text-ink-500">Total · {[...new Set(methods)].join(" + ")}</span><span data-testid="sale-success-total" className="fig text-[24px] text-ink-900">{mx(sale.total)}</span></div>
+          {balance !== undefined && <div className="flex items-baseline justify-between gap-3"><span className="text-[14px] text-ink-500">Saldo del cliente</span><span className="fig text-[20px] text-ink-900">{mx(balance)}</span></div>}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Btn icon="printer" className="flex-1" onClick={() => setOpen("ticket")}>Ticket</Btn>
+          {!pending && <Btn icon="file" className="flex-1" disabled={!online || asked} onClick={() => setOpen("invoice")}>{asked ? "Factura solicitada" : "Pidió factura"}</Btn>}
+          <Btn tone="primary" icon="cart" className="basis-full !min-h-[60px] !text-[18px] font-display !font-bold" onClick={newSale}>Nueva venta</Btn>
+        </div>
       </div>
       {open === "ticket" && <ReceiptModal sale={sale} balance={balance} onClose={() => setOpen("")} />}
       {open === "invoice" && <InvoiceModal sale={sale} onClose={() => setOpen("")} onDone={() => { setAsked(true); setOpen(""); }} />}

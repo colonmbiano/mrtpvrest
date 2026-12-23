@@ -1,14 +1,15 @@
 "use client";
 
-import { createElement, FormEvent, ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { FormEvent, ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import {
-  Search, Filter, ChevronDown, PackagePlus, Pencil, ArrowLeftRight, ClipboardCheck,
-  AlertTriangle, Shirt, Wrench, Car, Boxes, DollarSign, RefreshCw, X, Plus, Layers, Trash2, Camera,
+  Search, ChevronDown, PackagePlus, Pencil, ArrowLeftRight, ClipboardCheck,
+  AlertTriangle, Shirt, Wrench, Car, Boxes, DollarSign, X, Plus, Layers, Trash2, Camera,
   ScanBarcode, ChevronUp, CheckCircle2, Sparkles, Upload,
 } from "lucide-react";
 import api from "@/lib/admin-api";
 import { money, num } from "@/lib/admin-format";
-import { StatCard, DataCard, StatusBadge } from "@/components/admin/atoms";
+import { DataCard, RefreshButton, StatCard, StatusBadge } from "@/components/admin/atoms";
+import { Thumb } from "@/pos/ui";
 import AdminTopbar from "@/components/admin/AdminTopbar";
 import BarcodeScannerModal from "@/components/BarcodeScannerModal";
 import PhotoPicker from "@/components/admin/PhotoPicker";
@@ -169,6 +170,7 @@ export default function CatalogoPage() {
   useEffect(() => {
     if (typeof window === "undefined") return;
     const sp = new URLSearchParams(window.location.search);
+    if (sp.get("ver") === "reabastecer") setStockFilter("reabastecer");
     const code = sp.get("nuevo");
     if (code === null) return;
     window.history.replaceState({}, "", window.location.pathname);
@@ -342,27 +344,20 @@ export default function CatalogoPage() {
     catch (err) { notify(errMsg(err)); } finally { setSaving(false); }
   }
 
-  const alerts = stock.filter((r) => stockStatus(Number(r.qty), Number(r.minQty)) !== "disponible").slice(0, 4);
-  // Aquí vivía "Actualizaciones recientes": tres entradas fijas con productos de
-  // ropa inventados ("Campera Puffer Beige · Hace 15 min") que se pintaban igual
-  // en una ferretería y no cambiaban nunca. No hay feed de auditoría del catálogo
-  // que alimentarlo, así que se quitó en vez de fingirlo.
-
   return (
     <div className="mx-auto w-full max-w-[1320px]">
-      <AdminTopbar title="Catálogo & Stock" subtitle="Gestiona tu inventario de productos, categorías y niveles de stock." searchPlaceholder="Buscar productos, SKU, categoría…" />
+      <AdminTopbar title="Catálogo" subtitle="Precios, existencias y mínimos de cada producto" actions={<RefreshButton onClick={load} loading={loading} />} />
 
       <div className="mb-4 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
         <label className="col-span-2 flex h-11 min-w-[200px] flex-1 items-center gap-2 rounded-xl border bg-[var(--surf-1)] px-3 sm:max-w-xs" style={{ borderColor: "var(--bd-1)" }}>
           <Search size={16} className="text-[var(--tx-dim)]" />
-          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar productos…" className="min-w-0 flex-1 bg-transparent text-[13px] outline-none text-[var(--tx-hi)] placeholder:text-[var(--tx-dim)]" />
+          <input value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Buscar productos" placeholder="Nombre, SKU o categoría" className="min-w-0 flex-1 bg-transparent text-[14px] outline-none text-[var(--tx-hi)] placeholder:text-[var(--tx-dim)]" />
         </label>
-        <span className="hidden sm:inline-flex h-11 items-center gap-2 rounded-xl border bg-[var(--surf-1)] px-3 text-[13px] font-semibold text-[var(--tx-mut)]" style={{ borderColor: "var(--bd-1)" }}><Filter size={15} /> Filtros</span>
         <Select value={categoryFilter} onChange={setCategoryFilter} label="Categoría" options={[{ v: "all", t: "Todas" }, ...categories.map((c) => ({ v: c, t: c }))]} />
         <Select value={stockFilter} onChange={setStockFilter} label="Estado" options={[{ v: "all", t: "Todos" }, { v: "disponible", t: "Disponible" }, { v: "reabastecer", t: "Por reabastecer" }, { v: "stock_bajo", t: "Stock bajo" }, { v: "sin_stock", t: "Sin stock" }]} />
         <div className="col-span-2 grid w-full grid-cols-3 gap-2 sm:ml-auto sm:flex sm:w-auto">
           <button type="button" onClick={() => setScanTarget("lookup")} className="inline-flex h-11 items-center justify-center gap-2 whitespace-nowrap rounded-xl border px-2 sm:px-4 text-[13px] font-bold" style={{ borderColor: "var(--brand-primary)", color: "var(--brand-dark)", background: "var(--iris-soft)" }}><ScanBarcode size={16} /> Escanear</button>
-          <button type="button" onClick={() => setModal("import")} aria-label="Importar CSV" className="inline-flex h-11 items-center justify-center gap-2 whitespace-nowrap rounded-xl border px-2 text-[13px] font-bold text-[var(--tx-hi)] sm:px-4" style={{ borderColor: "var(--bd-1)" }}><Upload size={16} /><span className="sm:hidden">CSV</span><span className="hidden sm:inline">Importar CSV</span></button>
+          <button type="button" onClick={() => setModal("import")} aria-label="Importar CSV" className="inline-flex h-11 items-center justify-center gap-2 whitespace-nowrap rounded-xl border bg-[var(--surf-1)] px-2 text-[13px] font-bold text-[var(--tx-hi)] sm:px-4" style={{ borderColor: "var(--bd-1)" }}><Upload size={16} /><span className="sm:hidden">CSV</span><span className="hidden sm:inline">Importar CSV</span></button>
           <button type="button" onClick={() => openCreate()} className="inline-flex h-11 items-center justify-center gap-2 whitespace-nowrap rounded-xl px-2 sm:px-4 text-[13px] font-bold text-white" style={{ background: "var(--brand-primary)" }}><PackagePlus size={16} /> <span className="sm:hidden">Nuevo</span><span className="hidden sm:inline">Nuevo producto</span></button>
         </div>
       </div>
@@ -398,24 +393,24 @@ export default function CatalogoPage() {
             style={{ borderColor: c.active ? "var(--brand-primary)" : "var(--bd-1)", background: c.active ? "var(--iris-soft)" : "var(--surf-1)" }}
           >
             <span className="tnum block text-[16px] font-bold leading-tight" style={{ color: c.warn ? "var(--warn)" : "var(--tx-hi)" }}>{c.value}</span>
-            <span className="block whitespace-nowrap text-[11px] text-[var(--tx-mut)]">{c.label}</span>
+            <span className="block whitespace-nowrap text-[12px] text-[var(--tx-mut)]">{c.label}</span>
           </button>
         ))}
       </div>
       <div className="hidden md:block">
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 pos:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4">
         {/* Los valores son reales (salen del catálogo y del stock); los "12.5% vs.
             mes anterior" y las curvitas eran constantes inventadas. Fuera hasta
             que exista comparativa histórica de verdad. */}
-        <StatCard icon={giroIcon(giro)} tone="green" title="Productos activos" value={loading ? "—" : num(stats.skuCount)} />
-        <StatCard icon={AlertTriangle} tone="orange" title="Por reabastecer" value={loading ? "—" : num(stats.low)} trend={`${stats.low} por revisar`} trendTone="warn" />
-        <StatCard icon={Boxes} tone="purple" title="Categorías" value={loading ? "—" : num(stats.cats)} />
-        <StatCard icon={DollarSign} tone="blue" title="Valor inventario" value={loading ? "—" : money(stats.value)} />
+        <StatCard strong icon={DollarSign} title="Valor del inventario" value={money(stats.value)} loading={loading} />
+        <StatCard icon={giroIcon(giro)} title="Productos activos" value={num(stats.skuCount)} loading={loading} />
+        <StatCard icon={AlertTriangle} tone="orange" title="Por reabastecer" value={num(stats.low)} loading={loading} />
+        <StatCard icon={Boxes} title="Categorías" value={num(stats.cats)} loading={loading} />
       </div>
 
       </div>
 
-      <DataCard title="Inventario de productos" className="mt-4" action={<button type="button" onClick={load} disabled={loading} className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-2 text-[12px] font-semibold text-[var(--tx-mut)] disabled:opacity-50"><RefreshCw size={13} className={loading ? "animate-spin" : ""} /> Actualizar</button>}>
+      <DataCard title="Productos" className="mt-4" action={<span className="text-[13px] text-[var(--tx-mut)]">{num(rows.length)} de {num(stock.length)}</span>}>
         {/* Vista móvil en tarjetas (< md): cero desbordamiento horizontal y controles >= 44px */}
         <div className="md:hidden space-y-2.5">
           {rows.map((r) => {
@@ -424,10 +419,10 @@ export default function CatalogoPage() {
             return (
               <div key={r.id} className="rounded-2xl border p-3.5 space-y-2.5" style={{ borderColor: "var(--bd-1)", background: "var(--surf-1)" }}>
                 <div className="flex items-start justify-between gap-2">
-                  <Thumb src={r.sku.product.imageUrl} giro={giro} size={44} />
+                  <Thumb p={{ cat: r.sku.product.category || "", imageUrl: r.sku.product.imageUrl }} size={44} />
                   <div className="min-w-0 flex-1">
-                    <div className="text-[14px] font-bold text-[var(--tx-hi)]">{r.sku.product.name}</div>
-                    <div className="font-mono text-[11px] text-[var(--tx-mut)]">{r.sku.sku} · {r.sku.product.category || "Sin categoría"}</div>
+                    <div className="text-[15px] font-semibold text-[var(--tx-hi)]">{r.sku.product.name}</div>
+                    <div className="font-mono text-[12px] text-[var(--tx-mut)]">{r.sku.sku} · {r.sku.product.category || "Sin categoría"}</div>
                   </div>
                   <div className="flex flex-col items-end gap-1 shrink-0">
                     <StatusBadge status={st} label={statusLabel[st]} />
@@ -436,15 +431,15 @@ export default function CatalogoPage() {
                 </div>
                 <div className="grid grid-cols-3 gap-2 rounded-xl p-2.5 text-center" style={{ background: "var(--surf-2)" }}>
                   <div>
-                    <div className="text-[10px] uppercase text-[var(--tx-dim)]">Precio</div>
+                    <div className="text-[12px] text-[var(--tx-dim)]">Precio</div>
                     <div className="tnum text-[13px] font-bold text-[var(--tx-hi)]">{money(r.sku.price)}</div>
                   </div>
                   <div>
-                    <div className="text-[10px] uppercase text-[var(--tx-dim)]">Stock</div>
+                    <div className="text-[12px] text-[var(--tx-mut)]">Existencia</div>
                     <div className="tnum text-[13px] font-bold text-[var(--tx-hi)]">{num(r.qty)} {u}</div>
                   </div>
                   <div>
-                    <div className="text-[10px] uppercase text-[var(--tx-dim)]">Mínimo</div>
+                    <div className="text-[12px] text-[var(--tx-dim)]">Mínimo</div>
                     <div className="tnum text-[13px] font-semibold text-[var(--tx-mut)]">{num(r.minQty)} {u}</div>
                   </div>
                 </div>
@@ -466,8 +461,8 @@ export default function CatalogoPage() {
         <div tabIndex={0} role="region" aria-label="Inventario de productos" className="hidden md:block overflow-x-auto">
           <table className="w-full min-w-[820px] text-left">
             <thead>
-              <tr className="border-b text-[11px] font-semibold uppercase tracking-wide text-[var(--tx-dim)]" style={{ borderColor: "var(--bd-1)" }}>
-                <th className="py-2.5 pr-3">Producto</th><th className="py-2.5 pr-3">SKU</th><th className="py-2.5 pr-3">Categoría</th><th className="py-2.5 pr-3">Precio</th><th className="py-2.5 pr-3">Stock / Mín.</th><th className="py-2.5 pr-3">Estado</th><th className="py-2.5">Acciones</th>
+              <tr className="border-b text-[13px] font-medium text-[var(--tx-mut)]" style={{ borderColor: "var(--bd-1)" }}>
+                <th className="py-2.5 pr-3">Producto</th><th className="py-2.5 pr-3">SKU</th><th className="py-2.5 pr-3">Categoría</th><th className="py-2.5 pr-5 text-right">Precio</th><th className="py-2.5 pr-5 text-right">Existencia</th><th className="py-2.5 pr-3">Estado</th><th className="py-2.5">Acciones</th>
               </tr>
             </thead>
             <tbody>
@@ -475,20 +470,20 @@ export default function CatalogoPage() {
                 const st = stockStatus(Number(r.qty), Number(r.minQty));
                 const u = unitLabel(r.sku.unitOfMeasure);
                 return (
-                  <tr key={r.id} className="border-b text-[13px]" style={{ borderColor: "var(--bd-1)" }}>
-                    <td className="py-3 pr-3">
-                      <div className="flex items-center gap-2.5">
-                        <Thumb src={r.sku.product.imageUrl} giro={giro} size={36} />
+                  <tr key={r.id} className="border-b text-[14px]" style={{ borderColor: "var(--bd-1)" }}>
+                    <td className="py-2.5 pr-3">
+                      <div className="flex items-center gap-3">
+                        <Thumb p={{ cat: r.sku.product.category || "", imageUrl: r.sku.product.imageUrl }} size={42} />
                         <span className="min-w-0">
                           <span className="block truncate font-semibold text-[var(--tx-hi)]">{r.sku.product.name}</span>
-                          <span className="block truncate text-[11px] text-[var(--tx-mut)]">{variantLabelFor(giro, r.sku)}{!r.sku.isActive ? " · Pendiente de habilitar" : ""}</span>
+                          <span className="block truncate text-[13px] text-[var(--tx-mut)]">{[variantLabelFor(giro, r.sku), !r.sku.isActive && "Pendiente de habilitar"].filter((t) => t && t !== "Variante única").join(" · ")}</span>
                         </span>
                       </div>
                     </td>
                     <td className="py-3 pr-3 font-mono text-[12px] text-[var(--tx-mut)]">{r.sku.sku}</td>
                     <td className="py-3 pr-3 text-[var(--tx-mut)]">{r.sku.product.category || "—"}</td>
-                    <td className="tnum py-3 pr-3 font-semibold text-[var(--tx-hi)]">{money(r.sku.price)}</td>
-                    <td className="tnum py-3 pr-3 text-[var(--tx-hi)]">{num(r.qty)} {u}{Number(r.minQty) > 0 ? <span className="block text-[11px] text-[var(--tx-dim)]">mín. {num(r.minQty)}</span> : null}</td>
+                    <td className="tnum py-2.5 pr-5 text-right font-semibold text-[var(--tx-hi)]">{money(r.sku.price)}</td>
+                    <td className="tnum whitespace-nowrap py-2.5 pr-5 text-right text-[var(--tx-hi)]">{num(r.qty)} {u}{Number(r.minQty) > 0 ? <span className="block text-[12px] text-[var(--tx-dim)]">mín. {num(r.minQty)}</span> : null}</td>
                     <td className="py-3 pr-3">
                       <div className="flex flex-wrap gap-1">
                         <StatusBadge status={st} label={statusLabel[st]} />
@@ -497,12 +492,12 @@ export default function CatalogoPage() {
                     </td>
                     <td className="py-3">
                       <div className="flex items-center gap-1">
-                        <button type="button" onClick={() => openEdit(r)} aria-label="Editar SKU" className="grid h-9 w-9 place-items-center rounded-lg border text-[var(--tx-mut)] hover:bg-[var(--surf-2)]" style={{ borderColor: "var(--bd-1)" }}><Pencil size={14} /></button>
+                        <button type="button" onClick={() => openEdit(r)} aria-label="Editar SKU" className="grid h-10 w-10 place-items-center rounded-xl border text-[var(--tx-mut)] hover:bg-[var(--surf-2)]" style={{ borderColor: "var(--bd-1)" }}><Pencil size={14} /></button>
                         {giroConfig(giro).wholesale && (
-                          <button type="button" onClick={() => openTiers(r.sku)} aria-label="Precios de mayoreo" title="Precios de mayoreo" className="grid h-9 w-9 place-items-center rounded-lg border text-[var(--tx-mut)] hover:bg-[var(--surf-2)]" style={{ borderColor: "var(--bd-1)" }}><Layers size={14} /></button>
+                          <button type="button" onClick={() => openTiers(r.sku)} aria-label="Precios de mayoreo" title="Precios de mayoreo" className="grid h-10 w-10 place-items-center rounded-xl border text-[var(--tx-mut)] hover:bg-[var(--surf-2)]" style={{ borderColor: "var(--bd-1)" }}><Layers size={14} /></button>
                         )}
-                        <button type="button" onClick={() => { setTForm({ skuId: r.skuId, toLocationId: locations.find((l) => l.id !== activeLocationId)?.id || "", qty: "1" }); setModal("transfer"); }} aria-label="Traspasar" className="grid h-9 w-9 place-items-center rounded-lg border text-[var(--tx-mut)] hover:bg-[var(--surf-2)]" style={{ borderColor: "var(--bd-1)" }}><ArrowLeftRight size={14} /></button>
-                        <button type="button" onClick={() => { setCForm({ skuId: r.skuId, qty: String(r.qty) }); setModal("count"); }} aria-label="Conteo" className="grid h-9 w-9 place-items-center rounded-lg border text-[var(--tx-mut)] hover:bg-[var(--surf-2)]" style={{ borderColor: "var(--bd-1)" }}><ClipboardCheck size={14} /></button>
+                        <button type="button" onClick={() => { setTForm({ skuId: r.skuId, toLocationId: locations.find((l) => l.id !== activeLocationId)?.id || "", qty: "1" }); setModal("transfer"); }} aria-label="Traspasar" className="grid h-10 w-10 place-items-center rounded-xl border text-[var(--tx-mut)] hover:bg-[var(--surf-2)]" style={{ borderColor: "var(--bd-1)" }}><ArrowLeftRight size={14} /></button>
+                        <button type="button" onClick={() => { setCForm({ skuId: r.skuId, qty: String(r.qty) }); setModal("count"); }} aria-label="Conteo" className="grid h-10 w-10 place-items-center rounded-xl border text-[var(--tx-mut)] hover:bg-[var(--surf-2)]" style={{ borderColor: "var(--bd-1)" }}><ClipboardCheck size={14} /></button>
                       </div>
                     </td>
                   </tr>
@@ -512,27 +507,7 @@ export default function CatalogoPage() {
             </tbody>
           </table>
         </div>
-        <div className="pt-3 text-[12px] text-[var(--tx-mut)]">Mostrando {num(rows.length)} de {num(stock.length)} SKUs registrados ({num(stats.skuCount)} activos para venta)</div>
       </DataCard>
-
-      <div className="mt-4">
-        <DataCard title="Alertas de inventario">
-          {alerts.length === 0 ? <p className="py-6 text-center text-[13px] text-[var(--tx-mut)]">Todo el stock está sobre su mínimo. 🎉</p> : (
-            <ul className="space-y-2">
-              {alerts.map((r) => {
-                const st = stockStatus(Number(r.qty), Number(r.minQty));
-                return (
-                  <li key={r.id} className="flex items-center gap-3 rounded-xl px-2 py-2" style={{ background: "var(--surf-2)" }}>
-                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg" style={{ background: st === "sin_stock" ? "var(--err-soft)" : "var(--warn-soft)", color: st === "sin_stock" ? "var(--err)" : "var(--warn)" }}><AlertTriangle size={16} /></span>
-                    <span className="min-w-0 flex-1"><span className="block truncate text-[13px] font-semibold text-[var(--tx-hi)]">{r.sku.product.name} ({r.sku.sku})</span><span className="block text-[11px] text-[var(--tx-mut)]">{st === "sin_stock" ? "Sin stock disponible" : "Stock por debajo del mínimo"}</span></span>
-                    <span className="tnum shrink-0 text-[13px] font-bold" style={{ color: st === "sin_stock" ? "var(--err)" : "var(--warn)" }}>{num(r.qty)} uds.</span>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </DataCard>
-      </div>
 
       {modal === "product" && (
         <Modal title="Nuevo producto" onClose={() => setModal(null)}>
@@ -814,15 +789,6 @@ export default function CatalogoPage() {
   );
 }
 
-function Thumb({ src, giro, size }: { src?: string | null; giro: Giro; size: number }) {
-  return (
-    <span className="grid shrink-0 place-items-center overflow-hidden rounded-lg" style={{ width: size, height: size, background: "var(--surf-2)", color: "var(--tx-dim)" }}>
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      {src ? <img src={src} alt="" loading="lazy" className="h-full w-full object-cover" /> : createElement(giroIcon(giro), { size: Math.round(size * 0.42) })}
-    </span>
-  );
-}
-
 function Select({ value, onChange, label, options }: { value: string; onChange: (v: string) => void; label: string; options: Array<{ v: string; t: string }> }) {
   return (
     <label className="flex h-11 min-w-0 items-center gap-2 rounded-xl border bg-[var(--surf-1)] px-3 text-[13px] text-[var(--tx-mut)] sm:inline-flex" style={{ borderColor: "var(--bd-1)" }}>
@@ -881,7 +847,7 @@ function QtyField({ label, sku, value, onChange }: {
           <button
             type="button" onClick={() => setByPackage((b) => !b)}
             title={`1 caja = ${upp} ${unit}`}
-            className={"shrink-0 rounded-lg border px-2 py-1.5 text-[11px] " + (byPackage ? "font-semibold" : "text-[var(--tx-mut)]")}
+            className={"shrink-0 rounded-lg border px-2 py-1.5 text-[12px] " + (byPackage ? "font-semibold" : "text-[var(--tx-mut)]")}
             style={{ borderColor: "var(--bd-1)", color: byPackage ? "var(--brand-primary)" : undefined }}
           >
             {byPackage ? `= ${round3(Number(value) || 0)} ${unit}` : "por caja"}
@@ -903,7 +869,7 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
   }, []);
   return (
     <div className="fixed inset-0 z-[60] flex items-start justify-center overflow-y-auto overscroll-contain bg-black/40 sm:p-4" role="dialog" aria-modal="true" aria-label={title}>
-      <div className="min-h-full w-full bg-[var(--surf-1)] sm:my-6 sm:min-h-0 sm:max-w-xl sm:rounded-[20px] sm:border sm:shadow-2xl" style={{ borderColor: "var(--bd-1)" }}>
+      <div className="min-h-full w-full bg-[var(--surf-1)] sm:my-6 sm:min-h-0 sm:max-w-xl sm:rounded-[18px] sm:border sm:shadow-2xl" style={{ borderColor: "var(--bd-1)" }}>
         <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b bg-[var(--surf-1)] px-5 pb-3 sm:rounded-t-[20px]" style={{ borderColor: "var(--bd-1)", paddingTop: "max(0.75rem, env(safe-area-inset-top))" }}>
           <h2 className="truncate text-[17px] font-bold text-[var(--tx-hi)]">{title}</h2>
           <button type="button" onClick={onClose} aria-label="Cerrar" className="grid h-11 w-11 shrink-0 place-items-center rounded-lg text-[var(--tx-mut)] hover:bg-[var(--surf-2)]"><X size={20} /></button>
