@@ -7,7 +7,7 @@
 // y encolaba los tickets. Ahora: lecturas de combos/modificadores con where.in,
 // caché de receta, balanceAfter en memoria (sin findFirst) y stockMovement.createMany.
 
-const { consumePaidOrder } = require('../src/services/order-inventory.service');
+const { consumePaidOrder, consumePaidOrders } = require('../src/services/order-inventory.service');
 
 const ING1 = { id: 'ING1', name: 'Carne', stock: 1000, cost: 0.5, baseUnit: 'GRAM', locationId: 'locX', isPackaging: false, restaurantId: 'r1' };
 const ING2 = { id: 'ING2', name: 'Queso', stock: 500, cost: 0.2, baseUnit: 'GRAM', locationId: 'locX', isPackaging: false, restaurantId: 'r1' };
@@ -123,5 +123,43 @@ describe('consumePaidOrder — escrituras batcheadas', () => {
     await consumePaidOrder(tx, 'ord1', 'r1');
     expect(tx.comboSelection.findMany).not.toHaveBeenCalled();
     expect(tx.stockMovement.createMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('consumePaidOrders — consumo batcheado multi-orden (corte de repartidor)', () => {
+  it('prefetchea recetas y consolida descuentos y movimientos en un solo bloque para varias órdenes', async () => {
+    const tx = makeTx();
+    tx.order.findMany = jest.fn().mockResolvedValue([
+      {
+        id: 'ord1', paymentStatus: 'PAID', status: 'DELIVERED', orderType: 'DELIVERY',
+        locationId: 'locX', packagingPlan: null,
+        items: [{ id: 'oi1', menuItemId: 'miA', name: 'Tacos', notes: null, quantity: 2, weightKg: null, costSnapshot: null }],
+      },
+      {
+        id: 'ord2', paymentStatus: 'PAID', status: 'DELIVERED', orderType: 'DELIVERY',
+        locationId: 'locX', packagingPlan: null,
+        items: [{ id: 'oi2', menuItemId: 'miA', name: 'Tacos', notes: null, quantity: 3, weightKg: null, costSnapshot: null }],
+      },
+    ]);
+    tx.order.updateMany.mockResolvedValue({ count: 2 });
+    tx.orderItemModifier.findMany.mockResolvedValue([]);
+    tx.recipe.findMany.mockResolvedValue([{ id: 'rec1', menuItemId: 'miA', variantId: null, variant: null }]);
+
+    await consumePaidOrders(tx, ['ord1', 'ord2'], 'r1', { alreadyLocked: true });
+
+    expect(tx.order.updateMany).not.toHaveBeenCalled();
+    expect(tx.order.findMany).toHaveBeenCalledTimes(1);
+    expect(tx.restaurantConfig.findUnique).toHaveBeenCalledTimes(1);
+    expect(tx.recipe.findMany).toHaveBeenCalledTimes(1);
+    expect(tx.recipeItem.findMany).toHaveBeenCalledTimes(1);
+    expect(tx.ingredient.updateMany).toHaveBeenCalledTimes(1);
+    expect(tx.ingredient.updateMany.mock.calls[0][0].data.stock.decrement).toBeCloseTo(500);
+    expect(tx.stockMovement.createMany).toHaveBeenCalledTimes(1);
+    const movs = tx.stockMovement.createMany.mock.calls[0][0].data;
+    expect(movs).toHaveLength(2);
+    expect(movs[0]).toMatchObject({ refId: 'ord1', delta: -200, balanceAfter: 800 });
+    expect(movs[1]).toMatchObject({ refId: 'ord2', delta: -300, balanceAfter: 500 });
+    expect(tx.orderItem.updateMany).toHaveBeenCalledTimes(1);
+    expect(tx.orderItem.updateMany.mock.calls[0][0].where.id.in).toEqual(['oi1', 'oi2']);
   });
 });

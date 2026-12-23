@@ -1,6 +1,9 @@
 'use strict';
 
-jest.mock('../src/services/order-inventory.service', () => ({ consumePaidOrder: jest.fn(async () => {}) }));
+jest.mock('../src/services/order-inventory.service', () => ({
+  consumePaidOrder: jest.fn(async () => {}),
+  consumePaidOrders: jest.fn(async () => {}),
+}));
 jest.mock('@mrtpvrest/database', () => ({ prisma: {} }));
 jest.mock('../src/middleware/auth.middleware', () => ({
   authenticate: (req, _res, next) => {
@@ -21,7 +24,7 @@ jest.mock('../src/lib/cash-cut-mailer', () => ({ sendCashCutEmail: jest.fn(async
 const express = require('express');
 const request = require('supertest');
 const { prisma } = require('@mrtpvrest/database');
-const { consumePaidOrder } = require('../src/services/order-inventory.service');
+const { consumePaidOrder, consumePaidOrders } = require('../src/services/order-inventory.service');
 const { cutDriverCash, cashTransaction } = require('../src/lib/driver-cash-settlement');
 const cashRoutes = require('../src/routes/driver-cash.routes');
 const shiftRoutes = require('../src/routes/shifts.routes');
@@ -174,4 +177,20 @@ test('una apertura no puede cerrar silenciosamente el turno anterior', async () 
   const res = await request(app).post('/shifts/open').send({ openingFloat: 500, employeeId: 'd1' }).expect(409);
   expect(res.body.code).toBe('SHIFT_ALREADY_OPEN');
   expect(prisma.cashShift.update).not.toHaveBeenCalled();
+});
+
+test('corte con múltiples pedidos liquida en lote y usa consumePaidOrders', async () => {
+  const order2 = { ...order, id: 'o2', orderNumber: '6196', total: 200 };
+  const mov2 = { id: 'm2', driverId: 'd1', orderId: 'o2', type: 'INCOME', category: 'DELIVERY', amount: 200, approved: false };
+  prisma.driverCashMovement.findMany.mockResolvedValue([{ ...movement }, mov2]);
+  prisma.driverCashMovement.updateMany.mockResolvedValue({ count: 2 });
+  prisma.order.findMany.mockResolvedValue([{ ...order }, order2]);
+  prisma.order.updateMany.mockResolvedValue({ count: 2 });
+
+  const cut = await cutDriverCash(prisma, driver, { countedCash: 500, restaurantId: 'r1', shiftId: 'saturday' });
+  expect(cut.balance).toBe(500);
+  expect(prisma.order.updateMany).toHaveBeenCalledTimes(1);
+  expect(prisma.order.updateMany.mock.calls[0][0].where.id).toEqual({ in: ['o1', 'o2'] });
+  expect(consumePaidOrders).toHaveBeenCalledWith(prisma, ['o1', 'o2'], 'r1', { alreadyLocked: true });
+  expect(consumePaidOrder).not.toHaveBeenCalled();
 });
