@@ -101,6 +101,27 @@ export interface BackendProduct {
   skus: BackendSku[];
 }
 
+/** Producto que existe pero todavía no se vende: le falta el precio. Solo llega
+ *  a la sesión de un encargado, que es quien puede ponérselo. */
+export interface PendingProduct {
+  skuId: string;
+  productId: string;
+  name: string;
+  category: string | null;
+  brand: string | null;
+  imageUrl: string | null;
+  sku: string;
+  barcode: string | null;
+  size: string | null;
+  color: string | null;
+  material: string | null;
+  style: string | null;
+  unitOfMeasure: string;
+  price: number;
+  qty: number;
+  isActive: boolean;
+}
+
 // ── Forma que consume la UI de Retail+ ───────────────────────────────────────
 // Dos formas según el giro:
 //   · useVariantMatrix (ROPA)  → un UiProduct por PRODUCTO, con matriz talla×color.
@@ -220,6 +241,16 @@ export function searchProducts(products: UiProduct[], q: string): UiProduct[] {
   });
 }
 
+export const sameText = (a: string, b: string) => fold(a.trim()) !== "" && fold(a.trim()) === fold(b.trim());
+
+export function searchPending(pending: PendingProduct[], q: string): PendingProduct[] {
+  const words = fold(q).split(/\s+/).filter(Boolean);
+  return pending.filter((p) => {
+    const hay = fold([p.name, p.sku, p.barcode, p.category, p.size, p.color, p.material, p.style].join(" "));
+    return words.every((w) => hay.includes(w));
+  });
+}
+
 export const isLowStock = (p: UiProduct) => p.stock > 0 && p.minQty > 0 && p.stock <= p.minQty;
 
 function numOrNull(v: number | string | null | undefined): number | null {
@@ -229,7 +260,7 @@ function numOrNull(v: number | string | null | undefined): number | null {
 }
 
 /** Atributos del SKU en el orden que define el giro, ya formateados. */
-function variantLabelFor(s: BackendSku, giro: Giro): string {
+export function variantLabelFor(s: Pick<BackendSku, "size" | "color" | "material" | "style">, giro: Giro): string {
   return giroConfig(giro)
     .attrs.map((a) => s[a.key])
     .filter(Boolean)
@@ -531,6 +562,7 @@ export function unlink(): void {
 // UI no arranque en ropa y salte a ferretería al resolver el fetch.
 export interface Catalog {
   products: UiProduct[];
+  pending: PendingProduct[];
   priceLists: PriceList[];
   storeInfo: StoreInfo | null;
   settings: StoreSettings;
@@ -538,6 +570,7 @@ export interface Catalog {
 interface RawCatalog {
   products?: BackendProduct[];
   giro?: string;
+  pending?: PendingProduct[];
   priceLists?: PriceList[];
   storeInfo?: StoreInfo | null;
   settings?: Partial<StoreSettings>;
@@ -549,6 +582,7 @@ function readCatalog(data: RawCatalog): Catalog {
   setTenant({ giro });
   return {
     products: mapCatalogToProducts(data.products || [], giro),
+    pending: data.pending || [],
     priceLists: data.priceLists || [],
     storeInfo: data.storeInfo || getStoreInfo(),
     settings: { ...DEFAULT_SETTINGS, ...data.settings },
@@ -568,6 +602,28 @@ export async function fetchCatalog(): Promise<Catalog> {
 export async function cachedCatalog(): Promise<(Catalog & { savedAt: number }) | null> {
   const hit = await loadCatalog<RawCatalog>();
   return hit ? { ...readCatalog(hit.data), savedAt: hit.savedAt } : null;
+}
+
+export interface ProductInput {
+  name: string;
+  category: string | null;
+  brand: string | null;
+  barcode: string | null;
+  imageUrl: string | null;
+  price: number;
+  unitOfMeasure: string;
+  /** Sin valor = no tocar la existencia. */
+  qty?: number;
+}
+
+/** Alta (sin `skuId`) o captura de precio de un producto que ya existe. */
+export async function saveProduct(input: ProductInput, key: string, skuId?: string): Promise<PendingProduct> {
+  const { item } = await apiFetch<{ item: PendingProduct }>(`/api/retail/v1/catalog/quick-products${skuId ? `/${encodeURIComponent(skuId)}` : ""}`, {
+    method: skuId ? "PUT" : "POST",
+    headers: { "Idempotency-Key": key },
+    body: JSON.stringify({ ...input, locationId: getTenant().locationId || undefined }),
+  });
+  return item;
 }
 
 /** ¿Contesta el servidor? Ligero: para saber cuándo volvió el internet. */

@@ -10,6 +10,7 @@ const {
 const { chargeCredit } = require('../lib/retail-credit');
 const { reverseSale } = require('../lib/retail-returns');
 const { readSettings, settingsSchema } = require('../lib/retail-settings');
+const { quickProductSchema, listPending, createQuick, completeQuick } = require('../lib/retail-quick-product');
 
 const router = express.Router();
 
@@ -598,7 +599,7 @@ router.get('/catalog', async (req, res) => {
     // El giro viaja con el catálogo (retail multigiro · Fase 1): es la primera
     // llamada del POS y ya va en cada arranque, así que la app lo obtiene sin
     // un round-trip extra. Ver apps/moda/src/lib/giro.ts.
-    const [products, restaurant, config, location, priceLists] = await Promise.all([
+    const [products, restaurant, config, location, priceLists, pending] = await Promise.all([
       prisma.retailProduct.findMany({
         where: { restaurantId, isActive: true },
         orderBy: [{ category: 'asc' }, { name: 'asc' }],
@@ -675,6 +676,8 @@ router.get('/catalog', async (req, res) => {
         orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
         select: { id: true, name: true, isDefault: true },
       }),
+      // Solo a quien puede ponerles precio.
+      isAdmin(req) ? listPending(restaurantId, locationId) : [],
     ]);
 
     const tc = location?.ticketConfig || null;
@@ -700,6 +703,7 @@ router.get('/catalog', async (req, res) => {
       products: isAdmin(req) ? products : products.map((p) => ({ ...p, skus: p.skus.map((k) => withoutCost(req, k)) })),
       giro: config?.retailGiro || 'ROPA',
       priceLists,
+      pending,
       storeInfo,
       settings: readSettings(config?.retailSettings),
       serverTime: new Date().toISOString(),
@@ -840,6 +844,27 @@ router.put('/catalog/skus/:id', requireRole(...ADMIN_ROLES), async (req, res) =>
     res.status(e.status || 500).json({ error: e.message });
   }
 });
+
+// Alta y captura de precio desde la caja (ver lib/retail-quick-product.js).
+const quickSchema = quickProductSchema(UNITS);
+const saveQuick = (save) => async (req, res) => {
+  try {
+    const restaurantId = restaurantIdFrom(req);
+    if (!restaurantId) return res.status(400).json({ error: 'Restaurante no identificado' });
+    const { locationId: explicit, ...data } = quickSchema.parse(req.body);
+    const locationId = locationIdFrom(req, explicit);
+    if (!locationId) return res.status(400).json({ error: 'Sucursal requerida' });
+    await assertLocation(restaurantId, locationId);
+    const item = await save({ restaurantId, locationId, userId: req.user?.id }, data, req.params.skuId);
+    res.status(req.method === 'POST' ? 201 : 200).json({ item });
+  } catch (e) {
+    if (e instanceof z.ZodError) return res.status(400).json({ error: 'Revisa los datos del producto', details: e.errors });
+    if (e.code === 'P2002') return res.status(409).json({ error: 'No se pudo asignar un código libre. Inténtalo de nuevo.' });
+    res.status(e.status || 500).json({ error: e.message, ...(e.existing ? { code: e.code, existing: e.existing } : {}) });
+  }
+};
+router.post('/catalog/quick-products', requireRole(...ADMIN_ROLES), saveQuick((ctx, data) => createQuick(ctx, data)));
+router.put('/catalog/quick-products/:skuId', requireRole(...ADMIN_ROLES), saveQuick((ctx, data, id) => completeQuick(ctx, id, data)));
 
 // ── Import masivo de catálogo (CSV) ─────────────────────────────────────────
 // El front parsea el archivo (apps/moda/src/lib/csv-import.ts) y manda filas ya

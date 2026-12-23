@@ -113,8 +113,8 @@ const Tile = ({ icon, children, ...rest }) => (
     <Icon n={icon} s={20} />{children}</button>
 );
 
-export function SaleScreen({ ticket, patch, setCart, sel, go, tabs, onOpenQuote, onPickCustomer }) {
-  const { priceLists, settings, online } = useData();
+export function SaleScreen({ ticket, patch, setCart, sel, go, tabs, onOpenQuote, onPickCustomer, onCreate }) {
+  const { priceLists, settings, online, pending } = useData();
   const products = useProducts();
   const { authorize } = usePerm();
   const giro = useGiro();
@@ -136,9 +136,13 @@ export function SaleScreen({ ticket, patch, setCart, sel, go, tabs, onOpenQuote,
           <div className="flex-1 min-h-0 pos:overflow-y-auto">
             {cart.map((l) => <CartRow key={l.key} l={l} priceListId={listId} product={byId.get(l.id)} onChange={(c) => change(l.key, c)} onRemove={() => setCart((c) => c.filter((x) => x.key !== l.key))} />)}
             {cart.length === 0 && (
-              <Empty icon="scan" title="Listo para vender"
-                text={products.length ? "Escanea un código o busca el producto por nombre arriba." : online ? "Todavía no hay productos con precio y existencia. Captúralos en el panel del negocio." : "Sin conexión y sin catálogo guardado en este equipo. Conéctate una vez para descargarlo."}>
+              <Empty icon="scan" title={products.length ? "Listo para vender" : "Todavía no hay qué vender"}
+                text={products.length ? "Escanea un código o busca el producto por nombre arriba." : !onCreate && online ? "Todavía no hay productos con precio. Pide a un encargado que los capture." : pending.length && online ? `Tienes ${pending.length} ${pending.length === 1 ? "producto al que solo le falta" : "productos a los que solo les falta"} el precio.` : online ? "Todavía no hay productos. Agrega el primero o escanea su código." : "Sin conexión y sin catálogo guardado en este equipo. Conéctate una vez para descargarlo."}>
                 {products.length > 0 && <Btn icon="tag" onClick={() => go("catalogo")}>Ver catálogo</Btn>}
+                {products.length === 0 && onCreate && online && <>
+                  {pending.length > 0 && <Btn tone="primary" icon="tag" onClick={() => go("catalogo")}>Poner precios</Btn>}
+                  <Btn tone={pending.length ? "ghost" : "primary"} icon="plus" onClick={onCreate}>Agregar producto</Btn>
+                </>}
               </Empty>
             )}
           </div>
@@ -273,7 +277,7 @@ function VariantPick({ label, value, set, options }) {
 }
 
 /** Resultados del buscador de arriba: un toque agrega y se puede seguir. */
-export function SearchResults({ results, total, active, onPick, onAll }) {
+export function SearchResults({ results, total, active, pending = [], query, onPick, onAll, onPending, onCreate }) {
   return (
     <div role="listbox" aria-label="Productos encontrados" className="a-rise absolute inset-x-0 top-full mt-2 z-40 max-h-[64dvh] overflow-y-auto bg-card border border-line rounded-2xl shadow-pop p-1.5">
       {results.map((p, i) => (
@@ -285,8 +289,15 @@ export function SearchResults({ results, total, active, onPick, onAll }) {
           <span className="fig text-[16px] text-ink-900">{mx(p.price)}</span><span className="w-9 h-9 grid place-items-center rounded-lg bg-brand-100 text-brand-700"><Icon n="plus" s={18} sw={2.3} /></span>
         </button>
       ))}
-      {results.length === 0 && <div className="px-4 py-5 text-[14px] text-ink-500 text-center">No hay productos con ese texto o código.</div>}
+      {pending.map((p) => (
+        <button key={p.skuId} type="button" onClick={() => onPending(p)} className="w-full flex items-center gap-3 px-2.5 py-1.5 min-h-[58px] text-left rounded-xl transition-colors hover:bg-surf active:bg-brand-100">
+          <span className="min-w-0 flex-1"><span className="block text-[14px] font-semibold text-ink-900 truncate">{p.name}</span><span className="block text-[12px] text-ink-500">Le falta el precio</span></span>
+          <span className="shrink-0 min-h-[40px] px-3 rounded-lg bg-brand-100 text-brand-700 text-[13px] font-semibold inline-flex items-center">Poner precio</span>
+        </button>
+      ))}
+      {results.length === 0 && pending.length === 0 && <div className="px-4 py-5 text-[14px] text-ink-500 text-center">No hay productos con ese texto o código.</div>}
       {total > results.length && <button type="button" onClick={onAll} className="w-full min-h-[48px] text-[14px] font-semibold text-brand-700">Ver los {total} resultados</button>}
+      {onCreate && results.length === 0 && <button type="button" onClick={onCreate} className="w-full min-h-[48px] px-3 rounded-xl text-[14px] font-semibold text-brand-700 inline-flex items-center justify-center gap-2 hover:bg-surf"><Icon n="plus" s={18} sw={2.3} cls="shrink-0" /><span className="truncate">Agregar «{query.trim()}»</span></button>}
     </div>
   );
 }

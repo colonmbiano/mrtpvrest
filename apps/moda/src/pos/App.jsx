@@ -7,7 +7,6 @@ import { getDevice } from "@/lib/device";
 import { giroConfig } from "@/lib/giro";
 import { getTenant } from "@/lib/tenant";
 import BarcodeScannerModal from "@/components/BarcodeScannerModal";
-import QuickAddSheet from "@/components/QuickAddSheet";
 import QuoteModal from "@/components/QuoteModal";
 import { PermProvider, isAdmin, useData, usePerm } from "./context";
 import { CashScreen } from "./cash";
@@ -16,6 +15,7 @@ import { CheckoutScreen, SuccessScreen } from "./checkout";
 import { CustomerPicker, CustomersScreen } from "./customers";
 import { OutboxPanel } from "./outbox-panel";
 import { kickDrawer, printSale } from "./print";
+import { ProductSheet } from "./product-sheet";
 import { ProductPanel, SaleScreen, SearchResults, TicketTabs } from "./sale";
 import { SalesHistoryScreen } from "./sales-history";
 import { SettingsScreen } from "./settings";
@@ -48,7 +48,7 @@ export function App() {
 
 function Pos() {
   const data = useData();
-  const { products, priceLists, session, online, giro, notify, refreshCatalog, refreshOutbox, reloadShift, setShift } = data;
+  const { products, pending, priceLists, session, online, giro, notify, refreshCatalog, refreshOutbox, reloadShift, setShift } = data;
   const { authorize } = usePerm();
   const [screen, setScreen] = useState("venta");
   const [query, setQuery] = useState("");
@@ -58,7 +58,7 @@ function Pos() {
   const [open, setOpen] = useState("");
   const [closing, setClosing] = useState(null);
   const [detail, setDetail] = useState(null);
-  const [missing, setMissing] = useState(null);
+  const [editor, setEditor] = useState(null);
   const [active, setActive] = useState(-1);
   // Autorización de descuento por ticket. Solo en memoria: vence en 15 minutos.
   const tokens = useRef({});
@@ -112,8 +112,24 @@ function Pos() {
   const deferred = useDeferredValue(query);
   const found = useMemo(() => (deferred.trim() ? Retail.searchProducts(products, deferred) : []), [products, deferred]);
   const results = found.slice(0, 8);
+  // Alta de productos: solo encargados (el servidor lo exige) y con internet.
+  const canEdit = isAdmin(session);
+  const edit = (target) => {
+    if (!online) { notify("Para dar de alta productos necesitas internet.", "warn"); return; }
+    setQuery("");
+    notify(null); // un aviso anterior taparía los campos
+    setEditor({ sell: screen !== "catalogo", ...target });
+  };
+  const waiting = useMemo(() => (canEdit && deferred.trim() ? Retail.searchPending(pending, deferred).slice(0, 4) : []), [canEdit, pending, deferred]);
+  const onSaved = async (row, action) => {
+    if (action === "next") { refreshCatalog(); return; }
+    setEditor(null);
+    const list = await refreshCatalog();
+    const line = action === "sell" && Retail.findByCode(list || [], row.barcode || row.sku);
+    if (line) addAndSell(line); else notify(`Guardado: ${row.name}`);
+  };
   const showResults = query.trim() !== "" && screen !== "catalogo";
-  const scan = (raw) => {
+  const scan = (raw, camera = false) => {
     const code = String(raw || "").trim();
     if (!code) return;
     const line = Retail.findByCode(products, code);
@@ -121,10 +137,13 @@ function Pos() {
     const list = Retail.searchProducts(products, code);
     if (list.length === 1) { pick(list[0]); return; }
     if (list.length > 1) return; // hay varios: que elija
-    if (!/^\d{6,}$/.test(code)) { notify(`No hay productos con "${code}".`, "warn"); return; }
+    const half = canEdit ? Retail.searchPending(pending, code) : [];
+    if (half.length === 1) { edit({ item: half[0] }); return; }
+    if (half.length > 1) return; // están en la lista: que elija
+    if (!camera && !/^\d{6,}$/.test(code)) { notify(`No hay productos con "${code}".`, "warn"); return; }
+    if (canEdit) { edit({ barcode: code }); return; }
     setQuery("");
-    if (isAdmin(session) && online) setMissing(code);
-    else notify(`El código ${code} no está registrado. Pide a un encargado que lo dé de alta.`, "warn");
+    notify(`El código ${code} no está registrado. Pide a un encargado que lo dé de alta.`, "warn");
   };
   const onSearchKey = (e) => {
     if (e.key === "Enter") { e.preventDefault(); if (active >= 0 && showResults && results[active]) pick(results[active]); else scan(e.target.value); setActive(-1); }
@@ -226,15 +245,15 @@ function Pos() {
       <Header onCamera={() => setOpen("camera")} onOutbox={() => { notify(null); setOpen("outbox"); }} search={
         <div id="pos-search" onKeyDown={onSearchKey}>
           <SearchField value={query} onChange={(v) => { setQuery(v); setActive(-1); }} placeholder={placeholder} icon="scan" className="!bg-card shadow-card" />
-          {showResults && <SearchResults results={results} total={found.length} active={active} onPick={pick} onAll={() => setScreen("catalogo")} />}
+          {showResults && <SearchResults results={results} total={found.length} active={active} pending={waiting} query={query} onPending={(item) => edit({ item })} onCreate={canEdit ? () => edit(/^\d{6,}$/.test(query.trim()) ? { barcode: query.trim() } : { name: query.trim() }) : undefined} onPick={pick} onAll={() => setScreen("catalogo")} />}
         </div>} />
         <main ref={mainRef} className="flex-1 min-w-0 min-h-0 p-3 overflow-y-auto pos:overflow-hidden">
-          {screen === "venta" && <SaleScreen ticket={ticket} patch={patch} setCart={setCart} sel={sel} go={go} onOpenQuote={() => setOpen("quote")} onPickCustomer={() => setOpen("customer")}
+          {screen === "venta" && <SaleScreen ticket={ticket} patch={patch} setCart={setCart} sel={sel} go={go} onOpenQuote={() => setOpen("quote")} onPickCustomer={() => setOpen("customer")} onCreate={canEdit ? () => edit({ sell: false }) : undefined}
             tabs={<TicketTabs tickets={view} activeId={ticket.id} onAdd={addTicket} onSwitch={(id) => setState((s) => ({ ...s, activeId: id }))}
               onClose={(id) => (view.find((t) => t.id === id)?.cart.length ? setClosing(id) : dropTicket(id))} />} />}
           {screen === "checkout" && <CheckoutScreen key={ticket.id} ticket={ticket} patch={patch} go={go} onApprove={approve} onPickCustomer={() => setOpen("customer")} />}
           {screen === "success" && sale && <SuccessScreen sale={sale.row} change={sale.change} balance={sale.balance} newSale={() => go("venta")} />}
-          {screen === "catalogo" && <CatalogScreen query={query} onAdd={(line) => add(line)} />}
+          {screen === "catalogo" && <CatalogScreen query={query} onAdd={(line) => add(line)} onCreate={canEdit ? (name) => edit(/^\d{6,}$/.test(name) ? { barcode: name } : { name }) : undefined} onPending={canEdit ? (item) => edit({ item }) : undefined} />}
           {screen === "ventas" && <SalesHistoryScreen />}
           {screen === "clientes" && <CustomersScreen />}
           {screen === "caja" && <CashScreen onOpenOutbox={() => setOpen("outbox")} />}
@@ -242,7 +261,7 @@ function Pos() {
         </main>
       </div>
 
-      {open === "camera" && <BarcodeScannerModal onScan={(c) => { setOpen(""); scan(c); }} onClose={() => setOpen("")} />}
+      {open === "camera" && <BarcodeScannerModal onScan={(c) => { setOpen(""); scan(c, true); }} onClose={() => setOpen("")} />}
       {open === "outbox" && <OutboxPanel onClose={() => { setOpen(""); reloadShift().catch(() => {}); }} />}
       {open === "customer" && <CustomerPicker current={ticket.customer} onClose={() => setOpen("")} onPick={(c) => { patch({ customer: c, ...(c.priceListId ? { priceListId: c.priceListId } : {}) }); setOpen(""); }} />}
       {open === "quote" && (
@@ -262,14 +281,7 @@ function Pos() {
       )}
       {detail && <Modal title="Elige la variante" onClose={() => setDetail(null)}><ProductPanel p={detail} onAdd={(line) => { setDetail(null); addAndSell(line); }} /></Modal>}
       {closing && <Confirm title="¿Descartar esta venta?" action="Descartar" onOk={() => dropTicket(closing)} onClose={() => setClosing(null)}>Tiene {itemCount(closingCart)} artículo(s) sin cobrar. No se puede recuperar.</Confirm>}
-      {missing !== null && (
-        <QuickAddSheet barcode={missing} giro={giro} categories={[...new Set(products.map((p) => p.cat).filter(Boolean))]} existingSkus={products.map((p) => p.sku).filter(Boolean)}
-          onClose={() => setMissing(null)} onCreated={async (r) => {
-            setMissing(null);
-            const line = Retail.findByCode((await refreshCatalog()) || [], r.barcode || r.sku);
-            if (line) addAndSell(line); else notify(`Dado de alta: ${r.name}`);
-          }} />
-      )}
+      {editor && <ProductSheet target={editor} categories={[...new Set(products.map((p) => p.cat).filter((c) => c && c !== "General"))]} onClose={() => setEditor(null)} onSaved={onSaved} />}
     </div>
   );
 }

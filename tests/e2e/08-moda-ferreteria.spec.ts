@@ -237,4 +237,24 @@ test.describe('Retail multigiro · ferretería', () => {
     // Exactamente 2.5: no 2 (truncado) ni 3 (redondeado).
     expect(antes - (await stockOf())).toBeCloseTo(2.5, 3);
   });
+
+  test('un encargado da de alta un producto escaneando y lo vende', async ({ page }) => {
+    // Código nuevo en cada corrida: la base del e2e se reutiliza entre reintentos.
+    const code = `77${Date.now()}`.slice(0, 13);
+    const input = page.getByPlaceholder(/Escanea o escribe/i);
+    await input.fill(code);
+    await input.press('Enter');
+
+    const sheet = page.getByRole('dialog', { name: 'Nuevo producto' });
+    await expect(sheet.getByLabel('Código de barras (opcional)')).toHaveValue(code);
+    await sheet.getByLabel('Nombre').fill(`Pinza ${code}`);
+    await sheet.getByLabel('Precio').fill('120.50');
+    await sheet.getByLabel('Existencia').fill('5');
+    await sheet.getByRole('button', { name: 'Guardar y vender' }).click();
+
+    await expect(page.getByTestId('cart-row').filter({ hasText: `Pinza ${code}` })).toHaveCount(1, { timeout: 10_000 });
+    expect(await readTotal(page)).toBeCloseTo(120.5, 2);
+    await cobrarEnEfectivo(page);
+    await expect(page.getByTestId('sale-success-total')).toContainText('120.50');
+  });
 });

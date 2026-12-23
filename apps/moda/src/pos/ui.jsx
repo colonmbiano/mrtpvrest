@@ -134,8 +134,10 @@ export function ScreenHead({ title, right }) {
 }
 
 /** Ventana accesible: foco adentro, Escape cierra, el contenido se desplaza y
- *  las acciones (`footer`) quedan siempre a la vista aunque la tablet sea baja. */
-export function Modal({ title, onClose, children, footer, wide = false }) {
+ *  las acciones (`footer`) quedan siempre a la vista aunque la tablet sea baja.
+ *  `bar` es para capturar con teclado en pantalla: en tablet la ventana se pega
+ *  arriba, las acciones suben al encabezado y tocar afuera no borra lo escrito. */
+export function Modal({ title, status, onClose, children, footer, wide = false, bar = false }) {
   const id = useId();
   const box = useRef(null);
   const close = useRef(onClose);
@@ -162,15 +164,18 @@ export function Modal({ title, onClose, children, footer, wide = false }) {
     return () => { window.removeEventListener("keydown", onKey, true); before?.focus?.(); };
   }, []);
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#0b1220]/60 a-fade sm:p-3" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose?.(); }}>
+    <div className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#0b1220]/60 a-fade sm:p-3 ${bar ? "pos:items-start pos:py-2" : ""}`} onMouseDown={(e) => { if (!bar && e.target === e.currentTarget) onClose?.(); }}>
       <div ref={box} role="dialog" aria-modal="true" aria-labelledby={id} tabIndex={-1}
-        className={`w-full ${wide ? "sm:max-w-3xl" : "sm:max-w-lg"} max-h-[96dvh] flex flex-col text-left bg-card rounded-t-3xl sm:rounded-2xl border border-line shadow-pop outline-none a-sheet`}>
+        className={`relative w-full ${wide ? "sm:max-w-3xl" : "sm:max-w-lg"} max-h-[96dvh] flex flex-col text-left bg-card rounded-t-3xl sm:rounded-2xl border border-line shadow-pop outline-none a-sheet`}>
         <div className="flex items-center justify-between gap-2 pl-5 pr-2 py-1.5 border-b border-line shrink-0">
-          <h2 id={id} className="font-display text-[18px] font-bold text-ink-900">{title}</h2>
+          <h2 id={id} className="font-display text-[18px] font-bold text-ink-900 truncate">{title}</h2>
+          {status}
+          <span className="flex-1" />
+          {bar && <div className="hidden pos:flex gap-2 shrink-0">{footer}</div>}
           {onClose && <IconBtn icon="x" label="Cerrar" onClick={onClose} />}
         </div>
-        <div className="p-5 overflow-y-auto min-h-0">{children}</div>
-        {footer && <div className="flex gap-2 px-5 py-3 border-t border-line shrink-0" style={{ paddingBottom: "max(.75rem, env(safe-area-inset-bottom, 0px))" }}>{footer}</div>}
+        <div className={"overflow-y-auto min-h-0 " + (bar ? "px-5 py-4 pos:py-3" : "p-5")}>{children}</div>
+        {footer && <div className={(bar ? "pos:hidden " : "") + "flex gap-2 px-5 py-3 border-t border-line shrink-0"} style={{ paddingBottom: "max(.75rem, env(safe-area-inset-bottom, 0px))" }}>{footer}</div>}
       </div>
     </div>
   );

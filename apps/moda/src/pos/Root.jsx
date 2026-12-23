@@ -13,7 +13,7 @@ import { App } from "./App";
 import { BootSplash, LockOverlay, LoginScreen, SetupScreen } from "./access";
 import { Toast } from "./ui";
 
-const EMPTY = { products: [], priceLists: [], storeInfo: null, settings: Retail.DEFAULT_SETTINGS, savedAt: null };
+const EMPTY = { products: [], pending: [], priceLists: [], storeInfo: null, settings: Retail.DEFAULT_SETTINGS, savedAt: null };
 const SEEN = "moda-last-activity";
 const lastSeen = () => { try { return Number(window.localStorage.getItem(SEEN)) || 0; } catch { return 0; } };
 const markSeen = () => { try { window.localStorage.setItem(SEEN, String(Date.now())); } catch { /* cuota llena */ } };
