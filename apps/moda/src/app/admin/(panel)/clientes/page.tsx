@@ -9,6 +9,7 @@ import { StatCard, DataCard, StatusBadge, TablePagination, Donut, EmptyState } f
 import { money, num } from "@/lib/admin-format";
 import api from "@/lib/admin-api";
 import { ADMIN_KEYS } from "@/lib/admin-auth";
+import CreditCustomers from "@/components/admin/CreditCustomers";
 
 const PAGE_SIZE = 10;
 
@@ -17,6 +18,7 @@ type RetailSale = {
   folio: string;
   status: string;
   total: number | string;
+  returnedTotal?: number | string;
   customerName?: string | null;
   customerPhone?: string | null;
   createdAt: string;
@@ -85,7 +87,7 @@ export default function ClientesPage() {
   const allClients = useMemo<ClientRow[]>(() => {
     const map = new Map<string, { name: string; contact: string; tickets: number; spent: number; lastIso: string }>();
     for (const s of sales) {
-      if (s.status !== "COMPLETED") continue;
+      if (s.status !== "COMPLETED" && s.status !== "PARTIAL_RETURN") continue;
       const rawName = (s.customerName || "").trim();
       const rawPhone = (s.customerPhone || "").trim();
       if (!rawName && !rawPhone) continue;
@@ -98,7 +100,7 @@ export default function ClientesPage() {
         lastIso: s.createdAt,
       };
       cur.tickets += 1;
-      cur.spent += Number(s.total || 0);
+      cur.spent += Number(s.total || 0) - Number(s.returnedTotal || 0);
       if (s.createdAt > cur.lastIso) cur.lastIso = s.createdAt;
       if (!cur.name && rawName) cur.name = rawName;
       if (cur.contact === "Mostrador" && rawPhone) cur.contact = rawPhone;
@@ -159,6 +161,8 @@ export default function ClientesPage() {
         <StatCard icon={RefreshCcw} tone="green" title="Tasa de recompra" value={loading ? "—" : kpi.rate} />
         <StatCard icon={Crown} tone="orange" title="Clientes VIP" value={loading ? "—" : num(kpi.vip)} />
       </div>
+
+      <CreditCustomers />
 
       <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
         <DataCard

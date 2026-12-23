@@ -350,7 +350,7 @@ async function createRetailSale(input, req) {
   // o trae un override token de supervisor. El clamp [0,subtotal] solo evitaba un
   // total negativo, no un descuento NO autorizado de un cliente modificado.
   const anyDiscount = saleDiscount > 0 || body.lines.some((l) => toNumber(l.discount) > 0);
-  if (anyDiscount && !(userHasPermission(req, 'apply_discount') || hasValidOverride(req, 'apply_discount'))) {
+  if (anyDiscount && !(force || userHasPermission(req, 'apply_discount') || hasValidOverride(req, 'apply_discount'))) {
     const err = new Error('No tienes permiso para aplicar descuentos');
     err.status = 403;
     throw err;
@@ -360,7 +360,7 @@ async function createRetailSale(input, req) {
   // exige el MISMO permiso que el descuento: sin esto un cajero cobraba el total
   // como COURTESY, la venta cuadraba y el stock salía sin cobrarse.
   const anyCourtesy = body.payments.some((p) => p.method === 'COURTESY' && toNumber(p.amount) > 0);
-  if (anyCourtesy && !(userHasPermission(req, 'apply_discount') || hasValidOverride(req, 'apply_discount'))) {
+  if (anyCourtesy && !(force || userHasPermission(req, 'apply_discount') || hasValidOverride(req, 'apply_discount'))) {
     const err = new Error('No tienes permiso para registrar cortesías');
     err.status = 403;
     throw err;

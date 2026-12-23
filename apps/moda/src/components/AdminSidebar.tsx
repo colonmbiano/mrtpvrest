@@ -58,7 +58,7 @@ export default function AdminSidebar({ onNavigate }: { onNavigate?: () => void }
     window.location.reload();
   }
 
-  const initials = (user?.name || "Renata").split(" ").map((n) => n[0]).slice(0, 2).join("").toUpperCase();
+  const initials = (user?.name || "Administrador").split(" ").map((n) => n[0]).slice(0, 2).join("").toUpperCase();
 
   return (
     <aside className="flex h-full w-[264px] flex-col" style={{ background: "var(--sidebar)", color: "#f1f5f9", borderRight: "1px solid var(--sidebar-bd)" }}>
@@ -99,8 +99,8 @@ export default function AdminSidebar({ onNavigate }: { onNavigate?: () => void }
         <div className="mb-2 flex items-center gap-2.5 rounded-2xl p-2.5" style={{ background: "var(--sidebar-soft)" }}>
           <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-[12px] font-bold text-white" style={{ background: "var(--brand-primary)" }}>{initials}</span>
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-[12px] font-bold text-[#f1f5f9]">{user?.name || "Renata"}</span>
-            <span className="block truncate text-[10px] text-[#64748b]">{user?.email || "renata.bp@gmail.com"}</span>
+            <span className="block truncate text-[12px] font-bold text-[#f1f5f9]">{user?.name || "Administrador"}</span>
+            <span className="block truncate text-[10px] text-[#64748b]">{user?.email || ""}</span>
           </span>
           <MoreVertical size={16} className="shrink-0 text-[#64748b]" />
         </div>

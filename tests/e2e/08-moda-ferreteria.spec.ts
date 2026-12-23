@@ -140,7 +140,13 @@ async function cobrarEnEfectivo(page: Page) {
   const confirmar = page.getByTestId('btn-confirmar-cobro');
   await expect(confirmar).toBeEnabled();
   await confirmar.click();
-  await expect(page.getByTestId('sale-success-total')).toBeVisible({ timeout: 25_000 });
+  // El seed no abre turno: la caja avisa que la venta no entraría a ningún corte
+  // y deja seguir (la tienda del seed no exige caja abierta).
+  const exito = page.getByTestId('sale-success-total');
+  const sinCaja = page.getByTestId('btn-cobrar-sin-caja');
+  await expect(exito.or(sinCaja)).toBeVisible({ timeout: 25_000 });
+  if (await sinCaja.isVisible()) await sinCaja.click();
+  await expect(exito).toBeVisible({ timeout: 25_000 });
 }
 
 test.describe('Retail multigiro · ferretería', () => {

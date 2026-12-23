@@ -1,16 +1,13 @@
 // Cola de ventas pendientes de enviar al backend.
 //
-// Antes, una venta sin conexión se "cobraba" en local con un folio inventado
-// ("DEMO-123456") y NUNCA llegaba al servidor: la tienda entregaba mercancía por
-// dinero que no existía en ningún corte. Ahora la venta se guarda en disco con
-// su llave de idempotencia y se reintenta hasta que el backend la acepta.
-//
-// Lo que hace segura la reentrega es `clientSaleId`: el backend dedupea por
-// (restaurantId, clientSaleId) y devuelve la venta ya creada con
-// `idempotent:true`, así que reintentar N veces cobra UNA vez.
+// Una venta cobrada sin conexión se guarda en disco con su llave de idempotencia
+// y se reintenta hasta que el backend la acepta. Lo que hace segura la reentrega
+// es `clientSaleId`: el backend dedupea por (restaurantId, clientSaleId), así que
+// reintentar N veces cobra UNA vez.
 
 import * as Retail from "./retail";
 import type { ApiError } from "./api";
+import { getTenant } from "./tenant";
 
 const KEY = "moda-pos-outbox";
 
@@ -20,103 +17,127 @@ export interface PendingSale {
   total: number;
   createdAt: number;
   attempts: number;
+  /** Tienda donde se cobró. Las filas de versiones viejas no lo traen. */
+  restaurantId?: string | null;
+  locationId?: string | null;
+  cashier?: string;
+  /** Artículos legibles, para que un encargado sepa qué está revisando. */
+  items?: { name: string; qty: number; unit?: string; amount: number }[];
   lastError?: string;
-  /** El backend rechazó la venta por regla de negocio (stock, totales). No se
-   *  reintenta sola: reintentar un 4xx da 4xx para siempre. Se conserva y se
-   *  muestra, porque descartarla en silencio es perder una venta cobrada. */
+  lastStatus?: number;
+  /** El servidor la rechazó (existencia, precio, permiso). No se reintenta sola:
+   *  un encargado decide en el panel de ventas por enviar. */
   rejected?: boolean;
 }
 
 function read(): PendingSale[] {
   if (typeof localStorage === "undefined") return [];
   try {
-    const raw = localStorage.getItem(KEY);
-    const arr = raw ? JSON.parse(raw) : [];
+    const arr = JSON.parse(localStorage.getItem(KEY) || "[]");
     return Array.isArray(arr) ? arr : [];
   } catch {
     return [];
   }
 }
 
-function write(list: PendingSale[]) {
-  if (typeof localStorage === "undefined") return;
+function write(list: PendingSale[]): boolean {
   try {
     localStorage.setItem(KEY, JSON.stringify(list));
+    return true;
   } catch {
-    /* cuota llena: mejor perder el guardado que tirar la caja con una excepción */
+    return false;
   }
 }
 
-export function loadOutbox(): PendingSale[] {
-  return read();
+/** ¿Se cobró en la sucursal a la que está ligada la caja ahora? */
+export function isHere(s: PendingSale): boolean {
+  const t = getTenant();
+  return (!s.restaurantId || s.restaurantId === t.restaurantId) && (!s.locationId || s.locationId === t.locationId);
 }
 
-/** Ventas que todavía pueden salir solas (excluye las rechazadas por el backend). */
-export function pendingCount(): number {
-  return read().filter((s) => !s.rejected).length;
-}
+export const loadOutbox = read;
+export const pendingCount = () => read().filter((s) => !s.rejected).length;
+export const rejectedCount = () => read().filter((s) => s.rejected).length;
 
-export function rejectedCount(): number {
-  return read().filter((s) => s.rejected).length;
-}
-
-export function enqueue(sale: Omit<PendingSale, "attempts">) {
+/**
+ * Guarda una venta ya cobrada. Devuelve false si el dispositivo no pudo
+ * escribirla: quien llama NO debe dar la venta por hecha.
+ */
+export function enqueue(sale: Omit<PendingSale, "attempts" | "restaurantId" | "locationId">): boolean {
   const list = read();
-  // Idempotente también del lado del cliente: si ya está encolada esa misma
-  // llave no se duplica la fila (p. ej. dos reintentos del mismo cobro).
-  if (list.some((s) => s.clientSaleId === sale.clientSaleId)) return;
-  list.push({ ...sale, attempts: 0 });
-  write(list);
+  if (list.some((s) => s.clientSaleId === sale.clientSaleId)) return true;
+  const { restaurantId, locationId } = getTenant();
+  list.push({ ...sale, restaurantId, locationId, attempts: 0 });
+  return write(list);
 }
 
-export function remove(clientSaleId: string) {
+export function remove(clientSaleId: string): void {
   write(read().filter((s) => s.clientSaleId !== clientSaleId));
 }
 
-/** ¿El fallo es de red/servidor (reintentable) o del negocio (definitivo)? */
-function isTransient(e: unknown): boolean {
-  const status = (e as ApiError)?.status;
-  // status 0 = no se pudo conectar / timeout (lo pone apiFetch).
-  // 5xx = el servidor se cayó; volverá.
-  // 408/429 = timeout y rate limit: también pasan.
-  return status === 0 || status === undefined || status >= 500 || status === 408 || status === 429;
+function patch(clientSaleId: string, change: Partial<PendingSale>): void {
+  const list = read();
+  const row = list.find((s) => s.clientSaleId === clientSaleId);
+  if (!row) return;
+  Object.assign(row, change);
+  write(list);
 }
 
-export interface FlushResult {
-  sent: number;
-  pending: number;
-  rejected: number;
+/** ¿El fallo pasa solo (red, servidor, sesión vencida) o necesita a alguien? */
+export function isTransient(e: unknown): boolean {
+  const status = (e as ApiError)?.status;
+  return status === undefined || status === 0 || status >= 500 || [401, 408, 429].includes(status);
 }
+
+/** Un 403 depende de QUIÉN está en la caja: al entrar otra persona se reintenta. */
+export function retryForbidden(): void {
+  write(read().map((s) => (s.rejected && s.lastStatus === 403 ? { ...s, rejected: false } : s)));
+}
+
+const send = (s: PendingSale, extra: { force?: boolean; overrideToken?: string } = {}) =>
+  Retail.createSale(
+    { ...s.payload, clientSaleId: s.clientSaleId, soldAt: new Date(s.createdAt).toISOString(), forceOffline: extra.force },
+    extra.overrideToken,
+  );
 
 /**
- * Intenta enviar todo lo pendiente. Se detiene en el primer fallo transitorio:
- * si la red está caída, la segunda venta va a fallar igual y no tiene sentido
- * esperar el timeout de cada una.
+ * Envía todo lo pendiente. Se detiene en el primer fallo transitorio: si la red
+ * está caída, la segunda venta va a fallar igual.
  */
-export async function flushOutbox(): Promise<FlushResult> {
-  const list = read();
+export async function flushOutbox(): Promise<{ sent: number }> {
   let sent = 0;
-
-  for (const sale of list) {
-    if (sale.rejected) continue;
+  for (const sale of read()) {
+    if (sale.rejected || !isHere(sale)) continue;
     try {
-      await Retail.createSale({ ...sale.payload, clientSaleId: sale.clientSaleId });
-      sent++;
+      await send(sale);
       remove(sale.clientSaleId);
+      sent++;
     } catch (e) {
-      const cur = read();
-      const row = cur.find((s) => s.clientSaleId === sale.clientSaleId);
-      if (row) {
-        row.attempts += 1;
-        row.lastError = e instanceof Error ? e.message : String(e);
-        if (!isTransient(e)) row.rejected = true;
-        write(cur);
-      }
-      if (isTransient(e)) break; // la red está mal: no seguir golpeando
+      const transient = isTransient(e);
+      patch(sale.clientSaleId, {
+        attempts: sale.attempts + 1,
+        lastError: e instanceof Error ? e.message : String(e),
+        lastStatus: (e as ApiError)?.status,
+        rejected: !transient,
+      });
+      if (transient) break;
     }
   }
-
-  return { sent, pending: pendingCount(), rejected: rejectedCount() };
+  return { sent };
 }
 
-export { isTransient };
+/** Un encargado la registra tal como se cobró, aunque ya no cuadre. */
+export async function forceSale(clientSaleId: string, overrideToken?: string): Promise<void> {
+  const sale = read().find((s) => s.clientSaleId === clientSaleId);
+  if (!sale) return;
+  try {
+    await send(sale, { force: true, overrideToken });
+    remove(clientSaleId);
+  } catch (e) {
+    patch(clientSaleId, { lastError: e instanceof Error ? e.message : String(e), lastStatus: (e as ApiError)?.status });
+    throw e;
+  }
+}
+
+/** Vuelve a poner en la fila una rechazada: ya se corrigió existencia o precio. */
+export const requeue = (clientSaleId: string): void => patch(clientSaleId, { rejected: false });

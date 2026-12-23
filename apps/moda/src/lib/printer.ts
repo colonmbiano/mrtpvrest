@@ -5,6 +5,9 @@
 //   · Web/dev → no hay socket TCP; el caller cae a window.print() de la vista.
 // Mismo enfoque que el TPV (apps/tpv/src/lib/printer-tcp.ts).
 
+import { getDevice } from "./device";
+import { isBulkUnit, unitLabel } from "./giro";
+
 const ESC = "\x1B";
 const GS = "\x1D";
 
@@ -17,6 +20,9 @@ const CMD = {
   BIG: GS + "!" + "\x11", // doble alto+ancho
   NORMAL: GS + "!" + "\x00",
   CUT: GS + "V" + "\x42" + "\x00", // corte parcial con avance
+  // Pulso al cajón (pin 2). Todos los bytes < 0x80: el plugin TCP manda UTF-8 y
+  // un byte alto saldría partido en dos.
+  DRAWER: ESC + "p" + "\x00" + "\x32" + "\x78",
   feed: (n: number) => ESC + "d" + String.fromCharCode(Math.max(0, Math.min(255, n))),
 };
 
@@ -55,7 +61,9 @@ const sep = (width = 48) => "-".repeat(width) + "\n";
 
 export interface ReceiptInput {
   folio: string;
-  items: { name: string; qty: number; price: number; color?: string; size?: string; unit?: string }[];
+  /** Fecha de la VENTA (no la de impresión): en una reimpresión no es hoy. */
+  date?: string | number | Date;
+  items: { name: string; qty: number; price: number; amount?: number; color?: string; size?: string; unit?: string }[];
   subtotal: number;
   desc?: number;
   deliveryFee?: number;
@@ -63,8 +71,15 @@ export interface ReceiptInput {
   customerName?: string;
   customerPhone?: string;
   total: number;
-  method?: string;
+  ivaRate?: number;
+  payments?: { label: string; amount: number }[];
+  received?: number;
+  change?: number;
+  /** Lo que el cliente queda debiendo tras una venta a crédito. */
+  customerBalance?: number;
+  returned?: number;
   cashier?: string;
+  copy?: boolean;
   isQuote?: boolean;
   quoteValidUntil?: string;
 }
@@ -78,6 +93,8 @@ export interface PrinterConfig {
   address: string;
   rfcTel: string;
   footer: string;
+  /** Columnas de texto del papel (80 mm = 48, 58 mm = 32). */
+  cols: number;
 }
 
 export function getPrinterConfig(): PrinterConfig {
@@ -110,8 +127,12 @@ export function getPrinterConfig(): PrinterConfig {
     address,
     rfcTel,
     footer,
+    cols: getDevice().paper === 58 ? 32 : 48,
   };
 }
+
+export const isPrinterIp = (ip: string) =>
+  /^(\d{1,3}\.){3}\d{1,3}$/.test(ip.trim()) && ip.trim().split(".").every((n) => Number(n) <= 255);
 
 export function setPrinterIp(ip: string, port?: number): void {
   if (typeof window === "undefined") return;
@@ -119,47 +140,70 @@ export function setPrinterIp(ip: string, port?: number): void {
   if (port) window.localStorage.setItem("moda-printer-port", String(port));
 }
 
+const when = (d?: string | number | Date) =>
+  (d ? new Date(d) : new Date()).toLocaleString("es-MX", { dateStyle: "short", timeStyle: "short" });
+
+const qtyText = (qty: number, unit?: string) => `${qty}${unit && unit !== "PZA" ? " " + ascii(unitLabel(unit)) : ""}`;
+
 export function buildReceipt(sale: ReceiptInput, cfg = getPrinterConfig()): string {
-  // IVA desglosado COMO INCLUIDO en el total (el precio de catálogo ya lo trae); informativo.
-  const iva = Math.round((sale.total - sale.total / 1.16) * 100) / 100;
-  const now = new Date().toLocaleString("es-MX", { dateStyle: "short", timeStyle: "short" });
+  const W = cfg.cols;
+  const line = (l: string, r: string) => row(l, r, W);
+  const rate = sale.ivaRate ?? 16;
+  // IVA INCLUIDO en el total (el precio de catálogo ya lo trae); informativo.
+  const iva = Math.round((sale.total - sale.total / (1 + rate / 100)) * 100) / 100;
   let r = CMD.INIT + CMD.ALIGN_C;
-  r += CMD.BOLD_ON + CMD.BIG + ascii(cfg.storeName) + "\n" + CMD.NORMAL + CMD.BOLD_OFF;
-  if (cfg.branchName) r += ascii(cfg.branchName) + "\n";
-  if (cfg.subheader) r += ascii(cfg.subheader) + "\n";
-  if (cfg.address) r += ascii(cfg.address) + "\n";
-  if (cfg.rfcTel) r += ascii(cfg.rfcTel) + "\n";
-  if (sale.isQuote) r += CMD.BOLD_ON + "*** COTIZACION (NO ES COMPROBANTE DE PAGO) ***\n" + CMD.BOLD_OFF;
-  r += CMD.ALIGN_L + sep();
-  r += row(sale.isQuote ? "Cotizacion" : "Folio", sale.folio);
-  if (sale.customerName) r += row("Cliente", sale.customerName);
-  if (sale.customerPhone) r += row("Tel", sale.customerPhone);
-  r += row("Atendio", sale.cashier || "-") + row("Fecha", now);
-  if (sale.quoteValidUntil) r += row("Vigencia", sale.quoteValidUntil);
-  r += sep();
+  r += CMD.BOLD_ON + CMD.BIG + ascii(cfg.storeName).slice(0, W) + "\n" + CMD.NORMAL + CMD.BOLD_OFF;
+  for (const t of [cfg.branchName, cfg.subheader, cfg.address, cfg.rfcTel]) if (t) r += ascii(t) + "\n";
+  if (sale.isQuote) r += CMD.BOLD_ON + "*** COTIZACION ***\nNO ES COMPROBANTE DE PAGO\n" + CMD.BOLD_OFF;
+  if (sale.copy) r += CMD.BOLD_ON + "*** REIMPRESION ***\n" + CMD.BOLD_OFF;
+  r += CMD.ALIGN_L + sep(W);
+  r += line(sale.isQuote ? "Cotizacion" : "Folio", sale.folio);
+  if (sale.customerName) r += line("Cliente", sale.customerName);
+  if (sale.customerPhone) r += line("Tel", sale.customerPhone);
+  r += line("Atendio", sale.cashier || "-") + line("Fecha", when(sale.date));
+  if (sale.quoteValidUntil) r += line("Vigencia", sale.quoteValidUntil);
+  r += sep(W);
   for (const it of sale.items) {
     r += ascii(it.name) + "\n";
-    const unitStr = it.unit === "M3" ? "m3" : (it.unit || "");
     const variant = [it.color !== "Único" ? it.color : "", it.size !== "Única" ? it.size : ""].filter(Boolean).join("/");
-    r += row(`${it.qty}${unitStr ? " " + unitStr : ""} x ${money(it.price)}${variant ? " " + variant : ""}`, money(it.price * it.qty));
+    r += line(`${qtyText(it.qty, it.unit)} x ${money(it.price)}${variant ? " " + variant : ""}`, money(it.amount ?? it.price * it.qty));
   }
-  r += sep();
-  r += row("Subtotal", money(sale.subtotal));
-  if (sale.desc) r += row("Descuento", "-" + money(sale.desc));
-  if (sale.deliveryFee && sale.deliveryFee > 0) r += row("Envio a domicilio", money(sale.deliveryFee));
-  r += CMD.BOLD_ON + CMD.BIG + row("TOTAL", money(sale.total), 24) + CMD.NORMAL + CMD.BOLD_OFF;
-  r += row("IVA 16% incluido", money(iva));
-  if (!sale.isQuote) r += row(sale.method || "Efectivo", money(sale.total));
-  if (sale.deliveryAddress) {
-    r += sep();
-    r += "Entrega: " + ascii(sale.deliveryAddress) + "\n";
-  }
-  r += sep();
-  r += CMD.ALIGN_C + code128(sale.folio) + "\n" + sale.folio + "\n\n";
-  r += ascii(cfg.footer) + "\n";
+  r += sep(W);
+  r += line("Subtotal", money(sale.subtotal));
+  if (sale.desc) r += line("Descuento", "-" + money(sale.desc));
+  if (sale.deliveryFee && sale.deliveryFee > 0) r += line("Envio a domicilio", money(sale.deliveryFee));
+  r += CMD.BOLD_ON + CMD.BIG + row("TOTAL", money(sale.total), W / 2) + CMD.NORMAL + CMD.BOLD_OFF;
+  if (rate > 0) r += line(`IVA ${rate}% incluido`, money(iva));
+  if (!sale.isQuote) for (const p of sale.payments || []) r += line(p.label, money(p.amount));
+  if (sale.received) r += line("Recibido", money(sale.received)) + line("Cambio", money(sale.change || 0));
+  if (sale.customerBalance !== undefined) r += line("Saldo pendiente", money(sale.customerBalance));
+  if (sale.returned) r += line("Devuelto", "-" + money(sale.returned));
+  if (sale.deliveryAddress) r += sep(W) + "Entrega: " + ascii(sale.deliveryAddress) + "\n";
+  r += sep(W);
+  if (/^[\x20-\x7e]{1,30}$/.test(sale.folio)) r += CMD.ALIGN_C + code128(sale.folio) + "\n" + sale.folio + "\n\n";
+  r += CMD.ALIGN_C + ascii(cfg.footer) + "\n";
   r += CMD.feed(4) + CMD.CUT;
   return r;
 }
+
+/** Hoja de pares concepto/importe: corte de caja, abono, devolución. */
+export function buildSlip(title: string, rows: [string, string][], note = "", cfg = getPrinterConfig()): string {
+  let r = CMD.INIT + CMD.ALIGN_C + CMD.BOLD_ON + ascii(cfg.storeName) + "\n" + CMD.BOLD_OFF;
+  if (cfg.branchName) r += ascii(cfg.branchName) + "\n";
+  r += CMD.BOLD_ON + ascii(title).toUpperCase() + "\n" + CMD.BOLD_OFF + when() + "\n" + CMD.ALIGN_L + sep(cfg.cols);
+  for (const [l, v] of rows) r += l === "-" ? sep(cfg.cols) : row(l, v, cfg.cols);
+  r += sep(cfg.cols);
+  if (note) r += ascii(note) + "\n";
+  return r + CMD.feed(4) + CMD.CUT;
+}
+
+/** Comprueba papel, ancho y código de barras de una sola vez. */
+export const buildTest = (cfg = getPrinterConfig()) =>
+  buildSlip("Prueba de impresion", [["Impresora", cfg.ip], ["Papel", `${cfg.cols} columnas`]], "0123456789".repeat(5).slice(0, cfg.cols), cfg)
+    .replace(CMD.feed(4) + CMD.CUT, CMD.ALIGN_C + code128("PRUEBA-1") + "\nPRUEBA-1\n" + CMD.feed(4) + CMD.CUT);
+
+/** Abre el cajón conectado a la impresora. */
+export const openDrawer = () => printEscpos(CMD.INIT + CMD.DRAWER);
 
 export interface LabelInput {
   name: string;
@@ -176,8 +220,8 @@ export interface LabelInput {
 export function buildLabel(label: LabelInput, copies = 1, cfg = getPrinterConfig()): string {
   let r = "";
   const variant = (label.attrs || []).filter(Boolean).join(" / ");
-  const priceLine = label.unit && label.unit !== "PZA"
-    ? `${money(label.price)} / ${label.unit}`
+  const priceLine = isBulkUnit(label.unit)
+    ? `${money(label.price)} / ${ascii(unitLabel(label.unit))}`
     : money(label.price);
   for (let i = 0; i < Math.max(1, copies); i++) {
     r += CMD.INIT + CMD.ALIGN_C;
@@ -220,6 +264,14 @@ export interface PrintResult {
   error?: string;
 }
 
+// Una IP equivocada deja la conexión colgada minutos: el cajero no puede esperar.
+const CONNECT_MS = 6000;
+const withTimeout = <T,>(p: Promise<T>): Promise<T> =>
+  Promise.race([
+    p,
+    new Promise<T>((_, reject) => setTimeout(() => reject(new Error("La impresora no contesta. Revisa que esté encendida y su IP.")), CONNECT_MS)),
+  ]);
+
 // Envía el ESC/POS a la impresora. Devuelve channel:"web" cuando no hay socket
 // nativo (el caller debe caer a window.print()).
 export async function printEscpos(data: string): Promise<PrintResult> {
@@ -230,7 +282,7 @@ export async function printEscpos(data: string): Promise<PrintResult> {
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const bytes = Array.from(data, (ch) => ch.charCodeAt(0) & 0xff);
-      await invoke("print_escpos", { host: cfg.ip, port: cfg.port, bytes });
+      await withTimeout(invoke("print_escpos", { host: cfg.ip, port: cfg.port, bytes }));
       return { ok: true, channel: "tauri" };
     } catch (e) {
       return { ok: false, channel: "tauri", error: String((e as Error)?.message || e) };
@@ -242,7 +294,7 @@ export async function printEscpos(data: string): Promise<PrintResult> {
     if (!cfg.ip) return { ok: false, channel: "tcp", error: "Configura la IP de la impresora" };
     let client: number | null = null;
     try {
-      const conn = await tcp.connect({ ipAddress: cfg.ip, port: cfg.port });
+      const conn = await withTimeout(tcp.connect({ ipAddress: cfg.ip, port: cfg.port }));
       client = conn.client;
       const CHUNK = 512;
       for (let i = 0; i < data.length; i += CHUNK) {

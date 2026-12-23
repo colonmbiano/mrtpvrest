@@ -5,6 +5,9 @@ import { apiFetch } from "./api";
 import { setToken, clearToken } from "./token-vault";
 import { setTenant, getTenant, getGiro, getDeviceKey, clearTenant } from "./tenant";
 import { DEFAULT_GIRO, giroConfig, isGiro, sizesFor, toneFor, type Giro } from "./giro";
+import { loadCatalog, saveCatalog } from "./catalog-cache";
+import { forgetPin } from "./pin-cache";
+import type { CartLine, PriceTier } from "./cart";
 
 // ── Tipos del backend (parciales, lo que usamos) ─────────────────────────────
 export interface BackendSku {
@@ -49,6 +52,21 @@ export interface StoreInfo {
   currency: string;
   timezone: string;
 }
+
+/** Reglas de la caja que fija el dueño (RestaurantConfig.retailSettings). */
+export interface StoreSettings {
+  blindClose: boolean;
+  requireShift: boolean;
+  autoLockMinutes: number;
+  ivaRate: 0 | 8 | 16;
+  acceptQr: boolean;
+  acceptMsi: boolean;
+  acceptCredit: boolean;
+}
+export const DEFAULT_SETTINGS: StoreSettings = {
+  blindClose: false, requireShift: false, autoLockMinutes: 10, ivaRate: 16,
+  acceptQr: true, acceptMsi: true, acceptCredit: true,
+};
 
 const STORE_INFO_KEY = "moda-store-info";
 
@@ -111,6 +129,9 @@ export interface UiProduct {
   desc: string;
   detail: string;
   imageUrl: string | null;
+  /** Existencia total y mínimo configurado: con ambos se decide "por agotarse". */
+  stock: number;
+  minQty: number;
   colors: string[];
   color: string;
   size: string;
@@ -129,6 +150,9 @@ export interface UiProduct {
   matrix: Record<string, number[]>;
   /** Resolución talla/color → skuId real (para mandar ventas al backend). */
   skuByVariant: Record<string, string>;
+  /** Precio, escalones y listas de CADA variante: en ropa, una talla extra puede
+   *  costar distinto y el servidor cobra el precio de esa talla. */
+  pricing: Record<string, Pick<UiProduct, "price" | "priceTiers" | "listPrices">>;
   /** Resolución talla/color → barcode (para que la etiqueta imprima el código
    *  de la variante y no el del primer SKU). */
   barcodeByVariant: Record<string, string>;
@@ -138,9 +162,9 @@ export interface UiProduct {
 const variantKey = (color: string, size: string) => `${color}::${size}`;
 
 const qtyOf = (s: BackendSku) => Number(s.stockBalances?.[0]?.qty ?? 0);
+const minOf = (s: BackendSku) => Number(s.stockBalances?.[0]?.minQty ?? 0);
+const pricingOf = (s: BackendSku) => ({ price: Number(s.price), priceTiers: tiersOf(s), listPrices: listPricesOf(s) });
 const unitOf = (s: BackendSku) => s.unitOfMeasure || "PZA";
-
-export interface PriceTier { minQty: number; price: number }
 
 const tiersOf = (s: BackendSku): PriceTier[] =>
   (s.priceTiers || [])
@@ -151,36 +175,52 @@ const tiersOf = (s: BackendSku): PriceTier[] =>
 const listPricesOf = (s: BackendSku): Record<string, number> =>
   Object.fromEntries((s.priceListItems || []).map((i) => [i.priceListId, Number(i.price)]));
 
-/**
- * Precio unitario de un SKU para una cantidad y una lista de precios.
- *
- * Regla: la LISTA fija el precio base de ese cliente (un SKU sin precio en la
- * lista usa el de catálogo); el ESCALÓN por cantidad compite y gana el más
- * barato. Son ortogonales — la lista depende de quién compra, el escalón de
- * cuánto lleva — y sin el min() un contratista que compra volumen podría pagar
- * MÁS que el público.
- *
- * ESPEJO EXACTO de `priceFor` en apps/backend/src/routes/retail.routes.js. El
- * backend sigue siendo la autoridad (recalcula y `POST /sales` rechaza la venta
- * si los pagos no cuadran con SU total); esto existe para que el POS pueda
- * COTIZAR lo mismo que se va a cobrar. Si las dos reglas divergen, la venta se
- * rechaza con "Pagos no cuadran con total retail" — que es justo lo que pasaba
- * cuando el POS no conocía los escalones.
- */
-export function unitPriceFor(
-  catalogPrice: number,
-  tiers: PriceTier[] | undefined,
-  quantity: number,
-  listPrices?: Record<string, number>,
-  priceListId?: string | null,
-): number {
-  const base = (priceListId && listPrices?.[priceListId] !== undefined)
-    ? listPrices[priceListId]
-    : catalogPrice;
-  const applicable = (tiers || []).filter((t) => quantity >= t.minQty);
-  if (!applicable.length) return base;
-  return Math.min(base, applicable[applicable.length - 1].price);
+/** Línea de carrito de un producto (y su variante, si el giro las maneja). */
+export function lineOf(p: UiProduct, color = p.color, size = p.size): CartLine {
+  const v = variantKey(color, size);
+  return {
+    key: `${p.id}-${globalThis.crypto?.randomUUID?.() || Date.now()}`,
+    id: p.id,
+    skuId: p.skuId || p.skuByVariant[v] || null,
+    name: p.name,
+    sku: p.sku,
+    ...(p.pricing[v] || { price: p.price, priceTiers: p.priceTiers, listPrices: p.listPrices }),
+    color,
+    size,
+    tone: p.tone,
+    imageUrl: p.imageUrl,
+    qty: 1,
+    unit: p.unit,
+    unitsPerPackage: p.unitsPerPackage,
+    byPackage: false,
+  };
 }
+
+/** Producto (y variante) de un código escaneado o SKU tecleado completo. */
+export function findByCode(products: UiProduct[], raw: string): CartLine | null {
+  const code = raw.trim().toLowerCase();
+  if (!code) return null;
+  for (const p of products) {
+    const hit = Object.entries(p.barcodeByVariant).find(([, b]) => b.toLowerCase() === code);
+    if (hit) return lineOf(p, ...(hit[0].split("::") as [string, string]));
+  }
+  const p = products.find((x) => x.sku.toLowerCase() === code);
+  return p ? lineOf(p) : null;
+}
+
+const fold = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+/** Búsqueda a mano: todas las palabras, en cualquier orden y sin acentos. */
+export function searchProducts(products: UiProduct[], q: string): UiProduct[] {
+  const words = fold(q).split(/\s+/).filter(Boolean);
+  if (!words.length) return products;
+  return products.filter((p) => {
+    const hay = fold([p.name, p.sku, p.variantLabel, p.prov, p.cat, ...Object.values(p.barcodeByVariant)].join(" "));
+    return words.every((w) => hay.includes(w));
+  });
+}
+
+export const isLowStock = (p: UiProduct) => p.stock > 0 && p.minQty > 0 && p.stock <= p.minQty;
 
 function numOrNull(v: number | string | null | undefined): number | null {
   if (v === null || v === undefined || v === "") return null;
@@ -209,6 +249,7 @@ function mapAsMatrix(products: BackendProduct[], giro: Giro): UiProduct[] {
     const colors = [...new Set(p.skus.map((s) => s.color).filter(Boolean) as string[])];
     const skuByVariant: Record<string, string> = {};
     const barcodeByVariant: Record<string, string> = {};
+    const pricing: UiProduct["pricing"] = {};
     const matrix: Record<string, number[]> = {};
     for (const color of colors.length ? colors : ["Único"]) {
       matrix[color] = sizes.map(() => 0);
@@ -221,6 +262,7 @@ function mapAsMatrix(products: BackendProduct[], giro: Giro): UiProduct[] {
       if (sizeIdx >= 0) matrix[color][sizeIdx] += qtyOf(s);
       else matrix[color].push(qtyOf(s));
       skuByVariant[variantKey(color, size)] = s.id;
+      pricing[variantKey(color, size)] = pricingOf(s);
       if (s.barcode) barcodeByVariant[variantKey(color, size)] = s.barcode;
     }
     const first = p.skus[0];
@@ -240,6 +282,8 @@ function mapAsMatrix(products: BackendProduct[], giro: Giro): UiProduct[] {
       desc: p.description || "",
       detail: [first.material, p.brand].filter(Boolean).join(" · ") || "—",
       imageUrl: first.imageUrl || p.imageUrl || null,
+      stock: p.skus.reduce((n, k) => n + qtyOf(k), 0),
+      minQty: p.skus.reduce((n, k) => n + minOf(k), 0),
       colors: colors.length ? colors : ["Único"],
       color: first.color || "Único",
       size: first.size || "Única",
@@ -252,6 +296,7 @@ function mapAsMatrix(products: BackendProduct[], giro: Giro): UiProduct[] {
       listPrices: listPricesOf(first),
       matrix,
       skuByVariant,
+      pricing,
       barcodeByVariant,
       live: true,
     };
@@ -286,6 +331,8 @@ function mapAsFlatSkus(products: BackendProduct[], giro: Giro): UiProduct[] {
         desc: p.description || "",
         detail: [variantLabel, p.brand].filter(Boolean).join(" · ") || "—",
         imageUrl: s.imageUrl || p.imageUrl || null,
+        stock: qtyOf(s),
+        minQty: minOf(s),
         colors: [color],
         color,
         size,
@@ -300,6 +347,7 @@ function mapAsFlatSkus(products: BackendProduct[], giro: Giro): UiProduct[] {
         // sin ramificar por giro.
         matrix: { [color]: [qtyOf(s)] },
         skuByVariant: { [variantKey(color, size)]: s.id },
+        pricing: {},
         barcodeByVariant: s.barcode ? { [variantKey(color, size)]: s.barcode } : {},
         live: true,
       });
@@ -349,6 +397,7 @@ export function getSession(): SessionEmployee | null {
 
 export function logout(): void {
   clearToken();
+  forgetPin();
   if (typeof window !== "undefined") window.localStorage.removeItem("moda-session");
 }
 
@@ -439,7 +488,8 @@ export async function registerTenant(input: {
     name: data.location?.name || "Principal",
     businessType: "RETAIL",
   });
-  if (typeof window !== "undefined") window.localStorage.setItem("moda-default-pin-hint", "1234");
+  // Solo si el dueño no eligió su PIN: anunciar "1234" a quien puso otro lo deja afuera.
+  if (typeof window !== "undefined" && !input.pin) window.localStorage.setItem("moda-default-pin-hint", "1234");
 }
 
 export function isLinked(): boolean {
@@ -465,6 +515,7 @@ export function getLinkedName(): { location: string; restaurant: string } {
 export function unlink(): void {
   clearTenant();
   setStoreInfo(null);
+  forgetPin();
   if (typeof window !== "undefined") {
     window.localStorage.removeItem("moda-location-name");
     window.localStorage.removeItem("moda-restaurant-name");
@@ -478,30 +529,92 @@ export function unlink(): void {
 // retailGiro): es la primera llamada del POS y ya viaja en cada arranque, así
 // que no hace falta un round-trip extra. Se cachea en localStorage para que la
 // UI no arranque en ropa y salte a ferretería al resolver el fetch.
-export async function fetchCatalog(): Promise<{ products: UiProduct[]; priceLists: PriceList[]; storeInfo: StoreInfo | null }> {
-  const { locationId } = getTenant();
-  const qs = locationId ? `?locationId=${encodeURIComponent(locationId)}` : "";
-  const data = await apiFetch<{ products: BackendProduct[]; giro?: string; priceLists?: PriceList[]; storeInfo?: StoreInfo | null }>(
-    `/api/retail/v1/catalog${qs}`,
-  );
+export interface Catalog {
+  products: UiProduct[];
+  priceLists: PriceList[];
+  storeInfo: StoreInfo | null;
+  settings: StoreSettings;
+}
+interface RawCatalog {
+  products?: BackendProduct[];
+  giro?: string;
+  priceLists?: PriceList[];
+  storeInfo?: StoreInfo | null;
+  settings?: Partial<StoreSettings>;
+}
+
+function readCatalog(data: RawCatalog): Catalog {
   // Un backend anterior a la Fase 1 no manda `giro`: se conserva el cacheado.
   const giro: Giro = isGiro(data.giro) ? data.giro : getGiro();
   setTenant({ giro });
-  if (data.storeInfo) setStoreInfo(data.storeInfo);
   return {
     products: mapCatalogToProducts(data.products || [], giro),
     priceLists: data.priceLists || [],
     storeInfo: data.storeInfo || getStoreInfo(),
+    settings: { ...DEFAULT_SETTINGS, ...data.settings },
   };
 }
 
-// ── Ventas ───────────────────────────────────────────────────────────────────
-export interface SaleLineInput { skuId: string; quantity: number; discount?: number }
-export interface SalePaymentInput { method: "CASH" | "CARD_PRESENT" | "TRANSFER" | "COURTESY"; amount: number; reference?: string }
+export async function fetchCatalog(): Promise<Catalog> {
+  const { locationId } = getTenant();
+  const qs = locationId ? `?locationId=${encodeURIComponent(locationId)}` : "";
+  const data = await apiFetch<RawCatalog>(`/api/retail/v1/catalog${qs}`);
+  if (data.storeInfo) setStoreInfo(data.storeInfo);
+  void saveCatalog(data);
+  return readCatalog(data);
+}
 
-export async function createSale(input: {
+/** Última copia guardada en este dispositivo, para arrancar sin internet. */
+export async function cachedCatalog(): Promise<(Catalog & { savedAt: number }) | null> {
+  const hit = await loadCatalog<RawCatalog>();
+  return hit ? { ...readCatalog(hit.data), savedAt: hit.savedAt } : null;
+}
+
+/** ¿Contesta el servidor? Ligero: para saber cuándo volvió el internet. */
+export const ping = () => apiFetch("/health", { timeoutMs: 6000 });
+
+export function saveStoreConfig(input: {
+  store?: Partial<Pick<StoreInfo, "businessName" | "address" | "phone" | "rfc" | "footer">>;
+  settings?: Partial<StoreSettings>;
+}): Promise<{ ok: boolean }> {
+  return apiFetch("/api/retail/v1/config/store", {
+    method: "PUT",
+    body: JSON.stringify({ locationId: getTenant().locationId || undefined, ...input }),
+  });
+}
+
+const override = (token?: string): Record<string, string> => (token ? { "x-override-token": token } : {});
+
+// ── Ventas ───────────────────────────────────────────────────────────────────
+export type PayMethod = "CASH" | "CARD_PRESENT" | "TRANSFER" | "COURTESY" | "CREDIT";
+export interface SaleLineInput { skuId: string; quantity: number; unitPrice?: number; discount?: number }
+export interface SalePaymentInput { method: PayMethod; amount: number; reference?: string }
+
+/** Formas de cobro de la caja. QR y meses viajan con `reference` para que el
+ *  corte los muestre aparte de la transferencia y la tarjeta normales. */
+export interface PayOption { key: string; label: string; sub: string; icon: string; method: PayMethod; reference?: string }
+export const PAY_OPTIONS: PayOption[] = [
+  { key: "CASH", label: "Efectivo", sub: "Billetes y monedas", icon: "cash", method: "CASH" },
+  { key: "CARD", label: "Tarjeta", sub: "Débito o crédito", icon: "card", method: "CARD_PRESENT" },
+  { key: "TRANSFER", label: "Transferencia", sub: "SPEI o depósito", icon: "swap", method: "TRANSFER" },
+  { key: "QR", label: "Código QR", sub: "CoDi, Mercado Pago…", icon: "qr", method: "TRANSFER", reference: "QR" },
+  { key: "MSI", label: "Meses sin intereses", sub: "En tu terminal", icon: "card", method: "CARD_PRESENT", reference: "MSI" },
+  { key: "CREDIT", label: "Crédito", sub: "A cuenta del cliente", icon: "users", method: "CREDIT" },
+];
+
+export function paymentLabel(p: { method: string; reference?: string | null }): string {
+  if (p.method === "COURTESY") return "Cortesía";
+  const ref = (p.reference || "").toUpperCase();
+  const opt =
+    PAY_OPTIONS.find((o) => o.method === p.method && o.reference && ref.startsWith(o.reference)) ||
+    PAY_OPTIONS.find((o) => o.method === p.method && !o.reference);
+  return opt?.label || p.method;
+}
+
+export interface SaleInput {
   lines: SaleLineInput[];
   payments: SalePaymentInput[];
+  customerId?: string;
   customerName?: string;
   customerPhone?: string;
   notes?: string;
@@ -510,86 +623,119 @@ export async function createSale(input: {
   deliveryAddress?: string;
   discount?: number;
   tax?: number;
+  cashReceived?: number;
   /** Lista de precios con la que se cotizó. El backend la re-resuelve y rechaza
    *  la venta si su total no coincide con los pagos. */
   priceListId?: string | null;
-  /** Llave de idempotencia del INTENTO de cobro. El backend dedupea por
-   *  (restaurantId, clientSaleId) y devuelve la venta existente con
-   *  `idempotent:true`. Pasarla desde el checkout — estable mientras no cambie
-   *  el carrito — hace que un reintento tras un timeout de red no cobre dos
-   *  veces: sin ella se minaba un uuid nuevo por llamada y el dedupe del
-   *  backend nunca podía dispararse. */
+  /** Llave de idempotencia del INTENTO de cobro: reintentar con la misma llave
+   *  devuelve la venta ya creada en vez de cobrar otra vez. */
   clientSaleId?: string;
-}): Promise<{ sale: { id: string; folio: string; total: number | string }; idempotent: boolean }> {
-  const clientSaleId =
-    input.clientSaleId ||
-    `moda-${globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`}`;
+  /** Hora real de una venta cobrada sin conexión. */
+  soldAt?: string;
+  /** Registrar tal como se cobró, con autorización de supervisor. */
+  forceOffline?: boolean;
+}
+
+export async function createSale(input: SaleInput, overrideToken?: string): Promise<{ sale: SaleRow; idempotent: boolean }> {
+  const { isDelivery, deliveryFee, deliveryAddress, priceListId, ...rest } = input;
   return apiFetch("/api/retail/v1/sales", {
     method: "POST",
+    headers: override(overrideToken),
+    // JSON.stringify descarta los undefined.
     body: JSON.stringify({
-      clientSaleId,
-      lines: input.lines,
-      payments: input.payments,
-      customerName: input.customerName || undefined,
-      customerPhone: input.customerPhone || undefined,
-      notes: input.notes || undefined,
-      isDelivery: input.isDelivery || undefined,
-      deliveryFee: input.isDelivery ? Number(input.deliveryFee || 0) : undefined,
-      deliveryAddress: input.isDelivery && input.deliveryAddress ? input.deliveryAddress : undefined,
-      discount: input.discount,
-      tax: input.tax,
-      priceListId: input.priceListId || undefined,
+      ...rest,
+      clientSaleId: input.clientSaleId || `moda-${globalThis.crypto?.randomUUID?.() || Date.now()}`,
+      ...(isDelivery ? { isDelivery, deliveryFee: Number(deliveryFee || 0), deliveryAddress: deliveryAddress || undefined } : {}),
+      priceListId: priceListId || undefined,
       device: { deviceKey: getDeviceKey(), platform: "WEB", name: "Caja MRTPV Retail" },
     }),
   });
 }
 
-// ── Devoluciones ─────────────────────────────────────────────────────────────
 export interface SaleLine {
   id: string; skuId: string; skuCode: string; productName: string;
   variantLabel?: string | null;
-  quantity: number | string; unitPrice: number | string; subtotal: number | string;
+  quantity: number | string; returnedQty?: number | string;
+  unitPrice: number | string; discount?: number | string; subtotal: number | string;
 }
 export interface SaleRow {
   id: string; folio: string; total: number | string; status: string; createdAt: string;
-  customerName?: string | null;
+  subtotal?: number | string; discount?: number | string; deliveryFee?: number | string; deliveryAddress?: string | null;
+  returnedTotal?: number | string;
+  cashReceived?: number | string | null; cashChange?: number | string | null;
+  createdByName?: string | null;
+  customerId?: string | null; customerName?: string | null; customerPhone?: string | null;
+  invoiceStatus?: "REQUESTED" | "ISSUED" | null; invoiceUuid?: string | null;
   lines?: SaleLine[];
-  payments?: { method: string; amount: number | string }[];
+  payments?: { method: string; amount: number | string; reference?: string | null }[];
 }
 
-/** Ventas recientes de la sucursal, con sus líneas. El backend topa en 200. */
-export function fetchSales(limit = 40): Promise<SaleRow[]> {
+export const SALE_STATUS: Record<string, string> = {
+  COMPLETED: "Cobrada", PARTIAL_RETURN: "Devolución parcial", RETURNED: "Devuelta", CANCELLED: "Cancelada",
+};
+
+/** Ventas de la sucursal. `q` busca en el servidor (folio, cliente o teléfono). */
+export function fetchSales(opts: { limit?: number; q?: string } = {}): Promise<SaleRow[]> {
   const { locationId } = getTenant();
-  const qs = new URLSearchParams();
+  const qs = new URLSearchParams({ limit: String(opts.limit || 40) });
   if (locationId) qs.set("locationId", locationId);
-  qs.set("limit", String(limit));
-  return apiFetch(`/api/retail/v1/sales?${qs.toString()}`);
+  if (opts.q?.trim()) qs.set("q", opts.q.trim());
+  return apiFetch<SaleRow[]>(`/api/retail/v1/sales?${qs.toString()}`);
 }
 
-/**
- * Devuelve una venta COMPLETA. El backend NO hace devolución por línea: pasa la
- * venta de COMPLETED a RETURNED y repone el stock de todas sus líneas
- * (`reverseRetailSale` en retail.routes.js). Ofrecer "devolver estos 2 de 5
- * artículos" en la UI sería prometer algo que el servidor no puede cumplir.
- *
- * Es de un solo tiro: el flip de estado es condicional, así que un segundo
- * intento (doble clic, reintento) recibe 409 en vez de reponer stock dos veces.
- * Exige rol de administrador.
- */
-export function returnSale(saleId: string, notes?: string): Promise<{ sale: SaleRow }> {
+export interface ReturnInput {
+  lines: { lineId: string; quantity: number }[];
+  notes?: string;
+  /** false = la mercancía llegó dañada y no vuelve a la existencia. */
+  restock?: boolean;
+  clientReturnId: string;
+}
+export interface ReturnResult {
+  sale: SaleRow;
+  return: { total: number | string; refunds: { method: string; amount: number | string }[] };
+}
+export function returnSale(saleId: string, input: ReturnInput, overrideToken?: string): Promise<ReturnResult> {
   return apiFetch(`/api/retail/v1/sales/${saleId}/return`, {
     method: "POST",
-    body: JSON.stringify({ notes }),
+    headers: override(overrideToken),
+    body: JSON.stringify(input),
   });
 }
 
-// Mapeo del método de pago de la UI (español) al enum del backend.
-export function toPaymentMethod(label: string): SalePaymentInput["method"] {
-  const l = (label || "").toLowerCase();
-  if (l.includes("tarjeta") || l.includes("meses") || l.includes("crédito") || l.includes("credito")) return "CARD_PRESENT";
-  if (l.includes("transfer") || l.includes("spei") || l.includes("qr") || l.includes("pago")) return "TRANSFER";
-  if (l.includes("cortesía") || l.includes("cortesia")) return "COURTESY";
-  return "CASH";
+export interface InvoiceData { rfc: string; legalName: string; taxRegime: string; postalCode: string; cfdiUse: string; email?: string }
+export function requestInvoice(saleId: string, data: InvoiceData): Promise<{ ok: boolean }> {
+  return apiFetch(`/api/retail/v1/sales/${saleId}/invoice-request`, { method: "POST", body: JSON.stringify(data) });
+}
+
+// ── Clientes y crédito ───────────────────────────────────────────────────────
+export interface Customer {
+  id: string; name: string; phone?: string | null; email?: string | null; notes?: string | null;
+  rfc?: string | null; legalName?: string | null; taxRegime?: string | null; postalCode?: string | null; cfdiUse?: string | null;
+  priceListId?: string | null; creditLimit: number | string; balance: number | string; isActive: boolean;
+}
+export interface CreditEntry {
+  id: string; type: string; amount: number | string; balanceAfter: number | string; method?: string | null;
+  createdAt: string; createdByName?: string | null; sale?: { id: string; folio: string } | null;
+}
+export function fetchCustomers(opts: { q?: string; debt?: boolean; limit?: number } = {}): Promise<Customer[]> {
+  const qs = new URLSearchParams({ limit: String(opts.limit || 50) });
+  if (opts.q?.trim()) qs.set("q", opts.q.trim());
+  if (opts.debt) qs.set("debt", "1");
+  return apiFetch(`/api/retail/v1/customers?${qs.toString()}`);
+}
+export const fetchCustomer = (id: string): Promise<{ customer: Customer; entries: CreditEntry[] }> =>
+  apiFetch(`/api/retail/v1/customers/${id}`);
+export function saveCustomer(id: string | null, data: Partial<Omit<Customer, "id" | "balance">>): Promise<Customer> {
+  return apiFetch(`/api/retail/v1/customers${id ? `/${id}` : ""}`, { method: id ? "PUT" : "POST", body: JSON.stringify(data) });
+}
+export function payCustomer(
+  id: string,
+  p: { amount: number; method: PayMethod; clientEntryId: string; reference?: string },
+): Promise<{ entry: CreditEntry; customer: Customer }> {
+  return apiFetch(`/api/retail/v1/customers/${id}/payments`, {
+    method: "POST",
+    body: JSON.stringify({ ...p, locationId: getTenant().locationId || undefined }),
+  });
 }
 
 // ── Caja / turno ─────────────────────────────────────────────────────────────
@@ -606,6 +752,8 @@ export interface CashShift {
   status: string;
   openingFloat: number | string;
   openedByName?: string | null;
+  openedAt?: string;
+  notes?: string | null;
   closedAt?: string | null;
   blindClose?: boolean;
   blindHidden?: boolean;
@@ -621,6 +769,13 @@ export interface ShiftTotals {
   totalTransferSales: number;
   totalCashIn: number;
   totalCashOut: number;
+  totalCourtesySales?: number;
+  totalCreditSales?: number;
+  totalQrSales?: number;
+  totalMsiSales?: number;
+  totalCreditPaid?: number;
+  totalCreditPaidCash?: number;
+  totalCashRefunds?: number;
   salesCount: number;
   expectedCash?: number | null;
   blindHidden?: boolean;
@@ -632,10 +787,10 @@ export function getActiveShift(): Promise<{ shift: CashShift | null }> {
   return apiFetch(`/api/retail/v1/shifts/active${qs}`);
 }
 
-export function openShift(openingFloat: number, blindClose = false): Promise<CashShift> {
+export function openShift(openingFloat: number): Promise<CashShift> {
   return apiFetch("/api/retail/v1/shifts/open", {
     method: "POST",
-    body: JSON.stringify({ openingFloat, blindClose }),
+    body: JSON.stringify({ openingFloat }),
   });
 }
 

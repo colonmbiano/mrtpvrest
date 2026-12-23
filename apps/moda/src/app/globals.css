@@ -1,17 +1,28 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=DM+Mono:wght@400;500&display=swap');
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-:root{--body:#dfe5e2;--app:#f6f8f7;--card:#ffffff;--titlebar:#eef2f0;--line:#e8edea;--ink-900:#1b2520;--ink-700:#374640;--ink-500:#6b7a72;--ink-400:#93a199}
-[data-theme="dark"]{--body:#0a0f0d;--app:#0f1714;--card:#18211d;--titlebar:#0d1411;--line:#26322b;--ink-900:#eef3f0;--ink-700:#c4cfc9;--ink-500:#8f9d94;--ink-400:#6d7a71}
+/* Contraste: ink-400/500 dan ≥4.5:1 sobre tarjeta y sobre fondo, en claro y oscuro
+   (son los textos chicos: SKU, existencia, etiquetas). */
+:root{--body:#dfe5e2;--app:#f6f8f7;--card:#ffffff;--titlebar:#eef2f0;--line:#dde4e0;--ink-900:#1b2520;--ink-700:#374640;--ink-500:#55635c;--ink-400:#64726b;
+  --b50:255 247 237;--b100:255 237 213;--b200:254 215 170;--b500:249 115 22;--b700:154 52 18;color-scheme:light}
+[data-theme="dark"]{--body:#0a0f0d;--app:#0f1714;--card:#18211d;--titlebar:#0d1411;--line:#2c3a32;--ink-900:#eef3f0;--ink-700:#c9d4ce;--ink-500:#a7b5ad;--ink-400:#94a39a;
+  --b50:46 27 15;--b100:67 36 16;--b200:124 58 18;--b500:249 115 22;--b700:253 186 116;color-scheme:dark}
+/* Avisos con color fijo de Tailwind (ámbar, rojo, verde): en oscuro se atenúan. */
+[data-theme="dark"] .bg-amber-50,[data-theme="dark"] .bg-amber-100{background-color:#3a2a0c}
+[data-theme="dark"] .bg-red-50,[data-theme="dark"] .bg-red-100{background-color:#3d1a1a}
+[data-theme="dark"] .bg-emerald-50,[data-theme="dark"] .bg-emerald-100{background-color:#10301f}
+[data-theme="dark"] .text-amber-700,[data-theme="dark"] .text-amber-800{color:#fcd34d}
+[data-theme="dark"] .text-red-600,[data-theme="dark"] .text-red-700{color:#fca5a5}
+[data-theme="dark"] .text-emerald-700{color:#6ee7b7}
 
 html,body{height:100%;height:100dvh;margin:0}
 html{scroll-padding-bottom:calc(4.5rem + env(safe-area-inset-bottom, 0px))}
-body{background:var(--body);font-family:Inter,sans-serif;overflow-wrap:break-word}
+body{background:var(--body);font-family:'Inter Variable',system-ui,sans-serif;overflow-wrap:break-word}
 h1,h2,h3{text-wrap:balance}
 img,video{max-inline-size:100%;block-size:auto}
-.tnum{font-variant-numeric:tabular-nums;font-family:'DM Mono',monospace}
+.tnum{font-variant-numeric:tabular-nums}
+.moda-admin .tnum{font-family:'DM Mono',monospace;font-synthesis-weight:none}
 ::-webkit-scrollbar{width:10px;height:10px}
 ::-webkit-scrollbar-thumb{background:#cfd8d3;border-radius:8px;border:2px solid transparent;background-clip:content-box}
 
@@ -20,19 +31,9 @@ img,video{max-inline-size:100%;block-size:auto}
   .touch-target { min-height: 44px; min-width: 44px; }
 }
 
-/* ── Responsive móvil/tablet (<1024px) ──────────────────────────────────────
-   En pantallas <1024px los grids multi-columna de pantalla y sub-contenedores
-   de escritorio pasan a flujo vertical limpio con scroll natural. */
-/* Solo para la caja (main.pos-main). Antes aplicaba a CUALQUIER <main>,
-   incluido el panel /admin: los modales (fixed + overflow-y-auto) perdían el
-   scroll en celular y el botón "Guardar" quedaba fuera de la pantalla. Las capas
-   fijas (modales, hojas) conservan siempre su scroll propio. */
-@media (max-width: 1023px) {
-  main.pos-main > .grid { grid-template-columns: 1fr !important; height: auto !important; }
-  main.pos-main > .grid > * { min-width: 0; }
-  main.pos-main .h-full:not(.fixed) { height: auto !important; }
-  main.pos-main .overflow-hidden:not(.fixed) { overflow: visible !important; }
-  main.pos-main .overflow-y-auto:not(.fixed) { overflow-y: visible !important; }
+/* Avisos y ventanas que entran sin marear a quien pidió menos movimiento. */
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
 
 /* ── Tokens del panel (/admin) y de las hojas del panel dentro de la caja ── */
@@ -60,7 +61,13 @@ img,video{max-inline-size:100%;block-size:auto}
   --shadow-card:0 12px 36px rgba(15,23,42,.06);
   --shadow-soft:0 8px 24px rgba(15,23,42,.045);
   background:var(--bg); color:var(--tx-hi);
-  font-family: Inter, system-ui, sans-serif;
+  font-family: 'Inter Variable', system-ui, sans-serif;
 }
 .moda-admin .tnum { font-variant-numeric: tabular-nums; }
-      
+
+/* Impresión del navegador: solo el ticket o la etiqueta, no toda la pantalla. */
+@media print {
+  body * { visibility: hidden; }
+  .print-area, .print-area * { visibility: visible; }
+  .print-area { position: fixed; top: 0; left: 0; border: 0; max-width: 300px; }
+}

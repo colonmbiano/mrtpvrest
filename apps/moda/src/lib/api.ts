@@ -10,6 +10,17 @@ export interface ApiError extends Error {
   data?: unknown;
 }
 
+// El estado de la conexión sale de las peticiones REALES: `navigator.onLine` dice
+// "hay red" con el router encendido y sin internet, que es justo el caso que
+// deja a la caja creyendo que puede cobrar en línea.
+export type NetSignal = "up" | "down" | "unauthorized";
+let onSignal: ((s: NetSignal) => void) | null = null;
+export function setNetListener(fn: ((s: NetSignal) => void) | null): void {
+  onSignal = fn;
+}
+// Un 401 aquí es "PIN o contraseña incorrectos", no una sesión vencida.
+const CREDENTIAL_PATHS = ["/api/employees/login", "/api/employees/verify-permission", "/api/auth/"];
+
 interface ApiOptions extends Omit<RequestInit, "headers"> {
   headers?: Record<string, string>;
   timeoutMs?: number;
@@ -32,6 +43,7 @@ export async function apiFetch<T = unknown>(path: string, opts: ApiOptions = {})
   try {
     res = await fetch(base + path, { ...opts, headers, signal: ctrl.signal });
   } catch (e) {
+    onSignal?.("down");
     const err: ApiError = new Error("No se pudo conectar con el servidor");
     err.status = 0;
     err.data = e instanceof Error ? e.message : String(e);
@@ -47,6 +59,10 @@ export async function apiFetch<T = unknown>(path: string, opts: ApiOptions = {})
   } catch {
     data = text;
   }
+
+  if (res.status >= 502 && res.status <= 504) onSignal?.("down");
+  else if (res.status === 401 && token && !CREDENTIAL_PATHS.some((p) => path.startsWith(p))) onSignal?.("unauthorized");
+  else onSignal?.("up");
 
   if (!res.ok) {
     const msg =

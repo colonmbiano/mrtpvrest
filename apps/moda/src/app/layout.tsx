@@ -1,3 +1,6 @@
+import "@fontsource-variable/inter";
+import "@fontsource/dm-mono/400.css";
+import "@fontsource/dm-mono/500.css";
 import "./globals.css";
 import type { ReactNode } from "react";
 
@@ -11,8 +14,6 @@ export const metadata = {
 export const viewport = {
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
   viewportFit: "cover" as const,
 };
 

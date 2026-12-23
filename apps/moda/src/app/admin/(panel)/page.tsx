@@ -13,8 +13,9 @@ import AdminTopbar from "@/components/admin/AdminTopbar";
 type StockRow = { id: string; qty: number; minQty: number; sku: { product: { name: string } } };
 // `lines` viene en GET /sales (include: { lines: true }) con productName y skuCode
 // ya desnormalizados — el top de productos sale de ahí, sin pedir el catálogo.
-type SaleLine = { skuId: string; skuCode: string; productName: string; quantity: number | string; subtotal: number | string };
-type Sale = { id: string; folio: string; total: number; status: string; createdAt: string; lines?: SaleLine[] };
+type SaleLine = { skuId: string; skuCode: string; productName: string; quantity: number | string; returnedQty?: number | string; subtotal: number | string };
+type Sale = { id: string; folio: string; total: number; returnedTotal?: number | string; status: string; createdAt: string; lines?: SaleLine[] };
+const net = (s: Sale) => Number(s.total || 0) - Number(s.returnedTotal || 0);
 
 export default function DashboardPage() {
   const [stock, setStock] = useState<StockRow[]>([]);
@@ -55,8 +56,8 @@ export default function DashboardPage() {
   // se separa por estado. No se re-filtra por fecha en el cliente — hacerlo con
   // new Date().toISOString() reintroduciría el corte en UTC que se acaba de quitar.
   const kpi = useMemo(() => {
-    const todays = sales.filter((s) => s.status === "COMPLETED");
-    const revenue = todays.reduce((n, s) => n + Number(s.total || 0), 0);
+    const todays = sales.filter((s) => s.status === "COMPLETED" || s.status === "PARTIAL_RETURN");
+    const revenue = todays.reduce((n, s) => n + net(s), 0);
     const out = stock.filter((r) => Number(r.qty) <= 0);
     // "Por reabastecer" incluye a los agotados: antes la tarjeta decía "0 bajos"
     // y debajo "9 requieren atención", porque los agotados sin mínimo no contaban.
@@ -90,7 +91,7 @@ export default function DashboardPage() {
     const byHour = new Map<number, number>();
     for (const s of kpi.todays) {
       const h = hourOf(s.createdAt);
-      byHour.set(h, (byHour.get(h) || 0) + Number(s.total || 0));
+      byHour.set(h, (byHour.get(h) || 0) + net(s));
     }
     const hours = [...byHour.keys()].sort((a, b) => a - b);
     if (!hours.length) return [];
@@ -113,8 +114,10 @@ export default function DashboardPage() {
       for (const l of s.lines || []) {
         const k = l.skuId || l.skuCode;
         const cur = by.get(k) || { name: l.productName, sku: l.skuCode, units: 0, total: 0 };
-        cur.units += Number(l.quantity || 0);
-        cur.total += Number(l.subtotal || 0);
+        const kept = Number(l.quantity || 0) - Number(l.returnedQty || 0);
+        if (kept <= 0) continue;
+        cur.units += kept;
+        cur.total += (Number(l.subtotal || 0) * kept) / Number(l.quantity);
         by.set(k, cur);
       }
     }
