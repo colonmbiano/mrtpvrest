@@ -6,6 +6,10 @@
 const FALLBACK = "https://api.mrtpvrest.com";
 const API_KEY = "moda-api-url";
 
+// Sitio web público. Dentro del APK la app corre en https://localhost, así que los
+// archivos descargables (la plantilla CSV) se abren desde aquí en el navegador.
+export const PUBLIC_WEB_URL = (process.env.NEXT_PUBLIC_WEB_URL || "https://moda.mrtpvrest.com").replace(/\/+$/, "");
+
 function isPrivateHost(hostname: string): boolean {
   if (hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]") return true;
   if (hostname.startsWith("10.") || hostname.startsWith("192.168.")) return true;

@@ -31,6 +31,15 @@ const nextConfig = {
                 { key: "X-Robots-Tag", value: "noindex, nofollow" },
               ],
             },
+            {
+              // El APK abre la plantilla en el navegador del sistema: forzar la
+              // descarga en vez de mostrarla como texto.
+              source: "/plantilla-catalogo.csv",
+              headers: [
+                { key: "Content-Type", value: "text/csv; charset=utf-8" },
+                { key: "Content-Disposition", value: 'attachment; filename="plantilla-catalogo.csv"' },
+              ],
+            },
           ];
         },
       }),

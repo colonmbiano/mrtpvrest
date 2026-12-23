@@ -4,7 +4,7 @@ import { createElement, FormEvent, ReactNode, useCallback, useEffect, useMemo, u
 import {
   Search, Filter, ChevronDown, PackagePlus, Pencil, ArrowLeftRight, ClipboardCheck,
   AlertTriangle, Shirt, Wrench, Car, Boxes, DollarSign, RefreshCw, X, Plus, Layers, Trash2, Camera,
-  ScanBarcode, ChevronUp, CheckCircle2, Sparkles,
+  ScanBarcode, ChevronUp, CheckCircle2, Sparkles, Upload,
 } from "lucide-react";
 import api from "@/lib/admin-api";
 import { money, num } from "@/lib/admin-format";
@@ -12,6 +12,7 @@ import { StatCard, DataCard, StatusBadge } from "@/components/admin/atoms";
 import AdminTopbar from "@/components/admin/AdminTopbar";
 import BarcodeScannerModal from "@/components/BarcodeScannerModal";
 import PhotoPicker from "@/components/admin/PhotoPicker";
+import CatalogImport from "@/components/admin/CatalogImport";
 import {
   DEFAULT_GIRO, giroConfig, isGiro, UNITS, unitLabel, toneFor,
   canEnterByPackage, packagesToBase, baseToPackages, isBulkUnit, round3,
@@ -68,7 +69,8 @@ export default function CatalogoPage() {
   const [stockFilter, setStockFilter] = useState("all");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [modal, setModal] = useState<null | "product" | "edit" | "transfer" | "count" | "tiers">(null);
+  const [modal, setModal] = useState<null | "product" | "edit" | "transfer" | "count" | "tiers" | "import">(null);
+  const [importing, setImporting] = useState(false);
   const [form, setForm] = useState({ ...emptyProduct });
   const [mode, setMode] = useState<"new" | "existing">("new");
   const [existingId, setExistingId] = useState("");
@@ -358,9 +360,10 @@ export default function CatalogoPage() {
         <span className="hidden sm:inline-flex h-11 items-center gap-2 rounded-xl border bg-[var(--surf-1)] px-3 text-[13px] font-semibold text-[var(--tx-mut)]" style={{ borderColor: "var(--bd-1)" }}><Filter size={15} /> Filtros</span>
         <Select value={categoryFilter} onChange={setCategoryFilter} label="Categoría" options={[{ v: "all", t: "Todas" }, ...categories.map((c) => ({ v: c, t: c }))]} />
         <Select value={stockFilter} onChange={setStockFilter} label="Estado" options={[{ v: "all", t: "Todos" }, { v: "disponible", t: "Disponible" }, { v: "reabastecer", t: "Por reabastecer" }, { v: "stock_bajo", t: "Stock bajo" }, { v: "sin_stock", t: "Sin stock" }]} />
-        <div className="col-span-2 grid w-full grid-cols-2 gap-2 sm:ml-auto sm:flex sm:w-auto">
-          <button type="button" onClick={() => setScanTarget("lookup")} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border px-4 text-[13px] font-bold" style={{ borderColor: "var(--brand-primary)", color: "var(--brand-dark)", background: "var(--iris-soft)" }}><ScanBarcode size={16} /> Escanear</button>
-          <button type="button" onClick={() => openCreate()} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl px-4 text-[13px] font-bold text-white" style={{ background: "var(--brand-primary)" }}><PackagePlus size={16} /> Nuevo producto</button>
+        <div className="col-span-2 grid w-full grid-cols-3 gap-2 sm:ml-auto sm:flex sm:w-auto">
+          <button type="button" onClick={() => setScanTarget("lookup")} className="inline-flex h-11 items-center justify-center gap-2 whitespace-nowrap rounded-xl border px-2 sm:px-4 text-[13px] font-bold" style={{ borderColor: "var(--brand-primary)", color: "var(--brand-dark)", background: "var(--iris-soft)" }}><ScanBarcode size={16} /> Escanear</button>
+          <button type="button" onClick={() => setModal("import")} aria-label="Importar CSV" className="inline-flex h-11 items-center justify-center gap-2 whitespace-nowrap rounded-xl border px-2 text-[13px] font-bold text-[var(--tx-hi)] sm:px-4" style={{ borderColor: "var(--bd-1)" }}><Upload size={16} /><span className="sm:hidden">CSV</span><span className="hidden sm:inline">Importar CSV</span></button>
+          <button type="button" onClick={() => openCreate()} className="inline-flex h-11 items-center justify-center gap-2 whitespace-nowrap rounded-xl px-2 sm:px-4 text-[13px] font-bold text-white" style={{ background: "var(--brand-primary)" }}><PackagePlus size={16} /> <span className="sm:hidden">Nuevo</span><span className="hidden sm:inline">Nuevo producto</span></button>
         </div>
       </div>
 
@@ -787,6 +790,18 @@ export default function CatalogoPage() {
             <QtyField label="Conteo real" sku={allSkus.find((s) => s.id === cForm.skuId)} value={cForm.qty} onChange={(v) => setCForm({ ...cForm, qty: v })} />
             <ModalActions saving={saving} onCancel={() => setModal(null)} label="Aplicar conteo" icon={ClipboardCheck} />
           </form>
+        </Modal>
+      )}
+      {modal === "import" && (
+        <Modal title="Importar catálogo" onClose={() => { if (!importing) setModal(null); }}>
+          <CatalogImport
+            giro={giro}
+            locationId={activeLocationId}
+            locationName={locations.find((l) => l.id === activeLocationId)?.name || ""}
+            onBusyChange={setImporting}
+            onImported={load}
+            onClose={() => setModal(null)}
+          />
         </Modal>
       )}
       {toast && (

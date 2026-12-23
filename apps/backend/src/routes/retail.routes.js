@@ -846,6 +846,241 @@ router.put('/catalog/skus/:id', requireRole(...ADMIN_ROLES), async (req, res) =>
   }
 });
 
+// ── Import masivo de catálogo (CSV) ─────────────────────────────────────────
+// El front parsea el archivo (apps/moda/src/lib/csv-import.ts) y manda filas ya
+// tipadas. Reglas:
+//  - UPSERT por SKU. Al actualizar solo se tocan las columnas que vienen en la
+//    fila: un CSV de "sku,precio" no debe borrar costos ni códigos de barras.
+//  - `existencia` es la INICIAL: solo se aplica si el SKU no tiene movimientos en
+//    la sucursal. Reimportar un archivo viejo para cambiar precios no debe pisar
+//    el stock que ya movieron las ventas (para eso está el conteo físico).
+//  - `mayoreo` es UN escalón: reemplaza al que tenga el SKU si solo hay uno. Dejar
+//    el viejo junto al nuevo cobraría de más (gana el de mayor mínimo). Si el SKU
+//    tiene varios, se armaron a mano: solo se actualiza el del mismo mínimo.
+//  - Una fila mala no tumba el lote: se reporta en `errors` con su posición.
+const qty3 = z.number().nonnegative().max(999999999);
+const importRowSchema = z.object({
+  producto: z.string().trim().min(1).max(200),
+  categoria: z.string().trim().max(120).optional(),
+  marca: z.string().trim().max(120).optional(),
+  sku: z.string().trim().min(1).max(120),
+  codigo_barras: z.string().trim().max(64).optional(),
+  precio: z.number().nonnegative().max(9999999999),
+  costo: z.number().nonnegative().max(9999999999).optional(),
+  talla: z.string().trim().max(60).optional(),
+  color: z.string().trim().max(60).optional(),
+  material: z.string().trim().max(60).optional(),
+  estilo: z.string().trim().max(60).optional(),
+  unidad: z.enum(UNITS).optional(),
+  piezas_por_caja: z.number().positive().max(999999999).optional(),
+  ubicacion: z.string().trim().max(60).optional(),
+  proveedor: z.string().trim().max(120).optional(),
+  existencia: qty3.optional(),
+  minimo: qty3.optional(),
+  precios: z.array(z.object({
+    priceListId: z.string().min(1),
+    precio: z.number().nonnegative().max(9999999999),
+  })).max(20).optional(),
+  mayoreo: z.object({
+    desde: z.number().positive().max(999999999),
+    precio: z.number().nonnegative().max(9999999999),
+  }).optional(),
+});
+// Las filas se validan una por una más abajo, para poder reportar cada error.
+const importSchema = z.object({
+  locationId: z.string().optional(),
+  rows: z.array(z.unknown()).min(1).max(500),
+});
+// Columna del CSV → campo de RetailSku.
+const IMPORT_SKU_FIELDS = {
+  codigo_barras: 'barcode', precio: 'price', costo: 'cost',
+  talla: 'size', color: 'color', material: 'material', estilo: 'style',
+  unidad: 'unitOfMeasure', piezas_por_caja: 'unitsPerPackage',
+  ubicacion: 'binLocation', proveedor: 'supplierRef',
+};
+
+router.post('/catalog/import', requireRole(...ADMIN_ROLES), async (req, res) => {
+  try {
+    const restaurantId = restaurantIdFrom(req);
+    if (!restaurantId) return res.status(400).json({ error: 'Restaurante no identificado' });
+    const body = importSchema.parse(req.body);
+    const locationId = locationIdFrom(req, body.locationId);
+    if (!locationId) return res.status(400).json({ error: 'Sucursal requerida' });
+    await assertLocation(restaurantId, locationId);
+
+    const summary = { productsCreated: 0, skusCreated: 0, skusUpdated: 0, stockSet: 0, stockSkipped: 0, listPrices: 0, tiers: 0, errors: [] };
+    const valid = [];
+    body.rows.forEach((raw, i) => {
+      const parsed = importRowSchema.safeParse(raw);
+      if (parsed.success) { valid.push({ row: parsed.data, pos: i + 1 }); return; }
+      const issue = parsed.error.issues[0];
+      summary.errors.push({
+        row: i + 1,
+        sku: typeof raw?.sku === 'string' ? raw.sku : undefined,
+        message: `Dato inválido en "${issue.path.join('.') || 'fila'}"`,
+      });
+    });
+
+    // Lo existente se lee de una vez por lote (y no por fila): con miles de SKUs
+    // las consultas por fila harían expirar la petición.
+    const [skus, products] = await Promise.all([
+      prisma.retailSku.findMany({
+        where: { restaurantId, sku: { in: [...new Set(valid.map((v) => v.row.sku))] } },
+        select: { id: true, sku: true },
+      }),
+      prisma.retailProduct.findMany({
+        where: { restaurantId, isActive: true, name: { in: [...new Set(valid.map((v) => v.row.producto))] } },
+        select: { id: true, name: true },
+        orderBy: { createdAt: 'asc' },
+      }),
+    ]);
+    // Una lista ajena o borrada se rechaza antes de escribir nada.
+    const listIds = [...new Set(valid.flatMap((v) => (v.row.precios || []).map((p) => p.priceListId)))];
+    if (listIds.length) {
+      const owned = await prisma.retailPriceList.count({ where: { restaurantId, id: { in: listIds } } });
+      if (owned !== listIds.length) return res.status(404).json({ error: 'Una de las listas de precio ya no existe' });
+    }
+    const skuIdByCode = new Map(skus.map((s) => [s.sku, s.id]));
+    const productIdByName = new Map();
+    for (const p of products) if (!productIdByName.has(p.name)) productIdByName.set(p.name, p.id);
+    const existingIds = skus.map((s) => s.id);
+    const [moved, tiers] = existingIds.length
+      ? await Promise.all([
+        prisma.retailStockMovement.findMany({
+          where: { restaurantId, locationId, skuId: { in: existingIds } },
+          distinct: ['skuId'],
+          select: { skuId: true },
+        }),
+        prisma.retailPriceTier.findMany({
+          where: { restaurantId, skuId: { in: existingIds } },
+          select: { id: true, skuId: true, minQty: true },
+        }),
+      ])
+      : [[], []];
+    const withHistory = new Set(moved.map((m) => m.skuId));
+    const tiersBySku = new Map();
+    for (const t of tiers) tiersBySku.set(t.skuId, [...(tiersBySku.get(t.skuId) || []), t]);
+
+    const initialMovement = (qty, cost) => ({
+      restaurantId,
+      locationId,
+      delta: qty,
+      reason: 'PHYSICAL_COUNT',
+      refType: 'retailCatalogImport',
+      balanceAfter: qty,
+      unitCostAtMove: cost ?? null,
+      createdById: req.user?.id || null,
+      notes: 'Existencia inicial al importar catálogo',
+    });
+
+    for (const { row, pos } of valid) {
+      try {
+        const skuData = {};
+        for (const [col, field] of Object.entries(IMPORT_SKU_FIELDS)) {
+          if (row[col] !== undefined && row[col] !== '') skuData[field] = row[col];
+        }
+        const qty = row.existencia;
+        const prices = [...new Map((row.precios || []).map((p) => [p.priceListId, p.precio]))];
+        const tierData = row.mayoreo && { minQty: row.mayoreo.desde, price: row.mayoreo.precio };
+        const existingId = skuIdByCode.get(row.sku);
+
+        if (existingId) {
+          const setQty = qty !== undefined && !withHistory.has(existingId);
+          const stock = {
+            ...(setQty ? { qty } : {}),
+            ...(row.minimo !== undefined ? { minQty: row.minimo } : {}),
+          };
+          let tierOp = [];
+          if (tierData) {
+            const current = tiersBySku.get(existingId) || [];
+            const target = current.length === 1
+              ? current[0]
+              : current.find((t) => Number(t.minQty) === tierData.minQty);
+            if (!target && current.length > 1) {
+              summary.errors.push({ row: pos, sku: row.sku, message: 'Tiene varios precios de mayoreo: edítalos desde el botón Mayoreo' });
+              continue;
+            }
+            tierOp = [target
+              ? prisma.retailPriceTier.update({ where: { id: target.id }, data: tierData })
+              : prisma.retailPriceTier.create({ data: { restaurantId, skuId: existingId, ...tierData } })];
+          }
+          await prisma.$transaction([
+            prisma.retailSku.update({ where: { id: existingId }, data: skuData }),
+            ...tierOp,
+            ...prices.map(([priceListId, price]) => prisma.retailPriceListItem.upsert({
+              where: { priceListId_skuId: { priceListId, skuId: existingId } },
+              update: { price },
+              create: { restaurantId, priceListId, skuId: existingId, price },
+            })),
+            // Sin fila de stock el SKU no aparece en el inventario de la sucursal.
+            prisma.retailStockByLocation.upsert({
+              where: { locationId_skuId: { locationId, skuId: existingId } },
+              create: { restaurantId, locationId, skuId: existingId, qty: 0, minQty: 0, ...stock },
+              update: stock,
+            }),
+            ...(setQty && qty > 0
+              ? [prisma.retailStockMovement.create({ data: { skuId: existingId, ...initialMovement(qty, row.costo) } })]
+              : []),
+          ]);
+          if (setQty && qty > 0) withHistory.add(existingId);
+          if (setQty) summary.stockSet++;
+          else if (qty !== undefined) summary.stockSkipped++;
+          summary.skusUpdated++;
+          summary.listPrices += prices.length;
+          if (tierData) summary.tiers++;
+          continue;
+        }
+
+        let productId = productIdByName.get(row.producto);
+        if (!productId) {
+          const product = await prisma.retailProduct.create({
+            data: { restaurantId, name: row.producto, brand: row.marca || null, category: row.categoria || null },
+            select: { id: true },
+          });
+          productId = product.id;
+          productIdByName.set(row.producto, productId);
+          summary.productsCreated++;
+        }
+        // Escritura anidada = una sola transacción: no puede quedar un SKU con
+        // existencia y sin el movimiento que la explica.
+        const created = await prisma.retailSku.create({
+          data: {
+            restaurantId,
+            productId,
+            sku: row.sku,
+            ...skuData,
+            stockBalances: { create: { restaurantId, locationId, qty: qty ?? 0, minQty: row.minimo ?? 0 } },
+            ...(qty > 0 ? { movements: { create: initialMovement(qty, row.costo) } } : {}),
+            ...(tierData ? { priceTiers: { create: { restaurantId, ...tierData } } } : {}),
+            ...(prices.length
+              ? { priceListItems: { create: prices.map(([priceListId, price]) => ({ restaurantId, priceListId, price })) } }
+              : {}),
+          },
+          select: { id: true },
+        });
+        skuIdByCode.set(row.sku, created.id);
+        if (qty > 0) withHistory.add(created.id);
+        if (qty !== undefined) summary.stockSet++;
+        summary.skusCreated++;
+        summary.listPrices += prices.length;
+        if (tierData) summary.tiers++;
+      } catch (e) {
+        if (e.code !== 'P2002') console.error('[retail import] fila', pos, e.message);
+        summary.errors.push({
+          row: pos,
+          sku: row.sku,
+          message: e.code === 'P2002' ? 'SKU o código de barras ya usado por otro producto' : 'No se pudo guardar esta fila',
+        });
+      }
+    }
+    summary.errors.sort((a, b) => a.row - b.row);
+    res.json(summary);
+  } catch (e) {
+    if (e instanceof z.ZodError) return res.status(400).json({ error: 'Formato de importación inválido', details: e.errors.slice(0, 20) });
+    res.status(e.status || 500).json({ error: e.message });
+  }
+});
+
 // ═══════════════════════════════════════════════════════════════════════════
 // RETAIL MULTIGIRO · mayoreo, compatibilidad y equivalencias
 // Ver docs/plan-retail-multigiro.md (Fases 3 y 4).
