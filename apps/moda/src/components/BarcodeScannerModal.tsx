@@ -1,12 +1,23 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { Capacitor } from "@capacitor/core";
 import { Camera, ImageUp, X, AlertCircle, CheckCircle2 } from "lucide-react";
 
 interface BarcodeScannerModalProps {
   title?: string;
   onScan: (code: string) => void;
   onClose: () => void;
+}
+
+/** Dónde se reactiva la cámara depende de dónde corre la app. */
+function cameraDeniedMessage(): string {
+  const where = Capacitor.isNativePlatform()
+    ? "Actívala en Ajustes → Aplicaciones → esta app → Permisos → Cámara"
+    : /iPhone|iPad/i.test(navigator.userAgent)
+      ? "Ve a Ajustes → Safari → Cámara y permite el acceso"
+      : "Permite la cámara para este sitio en tu navegador";
+  return `Permiso de cámara denegado. ${where}, o toma una foto abajo.`;
 }
 
 /**
@@ -134,7 +145,7 @@ export default function BarcodeScannerModal({
         const msg = err instanceof Error ? err.message : String(err);
         setStatus("error");
         if (/Permission|NotAllowed|denied/i.test(msg)) {
-          setErrorMsg("Permiso de cámara denegado. En iPhone ve a Ajustes → Safari → Cámara y permite el acceso, o toma una foto abajo.");
+          setErrorMsg(cameraDeniedMessage());
         } else {
           setErrorMsg("No se pudo iniciar la cámara en vivo. Puedes tomar una foto del código o escribirlo manualmente.");
         }
@@ -192,11 +203,11 @@ export default function BarcodeScannerModal({
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl bg-[var(--card,#ffffff)] border border-[var(--line,#e2e8f0)] shadow-2xl overflow-hidden"
+        className="w-full max-h-full sm:max-w-md rounded-t-3xl sm:rounded-2xl bg-[var(--card,#ffffff)] border border-[var(--line,#e2e8f0)] shadow-2xl overflow-y-auto"
         style={{ paddingBottom: "max(1rem, env(safe-area-inset-bottom, 0px))" }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-4 py-3.5 border-b border-[var(--line,#e2e8f0)]">
+        <div className="flex items-center justify-between px-4 py-3.5 border-b border-[var(--line,#e2e8f0)] sticky top-0 z-10 bg-[var(--card,#ffffff)]">
           <div className="flex items-center gap-2 font-bold text-[15px] text-[var(--ink-900,#0f172a)]">
             <Camera size={18} className="text-[var(--brand-primary,#16a34a)]" />
             <span>{title}</span>
