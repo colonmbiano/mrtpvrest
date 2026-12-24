@@ -131,7 +131,9 @@ export function ProductSheet({ target, categories, onClose, onSaved }) {
             <select value={f.unit} onChange={(e) => set({ unit: e.target.value })} className={inputCls}>{UNITS.map((u) => <option key={u} value={u}>{unitLabel(u)}</option>)}</select>
           </Fld>
         )}
-        <Fld label="Categoría" className={(cfg.unitOfMeasure ? "" : "col-span-2 ") + "pos:col-span-5"}>
+        {/* En tablet el código va a la izquierda: el teclado flotante de Android sale a la
+            derecha y lo tapaba. La categoría se elige de una lista, sin teclado. */}
+        <Fld label="Categoría" className={(cfg.unitOfMeasure ? "" : "col-span-2 ") + "pos:col-span-7 pos:order-1"}>
           {typing ? (
             <span className="relative block">
               <input data-field="category" value={f.category} onChange={(e) => set({ category: e.target.value })} placeholder="Opcional" autoComplete="off" maxLength={120} className={inputCls + (cats.length ? " pr-12" : "")} />
@@ -143,13 +145,13 @@ export function ProductSheet({ target, categories, onClose, onSaved }) {
             </select>
           )}
         </Fld>
-        <Fld label="Código de barras (opcional)" className="col-span-2 pos:col-span-7">
+        <Fld label="Código de barras (opcional)" className="col-span-2 pos:col-span-5">
           <span className="relative block">
             <input data-field="barcode" value={f.barcode} onChange={(e) => set({ barcode: e.target.value })} inputMode="numeric" autoComplete="off" maxLength={64} className={inputCls + " tnum pr-12"} />
             <IconBtn icon="camera" label="Leer código con la cámara" onClick={() => setScanning(true)} className="!absolute right-0 top-0" />
           </span>
         </Fld>
-        <div className="col-span-full" style={PHOTO_VARS}>
+        <div className="col-span-full pos:order-2" style={PHOTO_VARS}>
           <PhotoPicker auth="caja" value={f.imageUrl} onChange={(imageUrl) => set({ imageUrl })} onUploadingChange={setUploading}
             suggest={{ giro, categories: cats, onSuggestion: (s) => {
               // Llega tarde y solo llena lo que siga vacío.
