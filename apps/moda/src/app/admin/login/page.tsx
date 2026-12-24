@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Eye, EyeOff, LockKeyhole, Mail, ArrowRight, Store, AlertCircle } from "lucide-react";
 import { btnPrimary } from "@/components/admin/atoms";
-import { Mark } from "@/pos/shell";
+import { Logo } from "@/pos/brand";
 import api from "@/lib/admin-api";
 import { ADMIN_KEYS, setAdminRefreshToken, setAdminToken } from "@/lib/admin-auth";
 
@@ -69,7 +69,7 @@ export default function AdminLoginPage() {
   return (
     <main className="grid min-h-dvh grid-rows-[auto_1fr] md:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] md:grid-rows-1">
       <div className="flex flex-col justify-between gap-6 px-6 pb-12 pt-6 text-white md:p-10" style={{ background: "var(--sidebar)" }}>
-        <div className="flex items-center gap-3"><Mark size={44} /><span className="font-display text-[20px] font-extrabold leading-5">MRTPV<span className="block text-[13px] font-semibold text-[#fdba74]">Retail</span></span></div>
+        <Logo size={46} className="self-start text-white" />
         <div>
           <p className="font-display text-[26px] font-bold leading-tight md:text-[40px]">Tu tienda,<br className="hidden md:block" /> al día.</p>
           <p className="mt-2 max-w-sm text-[15px] text-[#b6c2d4]">Ventas, existencias, precios y clientes en un solo lugar.</p>

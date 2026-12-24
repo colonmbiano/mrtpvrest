@@ -8,7 +8,7 @@
     "start": "next start -p 3012",
     "lint": "eslint src",
     "type-check": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test scripts/csv-import.test.mjs scripts/cart.test.mjs",
+    "test": "node --experimental-strip-types --test scripts/csv-import.test.mjs scripts/cart.test.mjs scripts/logo.test.mjs",
     "build:apk": "cross-env CAPACITOR_BUILD=true next build && npx cap sync android",
     "apk:debug": "cross-env CAPACITOR_BUILD=true pnpm run build:apk && cd android && gradlew.bat assembleDebug && cd ..",
     "apk:release": "cross-env CAPACITOR_BUILD=true pnpm run build:apk && cd android && gradlew.bat assembleRelease && cd ..",

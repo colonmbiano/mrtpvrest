@@ -6,12 +6,13 @@ import { setDevice } from "@/lib/device";
 import { buildTest, getPrinterConfig, isNativePrinter, isPrinterIp, setPrinterIp } from "@/lib/printer";
 import { APP_VERSION } from "@/lib/version";
 import { isAdmin, usePerm, useData } from "./context";
+import LogoPicker from "@/components/LogoPicker";
 import { OtaStatus } from "./access";
 import { Icon } from "./icons";
 import { kickDrawer, sendToPrinter } from "./print";
-import { Btn, Card, Confirm, Fld, Note, ScreenHead, Segmented, SetRow, Toggle, inputCls, useAction } from "./ui";
+import { PICKER_VARS, Btn, Card, Confirm, Fld, Note, ScreenHead, Segmented, SetRow, Toggle, inputCls, useAction } from "./ui";
 
-const TABS = [["printer", "Impresora y cajón", "printer"], ["store", "Datos del ticket", "receipt"], ["rules", "Cobro y seguridad", "shield"], ["device", "Este equipo", "tablet"]];
+const TABS = [["printer", "Impresora y cajón", "printer"], ["store", "Tienda y ticket", "receipt"], ["rules", "Cobro y seguridad", "shield"], ["device", "Este equipo", "tablet"]];
 
 export function SettingsScreen() {
   const [tab, setTab] = useState("printer");
@@ -77,13 +78,19 @@ const OnlyAdmin = () => <Note>Esto lo configura el dueño o un administrador. En
 
 const STORE_FIELDS = [["businessName", "Nombre del negocio"], ["phone", "Teléfono"], ["rfc", "RFC"], ["address", "Dirección"], ["footer", "Mensaje al final del ticket"]];
 function StorePanel() {
-  const { session, storeInfo, online } = useData();
+  const { session, storeInfo, online, refreshCatalog, notify } = useData();
   const [v, setV] = useState(() => Object.fromEntries(STORE_FIELDS.map(([k]) => [k, storeInfo?.[k] || ""])));
   const { busy, error, save } = useSave();
   if (!isAdmin(session)) return <OnlyAdmin />;
   return (
     <div className="space-y-3">
-      <p className="text-[13px] text-ink-500">Es lo que sale impreso en tickets, cotizaciones y cortes.</p>
+      <div style={PICKER_VARS}>
+        <h2 className="text-[15px] font-semibold text-ink-900">Logo de la tienda</h2>
+        <p className="text-[13px] text-ink-500 mb-2">Se ve en la caja y en la pantalla del PIN, en todos tus equipos.</p>
+        <LogoPicker auth="caja" value={storeInfo?.logoUrl || null} disabled={!online || busy} onChange={async (logoUrl) => { await Retail.saveStoreConfig({ logoUrl }); await refreshCatalog(); notify(logoUrl ? "Logo guardado" : "Se quitó el logo"); }} />
+      </div>
+      <h2 className="text-[15px] font-semibold text-ink-900 pt-3 border-t border-line">Datos del ticket</h2>
+      <p className="!mt-0.5 text-[13px] text-ink-500">Es lo que sale impreso en tickets, cotizaciones y cortes.</p>
       <div className="grid sm:grid-cols-2 gap-3">{STORE_FIELDS.map(([k, label], i) => <Fld key={k} label={label} className={i > 2 ? "sm:col-span-2" : ""}><input value={v[k]} onChange={(e) => setV({ ...v, [k]: k === "rfc" ? e.target.value.toUpperCase() : e.target.value })} maxLength={k === "rfc" ? 13 : 200} className={inputCls} /></Fld>)}</div>
       {error && <Note type="error">{error}</Note>}
       <Btn tone="primary" busy={busy} disabled={!online || !v.businessName.trim()} onClick={() => save({ store: v })}>Guardar</Btn>

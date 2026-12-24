@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 import AdminTopbar from "@/components/admin/AdminTopbar";
 import { btnPrimary, DataCard, RowsLoading, SectionTabs, ToggleSwitch, StatusBadge, EmptyState } from "@/components/admin/atoms";
+import LogoPicker from "@/components/LogoPicker";
 import { Avatar } from "@/pos/ui";
 import api from "@/lib/admin-api";
 import { DEFAULT_GIRO, GIROS, isGiro, type Giro } from "@/lib/giro";
@@ -40,6 +41,7 @@ const ROLE_LABEL: Record<string, string> = {
 
 type Config = {
   name?: string;
+  logoUrl?: string | null;
   phone?: string | null;
   whatsappNumber?: string | null;
   address?: string | null;
@@ -78,6 +80,7 @@ function TiendaTab({ toast }: { toast: (k: "ok" | "err", m: string) => void }) {
       const res = await api.get<Config>("/api/admin/config");
       const c: Config = {
         name: res.data.name || "",
+        logoUrl: res.data.logoUrl || null,
         phone: res.data.phone || "",
         whatsappNumber: res.data.whatsappNumber || "",
         address: res.data.address || "",
@@ -100,9 +103,9 @@ function TiendaTab({ toast }: { toast: (k: "ok" | "err", m: string) => void }) {
   const save = async () => {
     setSaving(true);
     try {
-      if ((form.name || "").trim() && form.name !== orig.name) {
-        await api.put("/api/admin/brand", { name: (form.name || "").trim() });
-      }
+      const name = (form.name || "").trim();
+      const brand = { ...(name && name !== orig.name ? { name } : {}), ...(form.logoUrl !== orig.logoUrl ? { logoUrl: form.logoUrl } : {}) };
+      if (Object.keys(brand).length) await api.put("/api/admin/brand", brand);
       if (form.retailGiro && form.retailGiro !== orig.retailGiro) {
         await api.put("/api/retail/v1/config/giro", { giro: form.retailGiro });
         cacheGiro(form.retailGiro);
@@ -136,6 +139,10 @@ function TiendaTab({ toast }: { toast: (k: "ok" | "err", m: string) => void }) {
       }
     >
       <p className="-mt-1 mb-4 text-[13px] text-[var(--tx-mut)]">Actualiza los datos principales de tu tienda. Se guardan en tu cuenta.</p>
+      <div className="mb-4">
+        <span className="mb-1.5 block text-[13px] font-semibold text-[var(--tx-mut)]">Logo (se ve en la caja y en la pantalla del PIN)</span>
+        <LogoPicker value={form.logoUrl || null} disabled={loading} onChange={(url) => set("logoUrl")(url)} />
+      </div>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Field label="Nombre de la tienda"><input className={inputCls} disabled={loading} value={form.name || ""} onChange={(e) => set("name")(e.target.value)} placeholder="Mi tienda" /></Field>
         <Field label="Teléfono"><input className={inputCls} disabled={loading} value={form.phone || ""} onChange={(e) => set("phone")(e.target.value)} placeholder="+52 55 1234 5678" /></Field>

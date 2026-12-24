@@ -1,27 +1,22 @@
 "use client";
+import * as Retail from "@/lib/retail";
+import { Logo, Mark, StoreLogo } from "./brand";
 import { useData } from "./context";
 import { Icon } from "./icons";
 import { Avatar, IconBtn } from "./ui";
 
 const NAV = [["venta", "Vender", "cart"], ["catalogo", "Catálogo", "tag"], ["ventas", "Ventas", "receipt"], ["clientes", "Clientes", "users"], ["caja", "Caja", "wallet"], ["config", "Ajustes", "gear"]];
 
-/** Bolsa del ícono de la app: el mismo dibujo que el cajero toca para abrirla. */
-export const Mark = ({ size = 40 }) => (
-  <svg width={size} height={size} viewBox="0 0 192 192" aria-hidden="true" className="shrink-0">
-    <rect width="192" height="192" rx="46" fill="#ea580c" />
-    <g fill="none" stroke="#fff" strokeWidth="9" strokeLinecap="round" strokeLinejoin="round"><path d="M70 54h52l12 15v58a11 11 0 01-11 11H69a11 11 0 01-11-11V69z" /><path d="M58 69h76" /><path d="M80 88a16 16 0 0032 0" /></g>
-  </svg>
-);
-
 /** Menú: riel oscuro a la izquierda en tablet y escritorio, barra abajo en teléfono. */
 export function Nav({ screen, go }) {
-  const { shift } = useData();
+  const { shift, storeInfo } = useData();
+  const name = Retail.getLinkedName();
   const at = ["checkout", "success"].includes(screen) ? "venta" : screen;
   return (
     <nav aria-label="Secciones" className="order-last pos:order-first shrink-0 bg-rail text-rail-ink px-1 pt-1 pos:p-2 grid grid-cols-6 pos:flex pos:flex-col pos:w-[88px] xl:w-[212px] pos:gap-1 pos:overflow-y-auto" style={{ paddingBottom: "max(.25rem, env(safe-area-inset-bottom, 0px))", paddingTop: "max(.25rem, env(safe-area-inset-top, 0px))" }}>
-      <div className="hidden pos:flex items-center justify-center xl:justify-start gap-3 h-[52px] xl:h-14 xl:px-2 mb-1 shrink-0">
-        <Mark />
-        <span className="hidden xl:block font-display text-[19px] leading-5 font-extrabold text-white">MRTPV<span className="block text-[13px] font-semibold text-[#fdba74]">Retail</span></span>
+      <div className="hidden pos:flex items-center justify-center xl:justify-start gap-3 h-[52px] xl:h-16 xl:px-2 mb-1 shrink-0 text-white">
+        <StoreLogo url={storeInfo?.logoUrl} name={name.restaurant} w={72} h={50} fallback={<><span className="xl:hidden"><Mark size={32} speed /></span><Logo size={34} className="hidden xl:inline-flex" /></>} />
+        {storeInfo?.logoUrl && <span className="hidden xl:block min-w-0"><span className="block text-[15px] leading-[1.2] font-semibold line-clamp-2">{name.restaurant}</span><span className="block text-[12px] text-rail-ink truncate">{name.location}</span></span>}
       </div>
       {NAV.map(([id, label, icon]) => (
         <button key={id} type="button" onClick={() => go(id)} aria-current={at === id ? "page" : undefined}
@@ -30,6 +25,7 @@ export function Nav({ screen, go }) {
           {id === "caja" && shift === null && <span className="absolute top-1.5 right-3 xl:static xl:ml-auto w-3 h-3 rounded-full bg-amber-500 ring-2 ring-rail"><span className="sr-only">Sin abrir</span></span>}
         </button>
       ))}
+      {storeInfo?.logoUrl && <div className="hidden pos:grid place-items-center mt-auto pt-2 pb-1 shrink-0 text-white"><span className="xl:hidden"><Mark size={20} /></span><Logo size={26} className="hidden xl:inline-flex" /></div>}
     </nav>
   );
 }

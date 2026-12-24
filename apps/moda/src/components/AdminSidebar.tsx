@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 import { LayoutDashboard, Tag, Tags, TrendingUp, Download, Settings, LogOut, ChevronDown, Building2, Users, type LucideIcon } from "lucide-react";
 import api from "@/lib/admin-api";
 import { ADMIN_KEYS, getAdminUser, adminLogout } from "@/lib/admin-auth";
-import { Mark } from "@/pos/shell";
+import { Logo } from "@/pos/brand";
 import { Avatar } from "@/pos/ui";
 
 type NavItem = { href: string; label: string; icon: LucideIcon };
@@ -60,8 +60,7 @@ export default function AdminSidebar({ onNavigate }: { onNavigate?: () => void }
   return (
     <aside className="flex h-full w-[264px] flex-col" style={{ background: "var(--sidebar)", color: "#f1f5f9", borderRight: "1px solid var(--sidebar-bd)" }}>
       <div className="flex items-center gap-3 px-5 pb-4 pt-5">
-        <Mark size={42} />
-        <span className="font-display text-[19px] font-extrabold leading-5 text-white">MRTPV<span className="block text-[13px] font-semibold text-[#fdba74]">Retail</span></span>
+        <Logo size={38} />
       </div>
 
       <div className="px-4 pb-1 pt-2">

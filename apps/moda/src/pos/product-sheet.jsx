@@ -6,13 +6,11 @@ import PhotoPicker from "@/components/admin/PhotoPicker";
 import { UNITS, giroConfig, isBulkUnit, unitLabel } from "@/lib/giro";
 import { useData } from "./context";
 import { Icon } from "./icons";
-import { Btn, Fld, IconBtn, Modal, Note, decimal, inputCls, mx, newId, useAction } from "./ui";
+import { PICKER_VARS, Btn, Fld, IconBtn, Modal, Note, decimal, inputCls, mx, newId, useAction } from "./ui";
 
 const NEW_CAT = "__otra";
 const blank = { name: "", category: "", brand: null, price: "", qty: "", unit: "PZA", barcode: "", imageUrl: null };
 const fromItem = (p) => ({ ...blank, name: p.name, category: p.category || "", brand: p.brand || null, price: p.price > 0 ? String(p.price) : "", unit: p.unitOfMeasure || "PZA", barcode: p.barcode || "", imageUrl: p.imageUrl || null });
-// La foto usa los colores del panel: aquí toma los de la caja, claros u oscuros.
-const PHOTO_VARS = { "--bd-1": "var(--line)", "--surf-2": "var(--field)", "--tx-dim": "var(--ink-400)", "--tx-mut": "var(--ink-500)", "--brand-dark": "rgb(var(--b700))", "--iris-soft": "rgb(var(--b100))", "--err": "light-dark(#b91c1c, #fca5a5)" };
 
 /**
  * Dar de alta un producto, o ponerle precio a uno que ya existe (`target.item`),
@@ -151,7 +149,7 @@ export function ProductSheet({ target, categories, onClose, onSaved }) {
             <IconBtn icon="camera" label="Leer código con la cámara" onClick={() => setScanning(true)} className="!absolute right-0 top-0" />
           </span>
         </Fld>
-        <div className="col-span-full pos:order-2" style={PHOTO_VARS}>
+        <div className="col-span-full pos:order-2" style={PICKER_VARS}>
           <PhotoPicker auth="caja" value={f.imageUrl} onChange={(imageUrl) => set({ imageUrl })} onUploadingChange={setUploading}
             suggest={{ giro, categories: cats, onSuggestion: (s) => {
               // Llega tarde y solo llena lo que siga vacío.

@@ -37,6 +37,8 @@ export interface PriceList { id: string; name: string; isDefault: boolean }
 
 /** Datos reales del negocio y sucursal para recibos, cotizaciones y envío. */
 export interface StoreInfo {
+  /** Logo de la tienda; null si no han subido uno. */
+  logoUrl?: string | null;
   businessName: string;
   branchName: string;
   header: string;
@@ -632,6 +634,7 @@ export const ping = () => apiFetch("/health", { timeoutMs: 6000 });
 export function saveStoreConfig(input: {
   store?: Partial<Pick<StoreInfo, "businessName" | "address" | "phone" | "rfc" | "footer">>;
   settings?: Partial<StoreSettings>;
+  logoUrl?: string | null;
 }): Promise<{ ok: boolean }> {
   return apiFetch("/api/retail/v1/config/store", {
     method: "PUT",

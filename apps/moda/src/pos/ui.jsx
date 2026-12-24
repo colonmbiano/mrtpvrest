@@ -24,6 +24,9 @@ export const swatch = { Beige:"#d8c4ab", Blanco:"#f1f1ee", "Verde Olivo":"#5a6b3
 const FOCUS = "focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-1 focus-visible:ring-offset-card";
 export const inputCls = "w-full h-12 rounded-xl border border-line bg-field px-3 text-[15px] text-ink-900 placeholder:text-ink-400 outline-none transition-shadow focus:border-brand-500 focus:ring-2 focus:ring-brand-200";
 
+/** Los selectores de foto y logo usan los colores del panel: aquí toman los de la caja. */
+export const PICKER_VARS = { "--bd-1": "var(--line)", "--surf-2": "var(--field)", "--tx-dim": "var(--ink-400)", "--tx-mut": "var(--ink-500)", "--brand-dark": "rgb(var(--b700))", "--iris-soft": "rgb(var(--b100))", "--err": "light-dark(#b91c1c, #fca5a5)" };
+
 export function Card({ className = "", children }) {
   return <div className={"bg-card border border-line rounded-2xl shadow-card " + className}>{children}</div>;
 }

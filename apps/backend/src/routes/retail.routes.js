@@ -682,6 +682,7 @@ router.get('/catalog', async (req, res) => {
 
     const tc = location?.ticketConfig || null;
     const storeInfo = {
+      logoUrl: restaurant?.logoUrl || null,
       businessName: tc?.businessName || restaurant?.name || 'MRTPV Retail',
       branchName: location?.name || '',
       header: tc?.header || restaurant?.name || '',
@@ -1159,6 +1160,7 @@ const storeConfigSchema = z.object({
     footer: z.string().trim().max(300),
   }).partial().optional(),
   settings: settingsSchema.partial().optional(),
+  logoUrl: z.string().trim().max(1000).regex(/^https:\/\/[^\s"'<>]+$/i, 'El logo debe ser una URL https').nullable().optional(),
 });
 
 router.put('/config/store', requireRole(...ADMIN_ROLES), async (req, res) => {
@@ -1175,6 +1177,9 @@ router.put('/config/store', requireRole(...ADMIN_ROLES), async (req, res) => {
         create: { locationId, ...data.store, businessName: data.store.businessName || location.name },
         update: data.store,
       });
+    }
+    if (data.logoUrl !== undefined) {
+      await prisma.restaurant.update({ where: { id: restaurantId }, data: { logoUrl: data.logoUrl }, select: { id: true } });
     }
     let settings = null;
     if (data.settings) {

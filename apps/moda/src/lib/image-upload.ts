@@ -10,6 +10,7 @@ import { ADMIN_KEYS, getAdminToken } from "./admin-auth";
 import { refreshAdminSession } from "./admin-api";
 import { getTenant } from "./tenant";
 import { getToken } from "./token-vault";
+import { logoBounds } from "./logo";
 
 /** Con qué sesión se sube: la del dueño (/admin) o la del empleado en la caja (PIN). */
 export type UploadAuth = "admin" | "caja";
@@ -68,6 +69,46 @@ export async function compressImage(file: File): Promise<Blob> {
   }
 }
 
+/**
+ * Deja listo un logo: le quita el margen vacío, conserva la proporción y pone un
+ * fondo que contraste si venía transparente (un logo blanco sobre blanco no se ve).
+ */
+export async function prepareLogo(file: File): Promise<Blob> {
+  let src;
+  try {
+    src = await decode(file);
+  } catch {
+    throw new Error("No se pudo abrir esa imagen. Prueba con un JPG o PNG.");
+  }
+  try {
+    const scale = Math.min(1, 1000 / Math.max(src.width, src.height));
+    const w = Math.max(1, Math.round(src.width * scale));
+    const h = Math.max(1, Math.round(src.height * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) throw new Error("No se pudo procesar el logo.");
+    src.draw(ctx, w, h);
+    const px = ctx.getImageData(0, 0, w, h).data;
+    const { box, background } = logoBounds(px, w, h);
+    const pad = Math.round(Math.max(box.w, box.h) * 0.06);
+    const out = document.createElement("canvas");
+    out.width = box.w + pad * 2;
+    out.height = box.h + pad * 2;
+    const o = out.getContext("2d");
+    if (!o) throw new Error("No se pudo procesar el logo.");
+    o.fillStyle = background;
+    o.fillRect(0, 0, out.width, out.height);
+    o.drawImage(canvas, box.x, box.y, box.w, box.h, pad, pad, box.w, box.h);
+    const blob = await new Promise<Blob | null>((resolve) => out.toBlob(resolve, "image/jpeg", 0.92));
+    if (!blob) throw new Error("No se pudo procesar el logo.");
+    return blob;
+  } finally {
+    src.close();
+  }
+}
+
 // fetch con la sesión del dueño; si el token venció a mitad del alta se renueva
 // y se reintenta una vez.
 async function adminFetch(path: string, makeBody: () => BodyInit, auth: UploadAuth = "admin"): Promise<Response> {
@@ -93,10 +134,11 @@ async function adminFetch(path: string, makeBody: () => BodyInit, auth: UploadAu
 }
 
 /** Sube una foto ya reducida. Devuelve la URL https pública. */
-export async function uploadImageBlob(blob: Blob, auth: UploadAuth = "admin"): Promise<string> {
+/** `mode` "hero" conserva la proporción; sin él, el servidor recorta a cuadro. */
+export async function uploadImageBlob(blob: Blob, auth: UploadAuth = "admin", mode?: "hero"): Promise<string> {
   let res: Response;
   try {
-    res = await adminFetch("/api/upload/image", () => {
+    res = await adminFetch(`/api/upload/image${mode ? `?mode=${mode}` : ""}`, () => {
       const body = new FormData();
       body.append("image", blob, "producto.jpg");
       return body;

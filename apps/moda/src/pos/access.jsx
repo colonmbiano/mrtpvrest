@@ -8,16 +8,16 @@ import { checkPin, rememberPin } from "@/lib/pin-cache";
 import { getTenant } from "@/lib/tenant";
 import { APP_VERSION } from "@/lib/version";
 import { Icon } from "./icons";
-import { Mark } from "./shell";
+import { Logo, Mark, StoreLogo } from "./brand";
 import { Btn, Confirm, Fld, Note, Spinner, inputCls, useAction } from "./ui";
 
 const STORE_HINT = { ROPA: "Boutique Aurora", FERRETERIA: "Ferretería El Tornillo", REFACCIONARIA: "Refaccionaria Del Valle", ABARROTES: "Abarrotes La Esquina" };
 
-const Brand = () => <div className="flex items-center justify-center gap-3 mb-5"><Mark size={44} /><div className="font-display text-[26px] leading-none font-extrabold text-ink-900">MRTPV <span className="text-brand-700">Retail</span></div></div>;
+const Brand = () => <div className="flex justify-center mb-6"><Logo size={52} className="text-ink-900" /></div>;
 const Shell = ({ children, wide }) => (
   <div className="h-full overflow-y-auto bg-surf"><div className="min-h-full grid place-items-center p-4"><div className={"w-full a-rise " + (wide ? "max-w-[460px]" : "max-w-[380px]")}>{children}</div></div></div>
 );
-export const BootSplash = () => <div className="h-full grid place-items-center bg-rail text-white"><div className="flex flex-col items-center gap-5"><Mark size={72} /><Spinner /><span className="sr-only" role="status">Abriendo la caja…</span></div></div>;
+export const BootSplash = () => <div className="h-full grid place-items-center bg-rail text-white"><div className="flex flex-col items-center gap-5"><Mark size={76} speed /><Spinner /><span className="sr-only" role="status">Abriendo la caja…</span></div></div>;
 
 /** Hora grande: la caja bloqueada sirve de reloj del mostrador. */
 function Clock() {
@@ -34,13 +34,15 @@ function Clock() {
 /** Entrada con PIN: la tienda a la izquierda, el teclado a la derecha. */
 const PinShell = ({ children, foot }) => {
   const loc = Retail.getLinkedName();
+  const logo = Retail.getStoreInfo()?.logoUrl;
   return (
     <div className="h-full overflow-y-auto bg-rail text-white">
       <div className="min-h-full flex flex-col pos:grid pos:grid-cols-[minmax(0,1fr)_minmax(420px,.85fr)]">
         <div className="flex flex-col justify-between gap-4 px-6 pt-6 pb-5 pos:p-9">
-          <div className="flex items-center gap-3"><Mark size={44} /><div className="font-display text-[20px] leading-[1.15] font-extrabold">MRTPV<span className="block text-[13px] font-semibold text-[#fdba74]">Retail</span></div></div>
+          {/* Con logo propio, la tienda va al frente y MRTPV Retail queda abajo. */}
+          <StoreLogo url={logo} name={loc.restaurant} w={300} h={110} className="self-start !rounded-2xl max-pos:!max-h-[72px]" fallback={<Logo size={46} className="self-start" />} />
           <Clock />
-          <div><div className="font-display text-[20px] pos:text-[22px] font-bold leading-tight">{loc.restaurant || "Tu tienda"}</div><div className="text-[14px] text-rail-ink">{loc.location || "Acceso de empleado"}</div>{foot}</div>
+          <div><div className="font-display text-[20px] pos:text-[22px] font-bold leading-tight">{loc.restaurant || "Tu tienda"}</div><div className="text-[14px] text-rail-ink">{loc.location || "Acceso de empleado"}</div>{foot}{logo && <Logo size={24} className="hidden pos:inline-flex mt-4" />}</div>
         </div>
         <div className="flex-1 bg-surf rounded-t-3xl pos:rounded-none grid place-items-center p-5"><div className="w-full max-w-[340px] a-rise">{children}</div></div>
       </div>
