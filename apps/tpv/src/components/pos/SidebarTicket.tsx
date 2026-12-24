@@ -29,6 +29,7 @@ import { toast } from "sonner";
 import {
   printKitchenTickets,
   printCustomerReceipt,
+  receiptItemPricing,
   printSplitReceipts,
   comboKitchenDetail,
   type TicketItem,
@@ -1111,10 +1112,7 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
   const orderItemsToTicketItems = (items: any[]): TicketItem[] => {
     return items.map(it => ({
       name: it.menuItem?.name || it.name,
-      quantity: it.quantity,
-      weightKg: it.weightKg != null ? Number(it.weightKg) : null,
-      unit: it.menuItem?.unit ?? it.unit ?? null,
-      price: it.price,
+      ...receiptItemPricing(it),
       notes: it.notes,
       seatNumber: it.seatNumber ?? null,
       kitchenDetail: comboKitchenDetail(it.menuItem),

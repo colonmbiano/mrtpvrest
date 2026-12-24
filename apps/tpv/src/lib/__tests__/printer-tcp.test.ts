@@ -22,6 +22,8 @@ import {
   printKitchenTickets,
   printCustomerReceipt,
   buildCustomerReceipt,
+  receiptItemPricing,
+  receiptItemLineTotal,
   buildKitchenTicket,
   comboKitchenDetail,
   explodeCombosForKitchen,
@@ -173,6 +175,40 @@ function amountAfter(receipt: string, label: string): number | null {
   const g1 = line.match(/\$\s?([\d,]+\.\d{2})/)?.[1];
   return g1 ? Number(g1.replace(/,/g, "")) : null;
 }
+
+describe("recibo :: venta por peso", () => {
+  it("conserva el peso Decimal al reimprimir y desglosa 1.5 kg a $299/kg", () => {
+    const items = [
+      { name: "Costillas BBQ", ...receiptItemPricing({ quantity: 1, price: 299, weightKg: "1.500", subtotal: "448.50" }) },
+      { name: "Costillas mango", ...receiptItemPricing({ quantity: 1, price: 299, weightKg: "1.000", subtotal: 299 }) },
+      { name: "Macarrones", ...receiptItemPricing({ quantity: 1, price: 159, weightKg: null, subtotal: 159 }) },
+    ];
+    const subtotal = items.reduce((sum, item) => sum + receiptItemLineTotal(item), 0);
+    const out = buildCustomerReceipt({ ...baseReceipt, items, subtotal, total: subtotal, paid: false });
+    expect(items[0]!.weightKg).toBe(1.5);
+    expect(amountAfter(out, "Costillas BBQ")).toBe(448.5);
+    expect(out).toContain("1.5 kg x $299.00/kg");
+    expect(amountAfter(out, "Costillas mango")).toBe(299);
+    expect(amountAfter(out, "Macarrones")).toBe(159);
+    expect(amountAfter(out, "TOTAL:")).toBe(906.5);
+  });
+
+  it("calcula por peso si no hay subtotal guardado; las piezas siguen por cantidad", () => {
+    expect(receiptItemLineTotal({ name: "Costillas", ...receiptItemPricing({ quantity: 1, unitPrice: 299, weightKg: 0.5 }) })).toBe(149.5);
+    expect(receiptItemLineTotal({ name: "Tacos", ...receiptItemPricing({ quantity: 3, price: 35 }) })).toBe(105);
+    expect(receiptItemLineTotal({ name: "Boneless", quantity: 1, price: 165, modifiers: [{ name: "Papas Extra", priceAdd: 30 }] })).toBe(165);
+  });
+
+  it("prorratea peso e importe sin multiplicar dos veces en las cuentas compartidas", () => {
+    const item = { name: "Costillas", ...receiptItemPricing({ quantity: 1, price: 299, weightKg: "1.500", subtotal: 448.5 }) };
+    const seats = splitItemsBySeat([item], 2);
+    expect(seats.map(seat => seat.subtotal)).toEqual([224.25, 224.25]);
+    expect(seats[0]!.items[0]).toMatchObject({ weightKg: 0.75, price: 299, subtotal: 224.25 });
+    const out = buildCustomerReceipt({ ...baseReceipt, items: seats[0]!.items, subtotal: 224.25, total: 224.25 });
+    expect(amountAfter(out, "Costillas")).toBe(224.25);
+    expect(out).toContain("0.75 kg x $299.00/kg");
+  });
+});
 
 describe("recibo :: envío (DELIVERY) desglosado y cuadrado", () => {
   it("imprime el renglón 'Envío:' y productos + envío = TOTAL", () => {

@@ -531,6 +531,8 @@ export interface TicketItem {
   // Peso en kg para líneas por báscula. Cuando está presente, `price` es por
   // kg y el total de la línea = price × weightKg (no price × quantity).
   weightKg?: number | null;
+  // Importe de línea por peso persistido por el servidor (ya redondeado).
+  subtotal?: number | null;
   // Unidad de medida mostrada (pz/orden/bolsa/…). Cosmética: "$X / unit".
   unit?: string | null;
   price: number;
@@ -557,6 +559,39 @@ export interface TicketItem {
   // sub-línea SIEMPRE (sin gate de config) para que cocina sepa que es parte de
   // un combo. Ej: "Alitas BBQ" con "(Combo: Combo Alitas)" debajo.
   comboOf?: string | null;
+}
+
+/** Normaliza los importes de un OrderItem de la API/local DB para imprimir.
+ * Prisma Decimal puede serializar weightKg como string (p.ej. "1.500").
+ * Reusar este helper evita que la reimpresión pierda el peso.
+ */
+export function receiptItemPricing(item: {
+  quantity?: number | string | null;
+  weightKg?: number | string | null;
+  unitPrice?: number | string | null;
+  price?: number | string | null;
+  subtotal?: number | string | null;
+  unit?: string | null;
+  menuItem?: { unit?: string | null } | null;
+}): Pick<TicketItem, "quantity" | "weightKg" | "price" | "subtotal" | "unit"> {
+  const weight = item.weightKg != null ? Number(item.weightKg) : null;
+  const subtotal = item.subtotal != null ? Number(item.subtotal) : null;
+  return {
+    quantity: Number(item.quantity ?? 1),
+    weightKg: weight != null && Number.isFinite(weight) && weight > 0 ? weight : null,
+    price: Number(item.unitPrice ?? item.price ?? 0),
+    subtotal: subtotal != null && Number.isFinite(subtotal) && subtotal >= 0 ? subtotal : null,
+    unit: item.menuItem?.unit ?? item.unit ?? null,
+  };
+}
+
+/** El precio incluye modificadores; no se suman de nuevo. */
+export function receiptItemLineTotal(item: TicketItem): number {
+  if (item.weightKg != null) {
+    if (item.subtotal != null && Number.isFinite(item.subtotal)) return item.subtotal;
+    return item.price * Number(item.weightKg);
+  }
+  return item.price * item.quantity;
 }
 
 /**
@@ -1286,7 +1321,7 @@ export function buildCustomerReceipt(input: ReceiptInput): string {
     // Línea por peso: total = price/kg × kg; renglón 2 muestra "kg x $/kg".
     const wKg = item.weightKg != null ? Number(item.weightKg) : null;
     const kgLabel = wKg != null ? `${wKg.toFixed(3).replace(/\.?0+$/, "")} kg` : null;
-    const lineTotal = wKg != null ? item.price * wKg : item.price * item.quantity;
+    const lineTotal = receiptItemLineTotal(item);
     // Renglón 1: nombre + total de la línea (alineado a la derecha).
     d += formatNameAmountLine(item.name, showPrices ? fmtMoney(lineTotal) : "", lw);
     // Sufijo de unidad en el precio unitario: "/kg" por peso, "/{unit}" si el
@@ -2111,12 +2146,8 @@ export function splitItemsBySeat(
     subtotal: 0,
   }));
 
-  // Total de una línea = precio × cantidad. El `price` YA incluye los
-  // modificadores de pago (los hornea el backend al crear la orden y el carrito
-  // local en payload.unitPrice), así que NO se re-suma el priceAdd: hacerlo
-  // duplicaba el cargo y los tickets por comensal sumaban de más que el total.
-  const lineTotalOf = (it: TicketItem) =>
-    (it.price || 0) * (it.quantity || 0);
+  // Usar el mismo importe que el recibo normal, incluyendo líneas por peso.
+  const lineTotalOf = receiptItemLineTotal;
 
   // Items asignados a un seat específico.
   for (const it of items) {
@@ -2140,7 +2171,10 @@ export function splitItemsBySeat(
       s.items.push({
         ...sh,
         name: sh.name + " (compartido)",
-        price: perSeat,
+        // Prorratear el peso, no la tarifa por kilo.
+        price: sh.weightKg != null ? sh.price : perSeat,
+        weightKg: sh.weightKg != null ? Number(sh.weightKg) / numberOfGuests : null,
+        subtotal: perSeat,
         quantity: 1,
         modifiers: [],
         seatNumber: s.seatNumber,
