@@ -190,7 +190,9 @@ describe("recibo :: venta por peso", () => {
     expect(out).toContain("1.5 kg x $299.00/kg");
     expect(amountAfter(out, "Costillas mango")).toBe(299);
     expect(amountAfter(out, "Macarrones")).toBe(159);
-    expect(amountAfter(out, "TOTAL:")).toBe(906.5);
+    expect(amountAfter(out, "Pendiente de cobro")).toBe(906.5);
+    const paid = buildCustomerReceipt({ ...baseReceipt, items, subtotal, total: subtotal, paid: true });
+    expect(amountAfter(paid, "TOTAL:")).toBe(906.5);
   });
 
   it("calcula por peso si no hay subtotal guardado; las piezas siguen por cantidad", () => {
