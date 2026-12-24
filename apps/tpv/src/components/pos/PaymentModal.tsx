@@ -1,5 +1,6 @@
 "use client";
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { QRCodeSVG } from "qrcode.react";
 import {
   CreditCard,
   Banknote,
@@ -976,12 +977,11 @@ const PaymentModal: React.FC<PaymentModalProps> = ({
                 )}
                 {mpCheckoutUrl && (
                   <div className="flex flex-col sm:flex-row items-center gap-4 pt-2 border-t border-sky-400/20">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={`https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent(mpCheckoutUrl)}`}
-                      alt="QR Mercado Pago"
-                      className="w-36 h-36 rounded-2xl bg-white p-2 shrink-0"
-                    />
+                    {/* QR generado en el cliente (sin mandar el link de cobro a
+                        un servicio externo) y sin dependencia de red en caja. */}
+                    <div className="w-36 h-36 rounded-2xl bg-white p-2 shrink-0 flex items-center justify-center">
+                      <QRCodeSVG value={mpCheckoutUrl} size={128} level="M" />
+                    </div>
                     <div className="min-w-0 flex-1 space-y-2 text-center sm:text-left">
                       <p className="text-xs font-bold text-white">
                         Escanea con la cámara o app de Mercado Pago · ${grandTotal.toFixed(2)}
