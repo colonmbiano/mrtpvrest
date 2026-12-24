@@ -12,9 +12,10 @@ jest.mock('@mrtpvrest/database', () => {
     retailProduct: { findMany: jest.fn(), create: jest.fn(), update: jest.fn() },
     retailSku: { findMany: jest.fn(), findFirst: jest.fn(), create: jest.fn(), update: jest.fn() },
     retailStockByLocation: { upsert: jest.fn(), update: jest.fn() },
-    retailStockMovement: { create: jest.fn() },
+    retailStockMovement: { create: jest.fn(), findFirst: jest.fn(), findMany: jest.fn() },
+    retailSale: { findMany: jest.fn() },
   };
-  prisma.$transaction = jest.fn((fn) => fn(prisma));
+  prisma.$transaction = jest.fn();
   return { prisma };
 });
 let mockRole = 'ADMIN';
@@ -47,7 +48,11 @@ const p2002 = () => Object.assign(new Error('unique'), { code: 'P2002' });
 beforeEach(() => {
   jest.resetAllMocks();
   mockRole = 'ADMIN';
-  prisma.$transaction.mockImplementation((fn) => fn(prisma));
+  prisma.$transaction.mockImplementation((fn) => (typeof fn === 'function' ? fn(prisma) : Promise.all(fn)));
+  prisma.retailStockByLocation.update.mockResolvedValue({ qty: 10 });
+  prisma.retailStockMovement.findFirst.mockResolvedValue(null);
+  prisma.retailStockMovement.findMany.mockResolvedValue([]);
+  prisma.retailSale.findMany.mockResolvedValue([]);
   prisma.location.findFirst.mockResolvedValue({ id: 'loc-1' });
   prisma.retailSku.findMany.mockResolvedValue([]);
   prisma.retailSku.findFirst.mockResolvedValue(null);
@@ -134,6 +139,77 @@ test('completar un producto de otro negocio da 404', async () => {
   await complete({}, 'ajeno').expect(404);
   expect(prisma.retailSku.findFirst.mock.calls[0][0].where).toEqual({ id: 'ajeno', restaurantId: 'rest-1' });
   expect(prisma.$transaction).not.toHaveBeenCalled();
+});
+
+describe('capturado sin internet', () => {
+  const ID = '3f2b8c1e-5d47-4a90-9c61-0b7e2a4d8f13';
+  const at = new Date(Date.now() - 3600000).toISOString();
+  const delta = () => prisma.retailStockByLocation.update.mock.calls[0]?.[0].data.qty.increment;
+
+  test('el alta usa el id de la caja y el conteo queda a su hora', async () => {
+    await create({ clientSkuId: ID, countedAt: at }).expect(201);
+    const { data } = prisma.retailProduct.create.mock.calls[0][0];
+    expect([data.id, data.skus.create.id]).toEqual([ID, ID]);
+    expect(data.skus.create.movements.create.createdAt).toEqual(new Date(at));
+  });
+
+  test('reenviar un alta que ya llegó no crea otro ni repite la existencia', async () => {
+    prisma.retailSku.findFirst.mockImplementation(async ({ where }) => (where.id === ID ? row({ id: ID }) : null));
+    prisma.retailStockMovement.findFirst.mockResolvedValue({ id: 'conteo' });
+    prisma.retailStockByLocation.upsert.mockResolvedValue({ qty: 7 });
+    await create({ clientSkuId: ID, countedAt: at }).expect(201);
+    expect(prisma.retailProduct.create).not.toHaveBeenCalled();
+    expect(prisma.retailStockByLocation.update).not.toHaveBeenCalled();
+    expect(prisma.retailSku.findFirst.mock.calls[0][0].where).toEqual({ id: ID, restaurantId: 'rest-1' });
+  });
+
+  test('si los dos envíos entran a la vez, el segundo actualiza al primero', async () => {
+    let created = false;
+    prisma.retailSku.findFirst.mockImplementation(async ({ where }) => (where.id === ID && created ? row({ id: ID }) : null));
+    prisma.retailProduct.create.mockImplementationOnce(async () => { created = true; throw p2002(); });
+    await create({ clientSkuId: ID, countedAt: at }).expect(201);
+    expect(prisma.retailProduct.create).toHaveBeenCalledTimes(1);
+    expect(prisma.retailSku.update).toHaveBeenCalledTimes(1);
+  });
+
+  test('el conteo respeta lo vendido después y no resta dos veces lo de antes', async () => {
+    prisma.retailSku.findFirst.mockResolvedValue(row());
+    // Hay 15 en el sistema; se contaron 10; después se vendieron 2 y entraron 5.
+    // Una venta de 3 se cobró ANTES de contar pero llegó después.
+    prisma.retailStockByLocation.upsert.mockResolvedValue({ qty: 15 });
+    prisma.retailStockMovement.findMany.mockResolvedValue([
+      { delta: -2, reason: 'SALE', refId: 'despues' }, { delta: -3, reason: 'SALE', refId: 'antes' }, { delta: 5, reason: 'TRANSFER_IN', refId: 't1' },
+    ]);
+    prisma.retailSale.findMany.mockResolvedValue([{ id: 'antes' }]);
+    await complete({ barcode: null, qty: 10, countedAt: at }).expect(200);
+    expect(delta()).toBe(-2); // 15 → 13
+    expect(prisma.retailStockMovement.findMany.mock.calls[0][0].where).toMatchObject({ restaurantId: 'rest-1', locationId: 'loc-1', skuId: 'sku-1' });
+    expect(prisma.retailSale.findMany.mock.calls[0][0].where.restaurantId).toBe('rest-1');
+  });
+
+  test('solo escribe lo que la caja cambió', async () => {
+    prisma.retailSku.findFirst.mockResolvedValue(row());
+    const seen = { name: 'Brocha 2"', category: 'Pinturas', brand: null, barcode: '750', imageUrl: null, price: 40, unitOfMeasure: 'PZA' };
+    await complete({ ...seen, price: 45, qty: undefined, base: seen }).expect(200);
+    expect(prisma.retailSku.update.mock.calls[0][0].data).toEqual({ price: 45, isActive: true });
+    expect(prisma.retailProduct.update.mock.calls[0][0].data).toEqual({ isActive: true });
+  });
+
+  test('la foto llega después, solo https y solo del negocio', async () => {
+    const photo = (id, imageUrl) => request(app).put(`/v1/catalog/quick-products/${id}/photo`).send({ imageUrl });
+    await photo('ajeno', 'https://x/a.jpg').expect(404);
+    prisma.retailSku.findFirst.mockResolvedValue({ id: 'sku-1', productId: 'p1' });
+    await photo('sku-1', 'blob:x').expect(400);
+    await photo('sku-1', null).expect(400);
+    await photo('sku-1', 'https://x/a.jpg').expect(200);
+    expect(prisma.retailProduct.update).toHaveBeenCalledWith({ where: { id: 'p1' }, data: { imageUrl: 'https://x/a.jpg' } });
+    mockRole = 'CASHIER';
+    await photo('sku-1', 'https://x/a.jpg').expect(403);
+  });
+
+  test('un id que no es de la caja se rechaza', async () => {
+    await create({ clientSkuId: 'sku-1' }).expect(400);
+  });
 });
 
 describe('pendientes en el catálogo', () => {

@@ -28,6 +28,8 @@ export interface PendingSale {
   /** El servidor la rechazó (existencia, precio, permiso). No se reintenta sola:
    *  un encargado decide en el panel de ventas por enviar. */
   rejected?: boolean;
+  /** Registrar como se cobró: su producto se unió a otro con distinto precio. */
+  force?: boolean;
 }
 
 function read(): PendingSale[] {
@@ -56,6 +58,7 @@ export function isHere(s: PendingSale): boolean {
 }
 
 export const loadOutbox = read;
+export const replaceOutbox = write;
 export const pendingCount = () => read().filter((s) => !s.rejected).length;
 export const rejectedCount = () => read().filter((s) => s.rejected).length;
 
@@ -100,30 +103,18 @@ const send = (s: PendingSale, extra: { force?: boolean; overrideToken?: string }
     extra.overrideToken,
   );
 
-/**
- * Envía todo lo pendiente. Se detiene en el primer fallo transitorio: si la red
- * está caída, la segunda venta va a fallar igual.
- */
-export async function flushOutbox(): Promise<{ sent: number }> {
-  let sent = 0;
-  for (const sale of read()) {
-    if (sale.rejected || !isHere(sale)) continue;
-    try {
-      await send(sale);
-      remove(sale.clientSaleId);
-      sent++;
-    } catch (e) {
-      const transient = isTransient(e);
-      patch(sale.clientSaleId, {
-        attempts: sale.attempts + 1,
-        lastError: e instanceof Error ? e.message : String(e),
-        lastStatus: (e as ApiError)?.status,
-        rejected: !transient,
-      });
-      if (transient) break;
-    }
+/** Envía una venta guardada. "down" = sin conexión: no vale la pena seguir. */
+export async function sendPending(sale: PendingSale): Promise<"sent" | "down" | "rejected" | "failed"> {
+  try {
+    await send(sale, { force: sale.force });
+    remove(sale.clientSaleId);
+    return "sent";
+  } catch (e) {
+    const transient = isTransient(e);
+    const status = (e as ApiError)?.status;
+    patch(sale.clientSaleId, { attempts: sale.attempts + 1, lastError: e instanceof Error ? e.message : String(e), lastStatus: status, rejected: !transient });
+    return !transient ? "rejected" : status === 500 ? "failed" : "down";
   }
-  return { sent };
 }
 
 /** Un encargado la registra tal como se cobró, aunque ya no cuadre. */

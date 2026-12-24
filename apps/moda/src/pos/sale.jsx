@@ -114,7 +114,7 @@ const Tile = ({ icon, children, ...rest }) => (
 );
 
 export function SaleScreen({ ticket, patch, setCart, sel, go, tabs, onOpenQuote, onPickCustomer, onCreate }) {
-  const { priceLists, settings, online, pending } = useData();
+  const { priceLists, settings, online, pending, offlineProducts } = useData();
   const products = useProducts();
   const { authorize } = usePerm();
   const giro = useGiro();
@@ -137,9 +137,9 @@ export function SaleScreen({ ticket, patch, setCart, sel, go, tabs, onOpenQuote,
             {cart.map((l) => <CartRow key={l.key} l={l} priceListId={listId} product={byId.get(l.id)} onChange={(c) => change(l.key, c)} onRemove={() => setCart((c) => c.filter((x) => x.key !== l.key))} />)}
             {cart.length === 0 && (
               <Empty icon="scan" title={products.length ? "Listo para vender" : "Todavía no hay qué vender"}
-                text={products.length ? "Escanea un código o busca el producto por nombre arriba." : !onCreate && online ? "Todavía no hay productos con precio. Pide a un encargado que los capture." : pending.length && online ? `Tienes ${pending.length} ${pending.length === 1 ? "producto al que solo le falta" : "productos a los que solo les falta"} el precio.` : online ? "Todavía no hay productos. Agrega el primero o escanea su código." : "Sin conexión y sin catálogo guardado en este equipo. Conéctate una vez para descargarlo."}>
+                text={products.length ? "Escanea un código o busca el producto por nombre arriba." : !onCreate && online ? "Todavía no hay productos con precio. Pide a un encargado que los capture." : pending.length && (online || offlineProducts) ? `Tienes ${pending.length} ${pending.length === 1 ? "producto al que solo le falta" : "productos a los que solo les falta"} el precio.` : online || (onCreate && offlineProducts) ? "Todavía no hay productos. Agrega el primero o escanea su código." : "Sin conexión y sin catálogo guardado en este equipo. Conéctate una vez para descargarlo."}>
                 {products.length > 0 && <Btn icon="tag" onClick={() => go("catalogo")}>Ver catálogo</Btn>}
-                {products.length === 0 && onCreate && online && <>
+                {products.length === 0 && onCreate && (online || offlineProducts) && <>
                   {pending.length > 0 && <Btn tone="primary" icon="tag" onClick={() => go("catalogo")}>Poner precios</Btn>}
                   <Btn tone={pending.length ? "ghost" : "primary"} icon="plus" onClick={onCreate}>Agregar producto</Btn>
                 </>}
@@ -239,7 +239,8 @@ export function ProductPanel({ p, onAdd }) {
       <div className="flex items-center gap-3 p-4 pb-2 shrink-0">
         <Thumb p={p} size={64} />
         <div className="min-w-0 flex-1"><div className="font-display text-[17px] font-bold text-ink-900 leading-tight">{p.name}</div><div className="tnum text-[12px] text-ink-500">{p.sku}</div></div>
-        <IconBtn icon="barcode" label="Imprimir etiqueta" onClick={() => setLabel(true)} />
+        {/* Sin código propio ni del servidor todavía no hay qué imprimir. */}
+        {(p.sku || p.barcode) && <IconBtn icon="barcode" label="Imprimir etiqueta" onClick={() => setLabel(true)} />}
       </div>
       <div className="px-4 pb-3 overflow-y-auto min-h-0 flex-1 space-y-3">
         <div className="flex items-end justify-between">

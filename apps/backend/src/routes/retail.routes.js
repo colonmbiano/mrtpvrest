@@ -10,7 +10,7 @@ const {
 const { chargeCredit } = require('../lib/retail-credit');
 const { reverseSale } = require('../lib/retail-returns');
 const { readSettings, settingsSchema } = require('../lib/retail-settings');
-const { quickProductSchema, listPending, createQuick, completeQuick } = require('../lib/retail-quick-product');
+const { quickProductSchema, photoSchema, listPending, createQuick, completeQuick, setPhoto } = require('../lib/retail-quick-product');
 
 const router = express.Router();
 
@@ -705,6 +705,9 @@ router.get('/catalog', async (req, res) => {
       giro: config?.retailGiro || 'ROPA',
       priceLists,
       pending,
+      // La caja solo guarda productos sin internet si el servidor sabe recibirlos
+      // (con su propio id): si no, reenviar un alta la duplicaría.
+      offlineProducts: true,
       storeInfo,
       settings: readSettings(config?.retailSettings),
       serverTime: new Date().toISOString(),
@@ -866,6 +869,18 @@ const saveQuick = (save) => async (req, res) => {
 };
 router.post('/catalog/quick-products', requireRole(...ADMIN_ROLES), saveQuick((ctx, data) => createQuick(ctx, data)));
 router.put('/catalog/quick-products/:skuId', requireRole(...ADMIN_ROLES), saveQuick((ctx, data, id) => completeQuick(ctx, id, data)));
+router.put('/catalog/quick-products/:skuId/photo', requireRole(...ADMIN_ROLES), async (req, res) => {
+  try {
+    const restaurantId = restaurantIdFrom(req);
+    if (!restaurantId) return res.status(400).json({ error: 'Restaurante no identificado' });
+    const { imageUrl } = photoSchema.parse(req.body);
+    await setPhoto({ restaurantId }, req.params.skuId, imageUrl);
+    res.json({ ok: true });
+  } catch (e) {
+    if (e instanceof z.ZodError) return res.status(400).json({ error: 'La foto no es válida' });
+    res.status(e.status || 500).json({ error: e.message });
+  }
+});
 
 // ── Import masivo de catálogo (CSV) ─────────────────────────────────────────
 // El front parsea el archivo (apps/moda/src/lib/csv-import.ts) y manda filas ya

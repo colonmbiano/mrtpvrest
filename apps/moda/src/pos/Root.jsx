@@ -2,18 +2,21 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as Retail from "@/lib/retail";
 import * as Outbox from "@/lib/outbox";
+import * as Products from "@/lib/product-queue";
+import { loadPhotos } from "@/lib/photo-store";
+import { syncAll } from "@/lib/sync";
 import { setNetListener } from "@/lib/api";
 import { setApiUrl } from "@/lib/config";
 import { getDevice } from "@/lib/device";
 import { DEFAULT_GIRO } from "@/lib/giro";
 import { getGiro, setTenant } from "@/lib/tenant";
 import { getToken, initVault } from "@/lib/token-vault";
-import { DataCtx } from "./context";
+import { DataCtx, isAdmin } from "./context";
 import { App } from "./App";
 import { BootSplash, LockOverlay, LoginScreen, SetupScreen } from "./access";
 import { Toast } from "./ui";
 
-const EMPTY = { products: [], pending: [], priceLists: [], storeInfo: null, settings: Retail.DEFAULT_SETTINGS, savedAt: null };
+const EMPTY = { products: [], pending: [], priceLists: [], storeInfo: null, settings: Retail.DEFAULT_SETTINGS, alias: {}, offlineProducts: false, savedAt: null };
 const SEEN = "moda-last-activity";
 const lastSeen = () => { try { return Number(window.localStorage.getItem(SEEN)) || 0; } catch { return 0; } };
 const markSeen = () => { try { window.localStorage.setItem(SEEN, String(Date.now())); } catch { /* cuota llena */ } };
@@ -29,7 +32,7 @@ export function Root() {
   const [catalog, setCatalog] = useState(EMPTY);
   const [giro, setGiro] = useState(DEFAULT_GIRO);
   const [shift, setShift] = useState(undefined);
-  const [outbox, setOutbox] = useState({ pending: 0, rejected: 0 });
+  const [outbox, setOutbox] = useState({ pending: 0, rejected: 0, products: 0, review: 0 });
   const [device, setDeviceState] = useState(getDevice);
   const [ota, setOta] = useState({ status: "idle" });
   const [toast, setToast] = useState(null);
@@ -40,29 +43,45 @@ export function Root() {
     try { const c = await Retail.fetchCatalog(); apply({ ...c, savedAt: Date.now() }); return c.products; }
     catch { return null; } // se queda el que ya había
   }, [apply]);
+  // Lo recién capturado o vendido aquí, sin preguntarle al servidor.
+  const rebuildCatalog = useCallback(() => {
+    const c = Retail.localCatalog();
+    if (c) apply(c);
+    return c?.products || null;
+  }, [apply]);
   const reloadShift = useCallback(async () => {
     const { shift: s } = await Retail.getActiveShift();
     setShift(s || null);
     return s?.id || null;
   }, []);
   const refreshOutbox = useCallback(() => {
-    const next = { pending: Outbox.pendingCount(), rejected: Outbox.rejectedCount() };
+    const ops = Products.loadOps();
+    const review = ops.filter((o) => o.rejected).length;
+    const next = { pending: Outbox.pendingCount(), rejected: Outbox.rejectedCount(), products: ops.length - review, review };
     // Objeto nuevo solo si cambió el conteo: si no, cada llamada re-renderiza la caja.
-    setOutbox((p) => (p.pending === next.pending && p.rejected === next.rejected ? p : next));
+    setOutbox((p) => (Object.keys(next).every((k) => p[k] === next[k]) ? p : next));
   }, []);
+  const canEdit = isAdmin(session);
   // Un solo envío a la vez; quien llega después espera al que ya va en camino.
   const flushing = useRef(null);
   const flushOutbox = useCallback(() => {
     flushing.current ??= (async () => {
-      const before = Outbox.rejectedCount();
-      const { sent } = Outbox.pendingCount() ? await Outbox.flushOutbox() : { sent: 0 };
+      if (!Outbox.pendingCount() && !Products.loadOps().some((o) => !o.rejected)) { refreshOutbox(); return; }
+      const bad = () => ({ sales: Outbox.rejectedCount(), products: Products.loadOps().filter((o) => o.rejected).length });
+      const before = bad();
+      const { sales, products, photosLost } = await syncAll({ canEdit });
+      const after = bad();
       refreshOutbox();
-      if (Outbox.rejectedCount() > before) notify("El servidor no aceptó una venta guardada. Ábrela arriba en “por revisar”.", "error");
-      else if (sent) notify(sent === 1 ? "Se envió la venta pendiente" : `Se enviaron ${sent} ventas pendientes`);
-      if (sent) await refreshCatalog(); // la existencia cambió en el servidor
+      const sent = [products && (products === 1 ? "1 producto" : `${products} productos`), sales && (sales === 1 ? "1 venta" : `${sales} ventas`)].filter(Boolean).join(" y ");
+      if (after.products > before.products) notify("Un producto capturado sin internet necesita que lo revises. Ábrelo arriba en “por revisar”.", "error");
+      else if (after.sales > before.sales) notify("El servidor no aceptó una venta guardada. Ábrela arriba en “por revisar”.", "error");
+      else if (photosLost.length) notify(`No se pudo subir la foto de ${photosLost.join(", ")}. Ponla de nuevo desde el panel.`, "warn");
+      else if (sent) notify(`Se sincronizó: ${sent}`);
+      rebuildCatalog();
+      if (sales || products) await refreshCatalog(); // la existencia cambió en el servidor
     })().finally(() => { flushing.current = null; });
     return flushing.current;
-  }, [notify, refreshCatalog, refreshOutbox]);
+  }, [canEdit, notify, rebuildCatalog, refreshCatalog, refreshOutbox]);
 
   /* ---------- Arranque ---------- */
   useEffect(() => { (async () => {
@@ -78,6 +97,7 @@ export function Root() {
     const s = Retail.getSession();
     if (s && getToken()) {
       // Primero lo guardado: la caja abre al instante, con o sin internet.
+      await loadPhotos(Products.loadOps().map((o) => o.photoId).filter(Boolean)).catch(() => {});
       const c = await Retail.cachedCatalog().catch(() => null);
       if (c) apply(c);
       const minutes = (c?.settings || Retail.DEFAULT_SETTINGS).autoLockMinutes;
@@ -153,7 +173,7 @@ export function Root() {
   }, []);
   useEffect(() => { queueMicrotask(checkOta); }, [checkOta]);
 
-  const enter = (emp) => { markSeen(); Outbox.retryForbidden(); setSession(emp); setLocked(null); setOnline(true); };
+  const enter = (emp) => { markSeen(); Outbox.retryForbidden(); Products.retryForbiddenOps(); setSession(emp); setLocked(null); setOnline(true); };
   const unlinkDevice = () => { Retail.unlink(); setSession(null); setLocked(null); setLinked(false); setCatalog(EMPTY); setShift(undefined); };
 
   let body;
@@ -162,7 +182,7 @@ export function Root() {
   else if (!session) body = <LoginScreen ota={ota} onLogin={enter} onRelink={unlinkDevice} />;
   else body = (
     <DataCtx.Provider value={{
-      ...catalog, online, session, giro, shift, setShift, reloadShift, refreshCatalog, notify,
+      ...catalog, online, session, giro, shift, setShift, reloadShift, refreshCatalog, rebuildCatalog, notify,
       outbox: { ...outbox, pendingNow: Outbox.pendingCount }, refreshOutbox, flushOutbox,
       device, setDeviceState, ota, checkOta, lock: () => setLocked("idle"), unlinkDevice,
     }}>

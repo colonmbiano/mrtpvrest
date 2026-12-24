@@ -4,6 +4,10 @@ import * as Retail from "@/lib/retail";
 import BarcodeScannerModal from "@/components/BarcodeScannerModal";
 import PhotoPicker from "@/components/admin/PhotoPicker";
 import { UNITS, giroConfig, isBulkUnit, unitLabel } from "@/lib/giro";
+import { fieldsOf } from "@/lib/offline-products";
+import { isTransient } from "@/lib/outbox";
+import { keepPhoto, photoIdOf } from "@/lib/photo-store";
+import { keepProduct, opsHere, uuid } from "@/lib/product-queue";
 import { useData } from "./context";
 import { Icon } from "./icons";
 import { PICKER_VARS, Btn, Fld, IconBtn, Modal, Note, decimal, inputCls, mx, newId, useAction } from "./ui";
@@ -17,10 +21,12 @@ const fromItem = (p) => ({ ...blank, name: p.name, category: p.category || "", b
  * sin salir de la caja. Los campos van arriba y los botones en el encabezado:
  * con el teclado de Android abierto queda media tablet y todo sigue a la vista.
  *
- * onSaved(producto, "sell" | "close" | "next"): "next" deja la hoja abierta.
+ * Sin internet se guarda en esta caja, se puede vender al momento y se manda solo.
+ *
+ * onSaved(producto, "sell" | "close" | "next", enEspera): "next" deja la hoja abierta.
  */
 export function ProductSheet({ target, categories, onClose, onSaved }) {
-  const { giro, products, pending } = useData();
+  const { giro, products, pending, online, offlineProducts, session } = useData();
   const cfg = giroConfig(giro);
   const [item, setItem] = useState(target.item || null);
   const [f, setF] = useState(() => (target.item ? fromItem(target.item) : { ...blank, name: target.name || "", barcode: target.barcode || "" }));
@@ -34,6 +40,7 @@ export function ProductSheet({ target, categories, onClose, onSaved }) {
   // Ya guardados en esta hoja: `pending` tarda en enterarse.
   const [done, setDone] = useState([]);
   const [attempt, setAttempt] = useState({ body: "", key: "" });
+  const [newSku, setNewSku] = useState(uuid);
   const set = (c) => { setF((x) => ({ ...x, ...c })); setError(""); };
   const focus = (k) => document.querySelector(`[data-field="${k}"]`)?.focus();
 
@@ -56,26 +63,41 @@ export function ProductSheet({ target, categories, onClose, onSaved }) {
     if (uploading) { setError("Espera a que termine de subir la foto."); return; }
     if (bad) { setError(bad[1]); focus(bad[0]); return; }
     run(async () => {
-      const input = { name: f.name.trim(), category: f.category.trim() || null, brand: f.brand, barcode: f.barcode.trim() || null, imageUrl: f.imageUrl, price, unitOfMeasure: f.unit, qty };
-      // Mismo contenido = misma llave: si se perdió la respuesta, reintentar no duplica.
-      const body = JSON.stringify([item?.skuId, input]);
-      const key = attempt.body === body ? attempt.key : `alta-${newId()}`;
-      setAttempt({ body, key });
+      const photoId = photoIdOf(f.imageUrl);
+      const skuId = item?.skuId || newSku;
+      const kind = item ? "edit" : "new";
+      const input = { name: f.name.trim(), category: f.category.trim() || null, brand: f.brand, barcode: f.barcode.trim() || null, imageUrl: photoId ? (item ? fieldsOf(item).imageUrl : null) : f.imageUrl, price, unitOfMeasure: f.unit, qty };
+      // El código ya es de alguien: se abre ESE producto con lo que se capturó.
+      const openOther = (other) => { open(other, other.price > 0 ? {} : { price: f.price, qty: f.qty }); setFound(other.name); };
+      const keep = () => {
+        const other = Retail.codeOwner(input.barcode, skuId);
+        if (other && !item) { openOther(other); return null; }
+        if (other) throw new Error(`Ese código ya es de «${other.name}».`);
+        if (!keepProduct({ skuId, kind, input, base: item, photoId, author: session?.name })) throw new Error("Este equipo no tiene espacio para guardarlo. Libera espacio o espera a tener internet.");
+        return { ...item, ...input, skuId, qty: qty ?? item?.qty ?? 0 };
+      };
+      // Una foto sin subir o un cambio que sigue en la fila: va por la misma fila.
+      let queued = !online || Boolean(photoId) || opsHere().some((o) => o.skuId === skuId);
       let row;
-      try { row = await Retail.saveProduct(input, key, item?.skuId); }
-      catch (e) {
-        const other = e?.data?.existing;
-        if (other && !item) {
-          // El código ya es de alguien: se abre ESE producto con lo que se capturó.
-          open(other, other.price > 0 ? {} : { price: f.price, qty: f.qty });
-          setFound(other.name);
-          return;
+      if (queued) row = keep();
+      else {
+        // Mismo contenido = misma llave: si se perdió la respuesta, reintentar no duplica.
+        const body = JSON.stringify([skuId, input]);
+        const key = attempt.body === body ? attempt.key : `alta-${newId()}`;
+        setAttempt({ body, key });
+        try { row = await Retail.sendProduct({ key, skuId, kind, input, base: item, countedAt: Date.now() }); await Retail.absorb(row); }
+        catch (e) {
+          if (e?.data?.existing && !item) { openOther(e.data.existing); return; }
+          if (!isTransient(e) || !offlineProducts) throw new Error(e?.status === 0 ? "No hay conexión. Lo que escribiste sigue aquí: inténtalo de nuevo." : e?.status === 403 ? "Tu usuario no puede dar de alta productos." : e?.message);
+          queued = true;
+          row = keep();
         }
-        throw new Error(e?.status === 0 ? "No hay conexión. Lo que escribiste sigue aquí: inténtalo de nuevo." : e?.status === 403 ? "Tu usuario no puede dar de alta productos." : e?.message);
       }
+      if (!row) return;
       setAttempt({ body: "", key: "" });
+      setNewSku(uuid());
       setDone((d) => [...d, row.skuId]);
-      onSaved(row, action);
+      onSaved(row, action, queued);
       if (action !== "next") return;
       setSaved(row.name); setFound(""); setAi(false);
       const i = item ? pending.findIndex((p) => p.skuId === item.skuId) : -1;
@@ -105,7 +127,8 @@ export function ProductSheet({ target, categories, onClose, onSaved }) {
   const title = `${item ? (item.price > 0 ? "Editar producto" : "Poner precio") : "Nuevo producto"}${label ? ` · ${label}` : ""}`;
   return (
     <Modal wide bar title={title} onClose={onClose}
-      status={saved && !error && <span role="status" className="inline-flex items-center gap-1 text-[13px] font-medium text-emerald-700 min-w-0"><Icon n="check" s={15} cls="shrink-0" /><span className="truncate">{saved}</span></span>}
+      status={saved && !error && <span role="status" className="inline-flex items-center gap-1 text-[13px] font-medium text-emerald-700 min-w-0"><Icon n="check" s={15} cls="shrink-0" /><span className="truncate">{saved}</span></span>
+        || !online && <span className="inline-flex items-center gap-1.5 text-[13px] text-amber-800 min-w-0"><Icon n="offline" s={15} cls="shrink-0" /><span className="hidden sm:inline truncate">Se guarda en esta caja</span></span>}
       footer={buttons.map(([action, text], i) => (
         // Sin soltar el campo: así el teclado no se cierra y se abre entre un producto y otro.
         <Btn key={action} tone={i ? "primary" : "ghost"} busy={busy && i === 1} disabled={busy || uploading} className="flex-1 pos:flex-none whitespace-nowrap" onMouseDown={(e) => e.preventDefault()} onClick={() => save(action)}>{text}</Btn>
@@ -151,6 +174,7 @@ export function ProductSheet({ target, categories, onClose, onSaved }) {
         </Fld>
         <div className="col-span-full pos:order-2" style={PICKER_VARS}>
           <PhotoPicker auth="caja" value={f.imageUrl} onChange={(imageUrl) => set({ imageUrl })} onUploadingChange={setUploading}
+            keepLocal={offlineProducts ? keepPhoto : undefined} offline={!online}
             suggest={{ giro, categories: cats, onSuggestion: (s) => {
               // Llega tarde y solo llena lo que siga vacío.
               setF((x) => ({ ...x, name: x.name.trim() ? x.name : s.name || "", category: x.category.trim() ? x.category : s.category || "", brand: x.brand || s.brand || null }));

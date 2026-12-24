@@ -8,6 +8,10 @@ import { DEFAULT_GIRO, giroConfig, isGiro, sizesFor, toneFor, type Giro } from "
 import { loadCatalog, saveCatalog } from "./catalog-cache";
 import { forgetPin } from "./pin-cache";
 import type { CartLine, PriceTier } from "./cart";
+import { absorbItem, applyTimeline, fieldsOf, ownerOf, type ProductOp } from "./offline-products";
+import { isHere, loadOutbox } from "./outbox";
+import { photoUrl } from "./photo-store";
+import { loadAlias, opsHere } from "./product-queue";
 
 // ── Tipos del backend (parciales, lo que usamos) ─────────────────────────────
 export interface BackendSku {
@@ -30,6 +34,8 @@ export interface BackendSku {
   priceTiers?: { minQty: number | string; price: number | string }[];
   priceListItems?: { priceListId: string; price: number | string }[];
   stockBalances?: { qty: number | string; minQty?: number | string }[];
+  /** Capturado en esta caja y todavía sin registrar (o rechazado). */
+  unsynced?: "wait" | "review";
 }
 
 /** Lista de precios por tipo de cliente (Público, Contratista, …). */
@@ -179,6 +185,7 @@ export interface UiProduct {
   /** Resolución talla/color → barcode (para que la etiqueta imprima el código
    *  de la variante y no el del primer SKU). */
   barcodeByVariant: Record<string, string>;
+  unsynced?: "wait" | "review";
   live: true;
 }
 
@@ -229,6 +236,16 @@ export function findByCode(products: UiProduct[], raw: string): CartLine | null 
   }
   const p = products.find((x) => x.sku.toLowerCase() === code);
   return p ? lineOf(p) : null;
+}
+
+/** Línea de carrito de un SKU exacto. */
+export function lineOfSku(products: UiProduct[], skuId: string): CartLine | null {
+  for (const p of products) {
+    if (p.skuId === skuId) return lineOf(p);
+    const hit = Object.entries(p.skuByVariant).find(([, id]) => id === skuId);
+    if (hit) return lineOf(p, ...(hit[0].split("::") as [string, string]));
+  }
+  return null;
 }
 
 const fold = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -331,6 +348,7 @@ function mapAsMatrix(products: BackendProduct[], giro: Giro): UiProduct[] {
       skuByVariant,
       pricing,
       barcodeByVariant,
+      unsynced: p.skus.find((s) => s.unsynced)?.unsynced,
       live: true,
     };
   });
@@ -382,6 +400,7 @@ function mapAsFlatSkus(products: BackendProduct[], giro: Giro): UiProduct[] {
         skuByVariant: { [variantKey(color, size)]: s.id },
         pricing: {},
         barcodeByVariant: s.barcode ? { [variantKey(color, size)]: s.barcode } : {},
+        unsynced: s.unsynced,
         live: true,
       });
     }
@@ -548,6 +567,7 @@ export function getLinkedName(): { location: string; restaurant: string } {
 export function unlink(): void {
   clearTenant();
   setStoreInfo(null);
+  server = null;
   forgetPin();
   if (typeof window !== "undefined") {
     window.localStorage.removeItem("moda-location-name");
@@ -568,8 +588,13 @@ export interface Catalog {
   priceLists: PriceList[];
   storeInfo: StoreInfo | null;
   settings: StoreSettings;
+  /** Productos que cambiaron de id al sincronizar (null = se descartó). */
+  alias: Record<string, string | null>;
+  /** El servidor sabe recibir productos capturados sin internet. */
+  offlineProducts: boolean;
 }
 interface RawCatalog {
+  offlineProducts?: boolean;
   products?: BackendProduct[];
   giro?: string;
   pending?: PendingProduct[];
@@ -578,13 +603,22 @@ interface RawCatalog {
   settings?: Partial<StoreSettings>;
 }
 
+// Lo último que dijo el servidor. Lo hecho sin conexión se le pone ENCIMA al leer,
+// nunca se mezcla: así un catálogo nuevo no borra lo que falta por enviar.
+let server: { data: RawCatalog; savedAt: number } | null = null;
+const rowsOf = (d: RawCatalog) => ({ products: d.products || [], pending: d.pending || [] });
+const liveRows = (d: RawCatalog) => applyTimeline(rowsOf(d), opsHere(), loadOutbox().filter(isHere), photoUrl);
+
 function readCatalog(data: RawCatalog): Catalog {
   // Un backend anterior a la Fase 1 no manda `giro`: se conserva el cacheado.
   const giro: Giro = isGiro(data.giro) ? data.giro : getGiro();
   setTenant({ giro });
+  const rows = liveRows(data);
   return {
-    products: mapCatalogToProducts(data.products || [], giro),
-    pending: data.pending || [],
+    products: mapCatalogToProducts(rows.products, giro),
+    pending: rows.pending,
+    alias: loadAlias(),
+    offlineProducts: Boolean(data.offlineProducts),
     priceLists: data.priceLists || [],
     storeInfo: data.storeInfo || getStoreInfo(),
     settings: { ...DEFAULT_SETTINGS, ...data.settings },
@@ -596,6 +630,7 @@ export async function fetchCatalog(): Promise<Catalog> {
   const qs = locationId ? `?locationId=${encodeURIComponent(locationId)}` : "";
   const data = await apiFetch<RawCatalog>(`/api/retail/v1/catalog${qs}`);
   if (data.storeInfo) setStoreInfo(data.storeInfo);
+  server = { data, savedAt: Date.now() };
   void saveCatalog(data);
   return readCatalog(data);
 }
@@ -603,8 +638,30 @@ export async function fetchCatalog(): Promise<Catalog> {
 /** Última copia guardada en este dispositivo, para arrancar sin internet. */
 export async function cachedCatalog(): Promise<(Catalog & { savedAt: number }) | null> {
   const hit = await loadCatalog<RawCatalog>();
+  server = hit;
   return hit ? { ...readCatalog(hit.data), savedAt: hit.savedAt } : null;
 }
+
+/** El mismo catálogo con lo que se acaba de capturar o vender en esta caja. */
+export function localCatalog(): (Catalog & { savedAt: number }) | null {
+  return server && { ...readCatalog(server.data), savedAt: server.savedAt };
+}
+
+/** Lo que el servidor ya confirmó se guarda aunque se corte antes de recargar. */
+async function amend(change: (rows: ReturnType<typeof rowsOf>) => ReturnType<typeof rowsOf>): Promise<void> {
+  if (!server) return;
+  server = { ...server, data: { ...server.data, ...change(rowsOf(server.data)) } };
+  await saveCatalog(server.data, server.savedAt);
+}
+export const absorb = (item: PendingProduct) => amend((rows) => absorbItem(rows, item));
+export const absorbPhoto = (skuId: string, imageUrl: string) => amend((rows) => ({
+  ...rows,
+  products: rows.products.map((p) => (p.skus.some((s) => s.id === skuId) ? { ...p, imageUrl, skus: p.skus.map((s) => (s.id === skuId ? { ...s, imageUrl: null } : s)) } : p)),
+}));
+
+/** ¿De quién es este código, según lo que sabe esta caja? */
+export const codeOwner = (code: string | null, exceptSkuId?: string): PendingProduct | null =>
+  (code && server ? ownerOf(liveRows(server.data), code, exceptSkuId) : null);
 
 export interface ProductInput {
   name: string;
@@ -618,15 +675,27 @@ export interface ProductInput {
   qty?: number;
 }
 
-/** Alta (sin `skuId`) o captura de precio de un producto que ya existe. */
-export async function saveProduct(input: ProductInput, key: string, skuId?: string): Promise<PendingProduct> {
-  const { item } = await apiFetch<{ item: PendingProduct }>(`/api/retail/v1/catalog/quick-products${skuId ? `/${encodeURIComponent(skuId)}` : ""}`, {
-    method: skuId ? "PUT" : "POST",
-    headers: { "Idempotency-Key": key },
-    body: JSON.stringify({ ...input, locationId: getTenant().locationId || undefined }),
+/**
+ * Alta o edición. El alta lleva el id que le puso la caja, así que mandarla dos
+ * veces no la duplica; el conteo lleva su hora, así que no borra ventas.
+ */
+export async function sendProduct(op: Pick<ProductOp, "key" | "skuId" | "kind" | "input" | "base" | "countedAt">): Promise<PendingProduct> {
+  const isNew = op.kind === "new";
+  const { item } = await apiFetch<{ item: PendingProduct }>(`/api/retail/v1/catalog/quick-products${isNew ? "" : `/${encodeURIComponent(op.skuId)}`}`, {
+    method: isNew ? "POST" : "PUT",
+    headers: { "Idempotency-Key": op.key },
+    body: JSON.stringify({
+      ...op.input, locationId: getTenant().locationId || undefined,
+      clientSkuId: isNew ? op.skuId : undefined,
+      countedAt: op.input.qty === undefined ? undefined : new Date(op.countedAt).toISOString(),
+      base: op.base ? fieldsOf(op.base) : undefined,
+    }),
   });
   return item;
 }
+
+export const sendPhoto = (skuId: string, imageUrl: string): Promise<{ ok: boolean }> =>
+  apiFetch(`/api/retail/v1/catalog/quick-products/${encodeURIComponent(skuId)}/photo`, { method: "PUT", body: JSON.stringify({ imageUrl }) });
 
 /** ¿Contesta el servidor? Ligero: para saber cuándo volvió el internet. */
 export const ping = () => apiFetch("/health", { timeoutMs: 6000 });

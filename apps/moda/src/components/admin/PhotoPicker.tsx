@@ -16,6 +16,8 @@ export default function PhotoPicker({
   onUploadingChange,
   suggest,
   auth = "admin",
+  keepLocal,
+  offline = false,
 }: {
   value: string | null;
   onChange: (url: string | null) => void;
@@ -23,6 +25,10 @@ export default function PhotoPicker({
   suggest?: { giro: string; categories: string[]; onSuggestion: (s: ProductSuggestion) => void };
   /** "caja" usa la sesión del empleado (PIN) en lugar de la del dueño. */
   auth?: UploadAuth;
+  /** Guarda la foto en el equipo cuando no se puede subir; devuelve una URL local. */
+  keepLocal?: (blob: Blob) => Promise<string>;
+  /** Sin internet: ni se intenta subir. */
+  offline?: boolean;
 }) {
   const cameraRef = useRef<HTMLInputElement | null>(null);
   const galleryRef = useRef<HTMLInputElement | null>(null);
@@ -37,12 +43,19 @@ export default function PhotoPicker({
     onUploadingChange?.(true);
     try {
       const blob = await compressImage(file);
+      if (keepLocal && offline) { onChange(await keepLocal(blob)); return; }
       if (suggest) {
         setThinking(true);
         // No se espera: la sugerencia llega cuando llega y nunca bloquea guardar.
         suggestProductFromBlob(blob, { giro: suggest.giro, categories: suggest.categories, auth }).then((s) => { if (s) suggest.onSuggestion(s); }).finally(() => setThinking(false));
       }
-      onChange(await uploadImageBlob(blob, auth));
+      try {
+        onChange(await uploadImageBlob(blob, auth));
+      } catch (e) {
+        const status = (e as { status?: number }).status ?? 0;
+        if (!keepLocal || (status > 0 && status < 500 && status !== 401)) throw e;
+        onChange(await keepLocal(blob));
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "No se pudo subir la foto.");
     } finally {

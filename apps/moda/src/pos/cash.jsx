@@ -1,6 +1,8 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import * as Retail from "@/lib/retail";
+import * as Outbox from "@/lib/outbox";
+import { isWaiting } from "@/lib/product-queue";
 import { round2 } from "@/lib/cart";
 import { getDevice } from "@/lib/device";
 import { useData, usePerm } from "./context";
@@ -62,7 +64,7 @@ export function CashScreen({ onOpenOutbox }) {
   const askClose = () => run(async () => {
     // Una venta sin enviar no está en el corte del servidor: cerrar ahora daría
     // un faltante o sobrante que no existe.
-    if (outbox.pending) { await flushOutbox(); if (outbox.pendingNow()) throw new Error("Hay ventas por enviar. Espera a que se envíen para que el corte salga completo."); await load(); }
+    if (outbox.pending) { await flushOutbox(); if (outbox.pendingNow()) throw new Error(Outbox.loadOutbox().some((s) => !s.rejected && isWaiting(s.payload.lines.map((l) => l.skuId))) ? "Hay ventas de productos que todavía no se registran. Un encargado debe entrar con su PIN y revisarlos para que el corte salga completo." : "Hay ventas por enviar. Espera a que se envíen para que el corte salga completo."); await load(); }
     setOpen("close");
   });
   const close = () => run(async () => {

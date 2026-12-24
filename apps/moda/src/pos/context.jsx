@@ -7,7 +7,7 @@ import { Btn, Modal, Note, inputCls, useAction } from "./ui";
 
 /** Datos y acciones de la caja: catálogo, sesión, conexión, turno y avisos. */
 export const DataCtx = createContext(null);
-const EMPTY = { products: [], pending: [], priceLists: [], online: false, session: null, giro: DEFAULT_GIRO, settings: Retail.DEFAULT_SETTINGS, outbox: { pending: 0, rejected: 0 } };
+const EMPTY = { products: [], pending: [], priceLists: [], online: false, session: null, giro: DEFAULT_GIRO, settings: Retail.DEFAULT_SETTINGS, alias: {}, offlineProducts: false, outbox: { pending: 0, rejected: 0, products: 0, review: 0 } };
 export const useData = () => useContext(DataCtx) || EMPTY;
 export const useProducts = () => useData().products;
 export const useGiro = () => useData().giro || DEFAULT_GIRO;

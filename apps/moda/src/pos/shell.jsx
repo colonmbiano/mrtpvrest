@@ -1,7 +1,7 @@
 "use client";
 import * as Retail from "@/lib/retail";
 import { Logo, Mark, StoreLogo } from "./brand";
-import { useData } from "./context";
+import { isAdmin, useData } from "./context";
 import { Icon } from "./icons";
 import { Avatar, IconBtn } from "./ui";
 
@@ -31,23 +31,24 @@ export function Nav({ screen, go }) {
 }
 
 export function Header({ search, onCamera, onOutbox }) {
-  const { online, outbox, session, lock, savedAt } = useData();
-  const n = outbox.pending + outbox.rejected;
+  const { online, outbox, session, lock, savedAt, offlineProducts } = useData();
+  const review = outbox.rejected + outbox.review;
+  const n = outbox.pending + outbox.products + review;
   return (
     <header className="relative z-30 shrink-0 px-3 pt-3" style={{ paddingTop: "max(.75rem, env(safe-area-inset-top, 0px))" }}>
       <div className="flex items-center gap-2">
         <div className="flex-1 min-w-0 relative">{search}</div>
         <IconBtn icon="camera" s={21} label="Escanear con la cámara" onClick={onCamera} className="border border-line bg-card shadow-card" />
         {n > 0 && (
-          <button type="button" onClick={onOutbox} aria-label={`${n} ventas por enviar${outbox.rejected ? `, ${outbox.rejected} por revisar` : ""}`}
-            className={"min-h-[48px] px-3 rounded-xl text-[13px] font-semibold flex items-center gap-1.5 shrink-0 " + (outbox.rejected ? "bg-red-50 text-red-700 ring-1 ring-red-500/40" : "bg-amber-50 text-amber-800 ring-1 ring-amber-500/40")}>
-            <Icon n={outbox.rejected ? "alert" : "clock"} s={18} /><span className="tnum">{n}</span><span className="hidden sm:inline">{outbox.rejected ? "por revisar" : "por enviar"}</span></button>
+          <button type="button" onClick={onOutbox} aria-label={`${n} por sincronizar${review ? `, ${review} por revisar` : ""}`}
+            className={"min-h-[48px] px-3 rounded-xl text-[13px] font-semibold flex items-center gap-1.5 shrink-0 " + (review ? "bg-red-50 text-red-700 ring-1 ring-red-500/40" : "bg-amber-50 text-amber-800 ring-1 ring-amber-500/40")}>
+            <Icon n={review ? "alert" : "clock"} s={18} /><span className="tnum">{review || n}</span><span className="hidden sm:inline">{review ? "por revisar" : "por sincronizar"}</span></button>
         )}
         <button type="button" onClick={lock} aria-label={`Bloquear o cambiar de cajero. Sesión de ${session?.name}`} title="Bloquear o cambiar de cajero"
           className="h-12 pl-1 pr-1 pos:pr-3 rounded-xl border border-line bg-card shadow-card text-ink-700 hover:bg-surf text-[13px] font-medium flex items-center gap-2 shrink-0 transition duration-100 active:scale-[.97]">
           <Avatar name={session?.name} className="!rounded-[9px]" /><span className="hidden pos:inline max-w-[120px] truncate">{session?.name}</span><Icon n="lock" s={16} cls="hidden pos:block text-ink-400" /></button>
       </div>
-      {!online && <div role="status" className="mt-2 rounded-xl bg-amber-50 ring-1 ring-amber-500/40 text-amber-800 px-3 py-2 text-[13px] flex items-center gap-2"><Icon n="offline" s={16} />Sin conexión: puedes seguir cobrando.{savedAt && <span className="hidden sm:inline">Precios guardados el {new Date(savedAt).toLocaleString("es-MX", { dateStyle: "short", timeStyle: "short" })}.</span>}</div>}
+      {!online && <div role="status" className="mt-2 rounded-xl bg-amber-50 ring-1 ring-amber-500/40 text-amber-800 px-3 py-2 text-[13px] flex items-center gap-2"><Icon n="offline" s={16} />{offlineProducts && isAdmin(session) ? "Sin conexión: puedes seguir cobrando y agregando productos." : "Sin conexión: puedes seguir cobrando."}{savedAt && <span className="hidden sm:inline">Precios guardados el {new Date(savedAt).toLocaleString("es-MX", { dateStyle: "short", timeStyle: "short" })}</span>}</div>}
     </header>
   );
 }

@@ -2,6 +2,7 @@
 import { useState } from "react";
 import * as Retail from "@/lib/retail";
 import * as Outbox from "@/lib/outbox";
+import { loadOps } from "@/lib/product-queue";
 import { setDevice } from "@/lib/device";
 import { buildTest, getPrinterConfig, isNativePrinter, isPrinterIp, setPrinterIp } from "@/lib/printer";
 import { APP_VERSION } from "@/lib/version";
@@ -121,10 +122,10 @@ function RulesPanel() {
 }
 
 function DevicePanel() {
-  const { device, setDeviceState, ota, checkOta, lock, unlinkDevice, session, outbox } = useData();
+  const { device, setDeviceState, ota, checkOta, lock, unlinkDevice, session } = useData();
   const [ask, setAsk] = useState(false);
   const name = Retail.getLinkedName();
-  const total = outbox.pending + outbox.rejected || Outbox.loadOutbox().length;
+  const total = Outbox.loadOutbox().length + loadOps().length;
   const busy = ["checking", "downloading"].includes(ota?.status);
   return (
     <div>
@@ -133,7 +134,7 @@ function DevicePanel() {
       <SetRow label={`Versión ${APP_VERSION}`} sub={<OtaStatus ota={ota} />}>{ota?.status !== "unsupported" && <Btn icon="refresh" busy={busy} onClick={checkOta}>Buscar actualización</Btn>}</SetRow>
       <SetRow label="Caja ligada a" sub={[name.restaurant, name.location].filter(Boolean).join(" · ")}>{isAdmin(session) && <Btn className="!text-red-700" onClick={() => setAsk(true)}>Desligar</Btn>}</SetRow>
       {ask && (total
-        ? <Confirm title="Hay ventas sin enviar" action="Entendido" tone="primary" onOk={() => setAsk(false)} onClose={() => setAsk(false)}>Quedan {total} venta(s) guardadas solo en esta caja. Envíalas o resuélvelas antes de desligarla.</Confirm>
+        ? <Confirm title="Falta sincronizar" action="Entendido" tone="primary" onOk={() => setAsk(false)} onClose={() => setAsk(false)}>Quedan {total} venta(s) o producto(s) guardados solo en esta caja. Sincronízalos o resuélvelos antes de desligarla.</Confirm>
         : <Confirm title="¿Desligar esta caja?" action="Desligar" onOk={unlinkDevice} onClose={() => setAsk(false)}>Para volver a usarla hará falta el correo y la contraseña del dueño.</Confirm>)}
     </div>
   );

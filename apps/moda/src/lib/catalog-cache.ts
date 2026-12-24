@@ -43,6 +43,6 @@ async function run<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRe
 
 export interface CachedCatalog<T> { data: T; savedAt: number }
 
-export const saveCatalog = <T>(data: T) => run<unknown>("readwrite", (s) => s.put({ data, savedAt: Date.now() }, key()));
+export const saveCatalog = <T>(data: T, savedAt = Date.now()) => run<unknown>("readwrite", (s) => s.put({ data, savedAt }, key()));
 export const loadCatalog = <T>() => run<CachedCatalog<T>>("readonly", (s) => s.get(key()));
 export const clearCatalogs = () => run<unknown>("readwrite", (s) => s.clear());

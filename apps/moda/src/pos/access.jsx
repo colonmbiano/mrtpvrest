@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import * as Retail from "@/lib/retail";
 import * as Outbox from "@/lib/outbox";
+import { loadOps } from "@/lib/product-queue";
 import { getApiUrl, isAllowedApiHost, setApiUrl } from "@/lib/config";
 import { DEFAULT_GIRO, giroConfig } from "@/lib/giro";
 import { checkPin, rememberPin } from "@/lib/pin-cache";
@@ -114,7 +115,7 @@ export function LoginScreen({ ota, onLogin, onRelink }) {
   const { busy, error, setError, run } = useAction();
   const [relink, setRelink] = useState(false);
   const hint = Retail.takeDefaultPinHint();
-  const pending = Outbox.loadOutbox().length;
+  const pending = Outbox.loadOutbox().length + loadOps().length;
   return (
     <PinShell foot={<VersionBadge ota={ota} className="mt-3 text-rail-ink hidden pos:flex" />}>
       <div>
@@ -125,7 +126,7 @@ export function LoginScreen({ ota, onLogin, onRelink }) {
       </div>
       <div className="pos:hidden"><VersionBadge ota={ota} /></div>
       {relink && (pending
-        ? <Confirm title="Hay ventas sin enviar" action="Entendido" tone="primary" onOk={() => setRelink(false)} onClose={() => setRelink(false)}>Esta caja guarda {pending} venta(s) que todavía no llegan al servidor. Entra con tu PIN, revísalas y después cambia de sucursal.</Confirm>
+        ? <Confirm title="Falta sincronizar" action="Entendido" tone="primary" onOk={() => setRelink(false)} onClose={() => setRelink(false)}>Esta caja guarda {pending} venta(s) o producto(s) que todavía no llegan al servidor. Entra con tu PIN, revísalos y después cambia de sucursal.</Confirm>
         : <Confirm title="¿Desligar esta caja?" action="Desligar" onOk={onRelink} onClose={() => setRelink(false)}>Para volver a usarla hará falta el correo y la contraseña del dueño.</Confirm>)}
     </PinShell>
   );

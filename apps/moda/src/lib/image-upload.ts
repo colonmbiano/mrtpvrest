@@ -126,12 +126,17 @@ async function adminFetch(path: string, makeBody: () => BodyInit, auth: UploadAu
       const restaurantId = typeof window !== "undefined" ? localStorage.getItem(ADMIN_KEYS.restaurantId) : null;
       if (restaurantId) headers["x-restaurant-id"] = restaurantId;
     }
-    return fetch(`${getApiUrl()}${path}`, { method: "POST", headers, body: makeBody() });
+    // Con mala señal la subida se queda colgada para siempre: se corta y se reintenta.
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 45000);
+    return fetch(`${getApiUrl()}${path}`, { method: "POST", headers, body: makeBody(), signal: ctrl.signal }).finally(() => clearTimeout(timer));
   };
   let res = await send();
   if (res.status === 401 && auth === "admin" && (await refreshAdminSession())) res = await send();
   return res;
 }
+
+const failed = (message: string, status: number) => Object.assign(new Error(message), { status });
 
 /** Sube una foto ya reducida. Devuelve la URL https pública. */
 /** `mode` "hero" conserva la proporción; sin él, el servidor recorta a cuadro. */
@@ -144,13 +149,13 @@ export async function uploadImageBlob(blob: Blob, auth: UploadAuth = "admin", mo
       return body;
     }, auth);
   } catch {
-    throw new Error("Sin conexión. La foto no se subió.");
+    throw failed("Sin conexión. La foto no se subió.", 0);
   }
   const data = (await res.json().catch(() => null)) as { url?: string; error?: string } | null;
   if (!res.ok || !data?.url) {
-    if (res.status === 403) throw new Error("Tu usuario no tiene permiso para subir fotos.");
-    if (res.status === 401) throw new Error("Tu sesión venció. Vuelve a entrar para subir la foto.");
-    throw new Error(data?.error || "No se pudo subir la foto.");
+    if (res.status === 403) throw failed("Tu usuario no tiene permiso para subir fotos.", 403);
+    if (res.status === 401) throw failed("Tu sesión venció. Vuelve a entrar para subir la foto.", 401);
+    throw failed(data?.error || "No se pudo subir la foto.", res.ok ? 500 : res.status);
   }
   return data.url;
 }

@@ -13,7 +13,7 @@ const selCls = "flex-1 sm:flex-none min-w-0 min-h-[48px] px-3 rounded-xl border 
 
 export function CatalogScreen({ query, onAdd, onCreate, onPending }) {
   const products = useProducts();
-  const { online, pending: allPending } = useData();
+  const { online, pending: allPending, offlineProducts } = useData();
   const waiting = onPending ? allPending : [];
   const cfg = giroConfig(useGiro());
   const [cat, setCat] = useState("");
@@ -77,7 +77,7 @@ export function CatalogScreen({ query, onAdd, onCreate, onPending }) {
         )}
         {list.length === 0 && pend.length > 0 ? null : list.length === 0 ? (
           <Card><Empty icon="tag" title={products.length || q.trim() ? "Nada coincide" : "Sin productos para vender"}
-            text={products.length || q.trim() ? "Cambia el texto o los filtros." : online ? (onCreate ? "Agrega el primero: con nombre y precio basta." : "Pide a un encargado que dé de alta los productos.") : "Conéctate una vez para descargar el catálogo a este equipo."}>
+            text={products.length || q.trim() ? "Cambia el texto o los filtros." : online || (onCreate && offlineProducts) ? (onCreate ? "Agrega el primero: con nombre y precio basta." : "Pide a un encargado que dé de alta los productos.") : "Conéctate una vez para descargar el catálogo a este equipo."}>
             {onCreate && q.trim() && <Btn icon="plus" onClick={() => onCreate(q.trim())} className="max-w-full"><span className="truncate">Agregar «{q.trim()}»</span></Btn>}
           </Empty></Card>
         ) : (
@@ -94,7 +94,8 @@ export function CatalogScreen({ query, onAdd, onCreate, onPending }) {
                 </button>
                 <div className="flex items-end gap-2 mt-auto pl-0.5">
                   <div className="min-w-0 flex-1"><div className="fig text-[21px] leading-6 text-ink-900">{mx(p.price)}{isBulkUnit(p.unit) && <span className="font-sans text-[12px] tracking-normal font-normal text-ink-500">/{unitLabel(p.unit)}</span>}</div>
-                    <Stock qty={p.stock} unit={unitLabel(p.unit)} low={Retail.isLowStock(p)} /></div>
+                    <Stock qty={p.stock} unit={unitLabel(p.unit)} low={Retail.isLowStock(p)} />
+                    {p.unsynced && <span className={"flex items-center gap-1 text-[12px] font-medium " + (p.unsynced === "review" ? "text-red-700" : "text-amber-800")}><Icon n={p.unsynced === "review" ? "alert" : "clock"} s={13} />{p.unsynced === "review" ? "Por revisar" : "Por sincronizar"}</span>}</div>
                   <Btn tone="soft" aria-label={`Agregar ${p.name}`} title={`Agregar ${p.name}`} onClick={() => pick(p)} className="!w-14 !px-0 active:!bg-brand-600 active:!text-white"><Icon n="plus" s={24} sw={2.4} /></Btn>
                 </div>
               </Card>

@@ -2,6 +2,7 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import * as Retail from "@/lib/retail";
 import * as Outbox from "@/lib/outbox";
+import { isWaiting } from "@/lib/product-queue";
 import { addLine, itemCount, linePrice, lineTotal, normalizeCart, qtyOf, round2 } from "@/lib/cart";
 import { getDevice } from "@/lib/device";
 import { giroConfig } from "@/lib/giro";
@@ -48,7 +49,7 @@ export function App() {
 
 function Pos() {
   const data = useData();
-  const { products, pending, priceLists, session, online, giro, notify, refreshCatalog, refreshOutbox, reloadShift, setShift } = data;
+  const { products, pending, priceLists, session, online, giro, notify, refreshCatalog, rebuildCatalog, refreshOutbox, flushOutbox, reloadShift, setShift, alias, offlineProducts } = data;
   const { authorize } = usePerm();
   const [screen, setScreen] = useState("venta");
   const [query, setQuery] = useState("");
@@ -74,13 +75,15 @@ function Pos() {
     return tickets.map((t) => ({
       ...t,
       priceListId: t.priceListId === undefined || (t.priceListId && !priceLists.some((l) => l.id === t.priceListId)) ? defaultList : t.priceListId,
-      cart: t.cart.map((l) => {
+      // Un producto capturado aquí pudo unirse a otro al sincronizar, o descartarse.
+      cart: t.cart.filter((l) => alias[l.skuId] !== null).map((raw) => {
+        const l = alias[raw.skuId] ? { ...raw, skuId: alias[raw.skuId], id: byId.has(alias[raw.skuId]) ? alias[raw.skuId] : raw.id } : raw;
         const p = byId.get(l.id);
         const now = p && Retail.lineOf(p, l.color, l.size);
-        return now && now.skuId === l.skuId ? { ...l, name: now.name, price: now.price, priceTiers: now.priceTiers, listPrices: now.listPrices } : l;
+        return now && now.skuId === l.skuId ? { ...l, name: now.name, sku: now.sku, imageUrl: now.imageUrl, price: now.price, priceTiers: now.priceTiers, listPrices: now.listPrices } : l;
       }),
     }));
-  }, [tickets, products, priceLists, defaultList]);
+  }, [tickets, products, priceLists, defaultList, alias]);
   const ticket = view.find((t) => t.id === activeId) || view[0];
 
   const setTicket = (change) => setState((s) => ({ ...s, tickets: s.tickets.map((t) => (t.id === s.activeId ? { ...t, ...change(t) } : t)) }));
@@ -112,21 +115,26 @@ function Pos() {
   const deferred = useDeferredValue(query);
   const found = useMemo(() => (deferred.trim() ? Retail.searchProducts(products, deferred) : []), [products, deferred]);
   const results = found.slice(0, 8);
-  // Alta de productos: solo encargados (el servidor lo exige) y con internet.
+  // Alta de productos: solo encargados (el servidor lo exige), con o sin internet.
   const canEdit = isAdmin(session);
   const edit = (target) => {
-    if (!online) { notify("Para dar de alta productos necesitas internet.", "warn"); return; }
+    if (!online && !offlineProducts) { notify("Para dar de alta productos necesitas internet.", "warn"); return; }
     setQuery("");
     notify(null); // un aviso anterior taparía los campos
     setEditor({ sell: screen !== "catalogo", ...target });
   };
   const waiting = useMemo(() => (canEdit && deferred.trim() ? Retail.searchPending(pending, deferred).slice(0, 4) : []), [canEdit, pending, deferred]);
-  const onSaved = async (row, action) => {
-    if (action === "next") { refreshCatalog(); return; }
+  const onSaved = async (row, action, queued) => {
+    let list = rebuildCatalog();
+    if (queued) { refreshOutbox(); if (online) flushOutbox(); }
+    else if (list) refreshCatalog();
+    else list = await refreshCatalog();
+    if (action === "next") return;
     setEditor(null);
-    const list = await refreshCatalog();
-    const line = action === "sell" && Retail.findByCode(list || [], row.barcode || row.sku);
-    if (line) addAndSell(line); else notify(`Guardado: ${row.name}`);
+    const line = action === "sell" && Retail.lineOfSku(list || [], row.skuId);
+    if (line) addAndSell(line);
+    if (line && queued && !(row.qty > 0)) notify("Sin existencia capturada, esta venta quedará por revisar al volver el internet.", "warn");
+    else if (!line) notify(`${queued ? "Guardado en esta caja" : "Guardado"}: ${row.name}`);
   };
   const showResults = query.trim() !== "" && screen !== "catalogo";
   const scan = (raw, camera = false) => {
@@ -188,6 +196,7 @@ function Pos() {
         items: ticket.cart.map((l) => ({ name: l.name, qty: qtyOf(l), unit: l.unit, amount: round2(lineTotal(l, ticket.priceListId)) })),
       });
       refreshOutbox();
+      rebuildCatalog(); // la existencia baja aquí aunque el servidor no lo sepa
       if (!saved) { notify("Este equipo no pudo guardar la venta: no tiene espacio. No entregues la mercancía hasta que vuelva el internet y cobres de nuevo.", "error"); return; }
       finish({
         folio: null, status: "COMPLETED", createdAt: new Date(now).toISOString(), createdByName: session?.name, ...totals, tax: 0,
@@ -216,7 +225,13 @@ function Pos() {
         }
       }
     };
-    if (online) await send(tokens.current[ticket.id]);
+    // El servidor no puede cobrar un producto que todavía no conoce: primero se
+    // manda ese; si no se pudo, la venta espera su turno en la fila.
+    const ids = lines.map((l) => l.skuId);
+    if (online && isWaiting(ids)) await flushOutbox();
+    const waits = isWaiting(ids);
+    if (online && !waits) await send(tokens.current[ticket.id]);
+    else if (waits && credit > 0) notify("Este producto todavía no está registrado en el servidor. Para venderlo a crédito, primero sincronízalo.", "error");
     else keep(); // sin red ni se intenta: serían 15 segundos de espera con el cliente enfrente
   };
 
@@ -262,7 +277,7 @@ function Pos() {
       </div>
 
       {open === "camera" && <BarcodeScannerModal onScan={(c) => { setOpen(""); scan(c, true); }} onClose={() => setOpen("")} />}
-      {open === "outbox" && <OutboxPanel onClose={() => { setOpen(""); reloadShift().catch(() => {}); }} />}
+      {open === "outbox" && <OutboxPanel onEdit={(item) => { setOpen(""); setEditor({ item }); }} onClose={() => { setOpen(""); reloadShift().catch(() => {}); }} />}
       {open === "customer" && <CustomerPicker current={ticket.customer} onClose={() => setOpen("")} onPick={(c) => { patch({ customer: c, ...(c.priceListId ? { priceListId: c.priceListId } : {}) }); setOpen(""); }} />}
       {open === "quote" && (
         <QuoteModal items={ticket.cart.map((l) => ({ ...l, qty: qtyOf(l) || 1, unitPrice: linePrice(l, ticket.priceListId) }))}
