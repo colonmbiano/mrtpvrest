@@ -115,7 +115,10 @@ async function fixture(options = {}) {
       tx.counter = { async updateMany(args) { assert.equal(args.where.restaurantId, 'r1');
         if (!draft.counter) return { count: 0 }; draft.counter++; return { count: 1 }; },
       async findFirst() { return { value: draft.counter }; }, async create(args) { draft.counter = args.data.value; return { value: draft.counter }; } };
-      tx.order = { async count() { return draft.orders.length; }, async create(args) {
+      tx.order = { async count() { return draft.orders.length; },
+        async findMany(args) { return draft.orders.filter(order => order.restaurantId === args.where.restaurantId
+          && args.where.orderNumber.in.includes(order.orderNumber)).map(order => project(order, args.select)); },
+        async create(args) {
         await before('order.create', args);
         if (draft.orders.some(order => order.id === args.data.id || order.clientOrderId === args.data.clientOrderId)) {
           throw Object.assign(new Error('Duplicate order'), { code: 'P2002' });
