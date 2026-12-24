@@ -1,5 +1,7 @@
 'use strict';
 
+const logger = require('./logger')('order-number');
+
 // ───────────────────────────────────────────────────────────────────────────
 // order-number.js — Folio secuencial y CONTINUO por restaurante (1, 2, 3...).
 //
@@ -20,10 +22,21 @@
 // pasar el cliente `prisma` normal: el folio es igual de único, con el único
 // matiz de que una creación que falle DESPUÉS de pedir folio dejaría un hueco
 // en la serie. Es aceptable (un hueco no es un error de integridad).
+//
+// AUTORREPARACIÓN: si alguien inserta una orden directo en la BD sin avanzar el
+// contador, el siguiente folio ya está ocupado. Como el incremento hace rollback
+// junto con la orden, el mismo folio se reintentaba para siempre y el negocio
+// dejaba de poder crear pedidos (incidente 2026-12-23). Por eso, antes de
+// entregar el folio se verifica que esté libre y, si no, se salta al siguiente.
 // ───────────────────────────────────────────────────────────────────────────
 
+// Folios que se revisan por consulta al buscar uno libre, y tope de rondas para
+// no iterar sin fin si los datos están corruptos.
+const FOLIO_WINDOW = 50;
+const MAX_ROUNDS = 40;
+
 /**
- * Asigna y devuelve el siguiente folio (entero) para un restaurante.
+ * Asigna y devuelve el siguiente folio (entero) LIBRE para un restaurante.
  * @param {import('@prisma/client').Prisma.TransactionClient|object} client - `tx` (preferido) o `prisma`.
  * @param {string} restaurantId
  * @param {string} [scope='order'] - serie del contador (por ahora siempre 'order').
@@ -32,6 +45,42 @@
 async function nextOrderSeq(client, restaurantId, scope = 'order') {
   if (!restaurantId) throw new Error('nextOrderSeq: restaurantId requerido');
 
+  let seq = await bumpCounter(client, restaurantId, scope);
+  // Solo la serie 'order' vive en Order.orderNumber.
+  if (scope !== 'order') return seq;
+
+  const wanted = seq;
+  for (let round = 0; round < MAX_ROUNDS; round++) {
+    const candidates = Array.from({ length: FOLIO_WINDOW }, (_, i) => String(seq + i));
+    const rows = await client.order.findMany({
+      where: { restaurantId, orderNumber: { in: candidates } },
+      select: { orderNumber: true },
+    });
+    const taken = new Set(rows.map((r) => r.orderNumber));
+    if (!taken.has(String(seq))) {
+      if (seq !== wanted) {
+        logger.warn('folio_taken_skipped', { restaurantId, wanted, assigned: seq });
+      }
+      return seq;
+    }
+
+    // Ocupado → mover el contador al primer libre de la ventana (o al que
+    // sigue de la ventana si está llena; la siguiente ronda lo verifica). El
+    // `value: seq` evita pisar a otro que haya avanzado el contador entretanto,
+    // posible solo en los canales que piden folio sin transacción.
+    const free = candidates.find((n) => !taken.has(n));
+    const target = free ? Number(free) : seq + FOLIO_WINDOW;
+    const moved = await client.counter.updateMany({
+      where: { restaurantId, scope, value: seq },
+      data: { value: target },
+    });
+    seq = moved.count > 0 ? target : await bumpCounter(client, restaurantId, scope);
+  }
+  throw new Error('nextOrderSeq: no se encontró un folio libre');
+}
+
+// Incrementa el contador (o lo siembra la primera vez) y devuelve su valor.
+async function bumpCounter(client, restaurantId, scope) {
   // Camino rápido: el contador ya existe → incremento atómico y leemos nuestro
   // propio write dentro de la transacción.
   const bumped = await client.counter.updateMany({
