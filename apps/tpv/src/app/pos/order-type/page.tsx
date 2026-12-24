@@ -23,6 +23,8 @@ import {
 } from "@/hooks/usePrinters";
 import {
   printCustomerReceipt,
+  receiptItemPricing,
+  receiptItemLineTotal,
   printKitchenTickets,
   canPrintKitchenHere,
   comboKitchenDetail,
@@ -222,8 +224,7 @@ export default function OrderTypePage() {
         itemOverride.length > 0 ? itemOverride : categoryDefault;
       return {
         name: it.name || it.menuItem?.name || "Producto",
-        quantity: Number(it.quantity ?? 1),
-        price: Number(it.unitPrice ?? it.price ?? 0),
+        ...receiptItemPricing(it),
         notes: it.notes || null,
         seatNumber: typeof it.seatNumber === "number" ? it.seatNumber : null,
         kitchenDetail: comboKitchenDetail(it.menuItem),
@@ -496,8 +497,7 @@ export default function OrderTypePage() {
       const label = paid ? "Recibo" : "Cuenta";
       const items: TicketItem[] = (full.items || []).map((it: any) => ({
         name: it.name || it.menuItem?.name || "Producto",
-        quantity: Number(it.quantity ?? 1),
-        price: Number(it.unitPrice ?? it.price ?? 0),
+        ...receiptItemPricing(it),
         notes: it.notes || null,
         seatNumber: typeof it.seatNumber === "number" ? it.seatNumber : null,
         modifiers: (it.modifiers || []).map((m: any) => ({
@@ -506,13 +506,7 @@ export default function OrderTypePage() {
         })),
       }));
       const subtotalCalc = items.reduce(
-        (acc, it) =>
-          acc +
-          it.price * it.quantity +
-          (it.modifiers || []).reduce(
-            (m, mod) => m + (mod.priceAdd || 0) * it.quantity,
-            0,
-          ),
+        (acc, it) => acc + receiptItemLineTotal(it),
         0,
       );
       const num = full.orderNumber || String(full.id).slice(-6).toUpperCase();

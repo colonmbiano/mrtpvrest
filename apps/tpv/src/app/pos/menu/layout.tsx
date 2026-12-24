@@ -33,6 +33,8 @@ import { apiOrQueue, syncOfflineQueue } from "@/lib/offline";
 import useOfflineStore from "@/store/useOfflineStore";
 import {
   printCustomerReceipt,
+  receiptItemPricing,
+  receiptItemLineTotal,
   printSplitReceipts,
   printEqualSplitReceipts,
   printKitchenTickets,
@@ -440,14 +442,8 @@ export default function CashierLayout({ children }: { children: React.ReactNode 
       const items: TicketItem[] = orderItemsToTicketItems(payOrder.items || []);
 
       const subtotalCalc = items.reduce(
-        (acc, it) =>
-          acc +
-          it.price * it.quantity +
-          (it.modifiers || []).reduce(
-            (m, mod) => m + (mod.priceAdd || 0) * it.quantity,
-            0
-          ),
-        0
+        (acc, it) => acc + receiptItemLineTotal(it),
+        0,
       );
 
       const orderNum =
@@ -661,8 +657,7 @@ export default function CashierLayout({ children }: { children: React.ReactNode 
         itemOverride.length > 0 ? itemOverride : categoryDefault;
       return {
         name: it.name || it.menuItem?.name || "Producto",
-        quantity: Number(it.quantity ?? 1),
-        price: Number(it.unitPrice ?? it.price ?? 0),
+        ...receiptItemPricing(it),
         notes: it.notes || null,
         seatNumber: typeof it.seatNumber === "number" ? it.seatNumber : null,
         kitchenDetail: comboKitchenDetail(it.menuItem),
@@ -801,14 +796,8 @@ export default function CashierLayout({ children }: { children: React.ReactNode 
       const full = o.items ? o : await fetchFullOrder(o);
       const items = orderItemsToTicketItems(full.items || []);
       const subtotalCalc = items.reduce(
-        (acc, it) =>
-          acc +
-          it.price * it.quantity +
-          (it.modifiers || []).reduce(
-            (m, mod) => m + (mod.priceAdd || 0) * it.quantity,
-            0
-          ),
-        0
+        (acc, it) => acc + receiptItemLineTotal(it),
+        0,
       );
       const fullOrderNum = full.orderNumber || String(full.id).slice(-6).toUpperCase();
       const res = await printCustomerReceipt(printers, {
