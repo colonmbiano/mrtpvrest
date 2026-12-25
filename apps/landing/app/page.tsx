@@ -5,6 +5,8 @@ import { APKS, FUNCIONES, WHATSAPP_SALES_DEMO } from '../lib/links'
 import { siteUrl, registerUrl, loginUrl, contactEmail } from './_data/site'
 import { testimonials } from '../lib/testimonials'
 import styles from './page.module.css'
+import OrderDemo from './OrderDemo'
+import { features } from './_data/features'
 
 // ---------------------------------------------------------------------------
 // Iconos inline (sin dependencias — la landing no trae lucide). Estilo Lucide.
@@ -51,21 +53,18 @@ const modules: { icon: IconName; name: string; text: string; href: string }[] = 
   { icon: 'barChart', name: 'Administración', text: 'Reportes inteligentes, inventario, usuarios y sucursales bajo control desde la nube.', href: FUNCIONES.admin },
 ]
 
-const trust: { icon: IconName; label: string }[] = [
-  { icon: 'zap', label: 'Implementación rápida' },
-  { icon: 'cloud', label: 'Acceso en la nube' },
-  { icon: 'headphones', label: 'Soporte en español' },
-  { icon: 'shield', label: 'Sin contratos forzosos' },
-]
+// Datos del caso publicado: 30 días de pedidos no cancelados, corte 3 de julio de 2026.
+const stats = [
+  { num: '1,050', label: 'pedidos procesados en 30 días' },
+  { num: '46%', label: 'pedidos por delivery con reparto propio' },
+  { num: '3', label: 'canales: mostrador, WhatsApp y tienda online' },
+] as const
 
-// Números REALES de producción (Master Burguer's, 30 días, corte 2026-07-03).
-// Detalle y fuente en /casos/master-burguers — mantener ambos en sincronía.
-const stats: { num: string; label: string }[] = [
-  { num: '+1,000', label: 'pedidos al mes procesa un solo restaurante con MRTPVREST' },
-  { num: '3', label: 'canales de venta en una caja: mostrador, WhatsApp y tienda en línea' },
-  { num: '6', label: 'apps conectadas en un solo ecosistema' },
-  { num: '6 meses', label: 'gratis con acceso total para los primeros 100 negocios' },
-]
+const caseSteps = [
+  { title: 'Recibe el pedido', text: 'Centralizamos los pedidos del mostrador, WhatsApp y la tienda en línea en la misma operación.', href: FUNCIONES.appCliente },
+  { title: 'Prepara y entrega', text: 'Cocina recibe las comandas y el equipo de reparto controla sus entregas desde el teléfono.', href: FUNCIONES.kds },
+  { title: 'Controla el negocio', text: 'Revisamos caja, ventas, recetas, costos e inventario para saber qué debemos comprar y cómo vender.', href: FUNCIONES.admin },
+] as const
 
 // Promo de lanzamiento: un solo plan con acceso total. Los primeros 100
 // negocios entran 6 meses gratis; después, 3 meses gratis para todo nuevo.
@@ -96,7 +95,6 @@ const faqs = [
 ] as const
 
 const realTestimonials = testimonials.filter((item) => item.real)
-const featuredTestimonial = testimonials[0]
 
 const structuredData = {
   '@context': 'https://schema.org',
@@ -173,150 +171,94 @@ export default function HomePage() {
           <Image src="/brand/mrtpvrest-logo-current.png" alt="MRTPVREST" width={2400} height={810} priority />
         </a>
         <div className={styles.navLinks} aria-label="Navegación principal">
-          <a href="#modulos">Módulos</a>
-          <Link href="/funciones">Funciones</Link>
+          <a href="#demo">Prueba el sistema</a>
+          <a href="#master">Caso real</a>
+          <a href="#modulos">Funciones</a>
           <a href="#precios">Precios</a>
-          <Link href="/comparativa/parrot">Comparativas</Link>
           <Link href="/blog">Recursos</Link>
         </div>
         <div className={styles.navActions}>
           <a className={styles.navLogin} href={loginUrl}>Iniciar sesión</a>
-          <a className={`${styles.btn} ${styles.btnPrimary} ${styles.btnSm}`} href={registerUrl}>Solicitar demo</a>
+          <a className={`${styles.btn} ${styles.btnPrimary} ${styles.btnSm}`} href={registerUrl}>Empieza gratis</a>
         </div>
       </nav>
 
-      {/* HERO */}
+      <main>
+      {/* HERO: de la promesa al flujo de un pedido */}
       <header className={styles.hero}>
         <div className={styles.heroInner}>
           <div className={styles.heroCopy}>
-            <span className={styles.badge}>
-              <span className={styles.badgeDot} /> Todo tu restaurante, conectado y bajo control
-            </span>
-            <h1 className={styles.heroTitle}>
-              Software punto de venta para <span className={styles.accent}>restaurantes</span>
-            </h1>
-            <p className={styles.heroSub}>
-              Gestiona pedidos, cocina, kiosko, delivery y administración desde una sola plataforma.
-              Más control, más ventas, mejor experiencia.
-            </p>
+            <span className={styles.heroLabel}><span className={styles.badgeDot} /> Punto de venta para restaurantes</span>
+            <h1 className={styles.heroTitle}>Tu restaurante.<br />Todo conectado.<br /><span className={styles.accent}>En tus manos.</span></h1>
+            <p className={styles.heroSub}>Así operamos Master Burguer&apos;s en Colorines, Estado de México. Conecta ventas, cocina, reparto, menú digital e inventario, desde el primer pedido hasta el corte de caja.</p>
             <div className={styles.heroCtas}>
-              <a className={`${styles.btn} ${styles.btnPrimary}`} href={registerUrl}><Icon name="calendar" /> Solicitar demo</a>
-              <a className={`${styles.btn} ${styles.btnGhostDark}`} href="#modulos"><Icon name="play" /> Ver módulos</a>
+              <a className={`${styles.btn} ${styles.btnPrimary}`} href={registerUrl}>Crea tu negocio gratis <Icon name="arrowRight" /></a>
+              <a className={`${styles.btn} ${styles.btnGhostDark}`} href="#demo"><Icon name="play" /> Haz un pedido de prueba</a>
             </div>
-            <div className={styles.trust}>
-              {trust.map((item) => (
-                <span className={styles.trustItem} key={item.label}>
-                  <Icon name={item.icon} /> {item.label}
-                </span>
-              ))}
-            </div>
+            <div className={styles.heroTrust}>Sin tarjeta · Soporte en español · Acceso a todos los módulos</div>
+            <a className={styles.caseJump} href="#master">Conoce nuestro restaurante real <Icon name="arrowRight" /></a>
           </div>
-
-          {/* Collage de producto — construido en código */}
-          <div className={styles.heroArt}>
-            <div className={styles.heroGlow} aria-hidden="true" />
-            <div className={styles.screen}>
-              <div className={styles.screenBar} aria-hidden="true">
-                <span className={styles.screenDot} /><span className={styles.screenDot} /><span className={styles.screenDot} />
-              </div>
-              <div className={styles.screenShot}>
-                <Image src="/showcase-warm/tpv.png" alt="Pantalla del TPV MRTPVREST cobrando una mesa" fill sizes="(max-width: 980px) 90vw, 520px" priority />
-              </div>
-            </div>
-
-            <div className={styles.receipt} aria-hidden="true">
-              <div className={styles.receiptBrand}>MRTPVREST</div>
-              <div className={styles.receiptMeta}>Pedido #1023 · Mesa 12</div>
-              <div className={styles.receiptRow}><span>2× Hamburguesa</span><span>$236</span></div>
-              <div className={styles.receiptRow}><span>1× Papas</span><span>$69</span></div>
-              <div className={styles.receiptRow}><span>1× Limonada</span><span>$45</span></div>
-              <div className={styles.receiptRule} />
-              <div className={styles.receiptTotal}><span>TOTAL</span><span>$408.32</span></div>
-              <div className={styles.receiptBars} />
-            </div>
-
-            <div className={styles.phone} aria-hidden="true">
-              <div className={styles.phoneNotch} />
-              <div className={styles.phoneScreen}>
-                <div className={styles.phoneLabel}>Pedido en camino</div>
-                <div className={styles.phoneOrder}>#1023</div>
-                <div className={styles.phoneMap}>
-                  <svg viewBox="0 0 168 74" preserveAspectRatio="none">
-                    <path d="M10 62 Q60 52 78 34 T154 12" fill="none" stroke="#f97316" strokeWidth="3" strokeDasharray="5 5" strokeLinecap="round" />
-                    <circle cx="10" cy="62" r="4" fill="#ffffff" />
-                    <circle cx="154" cy="12" r="5" fill="#f97316" />
-                  </svg>
-                </div>
-                <div className={styles.phoneEta}>Entrega estimada <b>25–30 min</b></div>
-                <div className={styles.phoneDriver}>
-                  <span className={styles.phoneAvatar}>C</span>
-                  <div>
-                    <div className={styles.phoneDriverName}>Carlos M.</div>
-                    <div className={styles.phoneRating}>★ 4.9 · Repartidor</div>
-                  </div>
-                </div>
-              </div>
-            </div>
+          <div id="demo" className={styles.heroDemo}>
+            <OrderDemo />
           </div>
         </div>
       </header>
 
-      {/* MÓDULOS */}
+      {/* Caso de uso real: evidencia histórica, no una cifra en directo */}
+      <section className={styles.caseSection} id="master" aria-labelledby="master-title">
+        <div className={styles.caseInner}>
+          <div className={styles.caseTop}>
+            <div className={styles.caseCopy}>
+              <span className={styles.kicker}>Nuestro caso real · Colorines, Estado de México</span>
+              <h2 id="master-title" className={styles.sectionTitle}>Esto no nació en una oficina. <span>Lo usamos en Master Burguer&apos;s.</span></h2>
+              <p>Pedidos de hamburguesas, alitas y tacos; mesas, promociones y entregas a domicilio. Cada turno nos ayuda a mejorar las herramientas que tú también puedes usar.</p>
+              <div className={styles.caseLinks}><Link className={styles.textLink} href="/casos/master-burguers">Conoce el caso completo <Icon name="arrowRight" /></Link><a className={styles.textLink} href="https://master-burguer-s.mrtpvrest.com/" target="_blank" rel="noopener noreferrer">Visita nuestra tienda real <Icon name="arrowRight" /></a></div>
+            </div>
+            <figure className={styles.caseMedia}>
+              <Image src="/showcase-warm/tpv.png" alt="Imagen ilustrativa de una terminal del punto de venta de MRTPVREST" width={1536} height={672} sizes="(max-width: 900px) 100vw, 48vw" />
+              <figcaption>Imagen ilustrativa del TPV de MRTPVREST</figcaption>
+            </figure>
+          </div>
+          <div className={styles.caseStats}>
+            {stats.map((item) => <div className={styles.caseStat} key={item.label}><strong>{item.num}</strong><span>{item.label}</span></div>)}
+          </div>
+          <p className={styles.caseSource}>Datos publicados del caso Master Burguer&apos;s: 30 días de pedidos no cancelados, con corte al 3 de julio de 2026. No son cifras en tiempo real ni una promesa de resultados.</p>
+          <div className={styles.caseSteps}>
+            {caseSteps.map((step, i) => <article key={step.title}><span className={styles.stepNumber}>0{i + 1}</span><h3>{step.title}</h3><p>{step.text}</p><Link className={styles.textLink} href={step.href}>Ver cómo funciona <Icon name="arrowRight" /></Link></article>)}
+          </div>
+        </div>
+      </section>
+
+      {/* Soluciones: cada función con su presentación visual y enlace real */}
       <section className={styles.modules} id="modulos">
         <div className={styles.modulesInner}>
           <div className={styles.sectionHead}>
-            <span className={styles.kicker}>Módulos</span>
-            <h2 className={styles.sectionTitle}>Una plataforma, todos los módulos de tu restaurante</h2>
-            <p className={styles.sectionLede}>
-              Cada pantalla trabaja para un rol distinto y todas comparten la misma información en tiempo real.
-            </p>
+            <span className={styles.kicker}>Un ecosistema para cada parte de tu negocio</span>
+            <h2 className={styles.sectionTitle}>Todo lo que puedes hacer con MRTPVREST</h2>
+            <p className={styles.sectionLede}>Empieza por lo que necesitas hoy. Conecta más funciones conforme crece tu negocio.</p>
           </div>
           <div className={styles.moduleGrid}>
-            {modules.map((mod) => (
-              <Link className={styles.moduleCard} href={mod.href} key={mod.name}>
-                <span className={styles.moduleIcon}><Icon name={mod.icon} /></span>
-                <span className={styles.moduleName}>{mod.name}</span>
-                <span className={styles.moduleText}>{mod.text}</span>
-                <span className={styles.moduleLink}>Ver módulo <Icon name="arrowRight" /></span>
-              </Link>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* PRUEBA SOCIAL */}
-      <section className={styles.proof} aria-label="Prueba social e indicadores">
-        <div className={styles.proofInner}>
-          <div className={styles.stats}>
-            {stats.map((item) => (
-              <div className={styles.stat} key={item.label}>
-                <div className={styles.statNum}>{item.num}</div>
-                <div className={styles.statLabel}>{item.label}</div>
-              </div>
-            ))}
-          </div>
-          {featuredTestimonial ? (
-            <figure className={styles.quoteCard}>
-              {!featuredTestimonial.real ? <span className={styles.exampleTag}>Ejemplo ilustrativo</span> : null}
-              <div className={styles.quoteStars} aria-label="Calificación 5 de 5 estrellas">★★★★★</div>
-              <blockquote className={styles.quoteText}>“{featuredTestimonial.quote}”</blockquote>
-              <figcaption className={styles.quoteAuthor}>
-                <span className={styles.quoteAvatar} aria-hidden="true">{featuredTestimonial.name.charAt(0)}</span>
-                <span>
-                  <span className={styles.quoteName}>{featuredTestimonial.name}</span>
-                  <span className={styles.quoteMeta}>{featuredTestimonial.business} · {featuredTestimonial.city}</span>
-                </span>
-              </figcaption>
-              {featuredTestimonial.real ? (
-                <Link className={styles.quoteLink} href="/casos/master-burguers">
-                  Lee el caso completo con números reales <Icon name="arrowRight" />
+            {modules.map((mod) => {
+              const feature = features.find((item) => mod.href === `/funciones/${item.slug}`)
+              return (
+                <Link className={styles.moduleCard} href={mod.href} key={mod.name}>
+                  {feature && <div className={styles.moduleMedia}><Image src={feature.image} alt={mod.name} width={1536} height={672} sizes="(max-width: 560px) 100vw, (max-width: 980px) 50vw, 33vw" /></div>}
+                  <div className={styles.moduleContent}><span className={styles.moduleIcon}><Icon name={mod.icon} /></span>
+                  <span className={styles.moduleName}>{mod.name}</span>
+                  <span className={styles.moduleText}>{mod.text}</span>
+                  <span className={styles.moduleLink}>Explorar <Icon name="arrowRight" /></span></div>
                 </Link>
-              ) : null}
-            </figure>
-          ) : null}
+              )
+            })}
+          </div>
+          <div className={styles.extras}>
+            <Link href={FUNCIONES.asistente}><strong>Asistente de voz</strong><span>Dicta y revisa pedidos antes de cobrar.</span><Icon name="arrowRight" /></Link>
+            <Link href="/funciones/facturacion"><strong>Autofactura por QR</strong><span>Conecta el ticket con tu propio portal de facturación.</span><Icon name="arrowRight" /></Link>
+            <Link href="/punto-de-venta"><strong>¿Tienes otro tipo de negocio?</strong><span>Explora las soluciones por giro comercial.</span><Icon name="arrowRight" /></Link>
+          </div>
         </div>
       </section>
-
+      
       {/* PRECIOS */}
       <section className={styles.pricing} id="precios">
         <div className={styles.pricingInner}>
@@ -332,7 +274,7 @@ export default function HomePage() {
           <div className={`${styles.plans} ${plans.length === 1 ? styles.plansOne : ''}`}>
             {plans.map((plan) => (
               <article className={`${styles.plan} ${plan.featured ? styles.planFeatured : ''}`} key={plan.name}>
-                {plan.featured ? <span className={styles.planTag}>Más elegido</span> : null}
+                {plan.featured ? <span className={styles.planTag}>Oferta de lanzamiento</span> : null}
                 <div className={styles.planName}>{plan.name}</div>
                 <div className={styles.planPrice}><b>{plan.price}</b><span>/mes</span></div>
                 <div className={styles.planLocal}>{plan.local}</div>
@@ -374,10 +316,12 @@ export default function HomePage() {
           Registra tu negocio, conecta tus pantallas y toma decisiones con datos desde el primer turno.
         </p>
         <div className={styles.finalCtas}>
-          <a className={`${styles.btn} ${styles.btnPrimary}`} href={registerUrl}><Icon name="calendar" /> Solicitar demo</a>
+          <a className={`${styles.btn} ${styles.btnPrimary}`} href={registerUrl}><Icon name="calendar" /> Empieza gratis</a>
           <a className={`${styles.btn} ${styles.btnGhostDark}`} href={WHATSAPP_SALES_DEMO} target="_blank" rel="noopener">Hablar con ventas por WhatsApp</a>
         </div>
       </section>
+
+      </main>
 
       {/* FOOTER */}
       <footer className={styles.footer}>
@@ -417,7 +361,7 @@ export default function HomePage() {
             <div className={styles.footerCol}>
               <h4>Empresa</h4>
               <a href={loginUrl}>Iniciar sesión</a>
-              <a href={registerUrl}>Solicitar demo</a>
+              <a href={registerUrl}>Empieza gratis</a>
               <a href={`mailto:${contactEmail}`}>Contacto</a>
             </div>
           </div>
