@@ -6,6 +6,7 @@ import { siteUrl, registerUrl, loginUrl, contactEmail } from './_data/site'
 import { testimonials } from '../lib/testimonials'
 import styles from './page.module.css'
 import OrderDemo from './OrderDemo'
+import OperationTour from './OperationTour'
 import { features } from './_data/features'
 
 // ---------------------------------------------------------------------------
@@ -173,6 +174,7 @@ export default function HomePage() {
         <div className={styles.navLinks} aria-label="Navegación principal">
           <a href="#demo">Prueba el sistema</a>
           <a href="#master">Caso real</a>
+          <a href="#recorrido">Recorrido</a>
           <a href="#modulos">Funciones</a>
           <a href="#precios">Precios</a>
           <Link href="/blog">Recursos</Link>
@@ -197,6 +199,7 @@ export default function HomePage() {
             </div>
             <div className={styles.heroTrust}>Sin tarjeta · Soporte en español · Acceso a todos los módulos</div>
             <a className={styles.caseJump} href="#master">Conoce nuestro restaurante real <Icon name="arrowRight" /></a>
+            <a className={styles.caseJump} href="#recorrido">Recorre la operación paso a paso <Icon name="play" /></a>
           </div>
           <div id="demo" className={styles.heroDemo}>
             <OrderDemo />
@@ -228,6 +231,8 @@ export default function HomePage() {
           </div>
         </div>
       </section>
+
+      <OperationTour />
 
       {/* Soluciones: cada función con su presentación visual y enlace real */}
       <section className={styles.modules} id="modulos">
