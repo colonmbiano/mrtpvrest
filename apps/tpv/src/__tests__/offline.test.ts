@@ -5,7 +5,7 @@
  * Ejecutar: pnpm --filter @mrtpvrest/tpv test
  */
 import { apiOrQueue, shiftActionQueued, syncOfflineQueue } from "@/lib/offline";
-import useOfflineStore, { flushOfflinePersistence, mergeOfflinePersistedStates } from "@/store/useOfflineStore";
+import useOfflineStore, { flushOfflinePersistence, mergeOfflinePersistedStates, recoverOfflineStorage, useOfflineStorageHealth } from "@/store/useOfflineStore";
 import { getLocalOrder, getLocalOrders, loadOrder, loadOpenOrders, rememberServerOrder, reassignOrderTable } from '@/lib/order-repository';
 import { resetBackendAvailability } from "@/lib/backend-availability";
 import { getToken } from "@/lib/token-vault";
@@ -14,6 +14,7 @@ import { useAuthStore } from "@/store/authStore";
 jest.mock("idb-keyval", () => {
   const values = new Map<string, unknown>();
   return {
+    createStore: jest.fn(() => undefined),
     get: jest.fn(async (key: string) => values.get(key)),
     set: jest.fn(async (key: string, value: unknown) => {
       values.set(key, value);
@@ -56,7 +57,9 @@ function setOnline(online: boolean) {
   Object.defineProperty(navigator, "onLine", { value: online, configurable: true });
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  await recoverOfflineStorage();
+  await flushOfflinePersistence().catch(() => undefined);
   jest.clearAllMocks();
   mockApi.get.mockReset().mockResolvedValue({ data: [] });
   mockApi.post.mockReset().mockResolvedValue({ data: {} });
@@ -1028,5 +1031,39 @@ describe("syncOfflineQueue — replay rechazado con 4xx definitivo", () => {
     expect(useOfflineStore.getState().getUnsyncedTransactions().map((t) => t.id).sort())
       .toEqual(["x-round1", "x-round2"]);
     expect(useOfflineStore.getState().getFailedTransactions()).toHaveLength(0);
+  });
+});
+
+describe('recuperación de almacenamiento del TPV', () => {
+  it('reintenta una lectura fallida, comparte el intento y conserva la cola', async () => {
+    const db = jest.requireMock('idb-keyval');
+    await flushOfflinePersistence();
+    const tx = { id: 'preserved', type: 'order', timestamp: 1, synced: false, data: {} };
+    db.get.mockRejectedValueOnce(new Error('InvalidStateError'));
+    await useOfflineStore.persist.rehydrate();
+    expect(useOfflineStore.persist.hasHydrated()).toBe(false);
+    expect(useOfflineStorageHealth.getState().status).toBe('error');
+    db.get.mockResolvedValueOnce(JSON.stringify({ state: { queue: [tx], orders: {}, lastSync: 0 }, version: 0 }));
+    const first = recoverOfflineStorage();
+    expect(recoverOfflineStorage()).toBe(first);
+    await first;
+    expect(db.createStore).toHaveBeenCalledWith('keyval-store', 'keyval');
+    expect(useOfflineStore.getState().queue).toEqual([tx]);
+    expect(useOfflineStorageHealth.getState().status).toBe('ready');
+  });
+
+  it('no sobrescribe IndexedDB ni envía una venta si la cola anterior no se pudo recuperar', async () => {
+    const db = jest.requireMock('idb-keyval');
+    await flushOfflinePersistence();
+    db.get.mockRejectedValueOnce(new Error('IndexedDB unavailable'));
+    await useOfflineStore.persist.rehydrate();
+    db.set.mockClear();
+    useOfflineStore.setState({ syncInProgress: true });
+    db.get.mockRejectedValueOnce(new Error('IndexedDB unavailable'));
+    const result = await apiOrQueue('order', 'POST', '/api/orders/tpv', { items: [] });
+    expect(result.ok).toBe(false);
+    expect(db.set).not.toHaveBeenCalled();
+    expect(mockApi.post).not.toHaveBeenCalled();
+    await recoverOfflineStorage();
   });
 });

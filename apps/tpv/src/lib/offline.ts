@@ -1,5 +1,6 @@
 import useOfflineStore, {
   flushOfflinePersistence,
+  useOfflineStorageHealth,
   type OfflineTransaction,
   type TransactionType,
 } from '@/store/useOfflineStore';
@@ -401,9 +402,8 @@ export function initBackgroundSync() {
 
   // Set up 5-second interval
   syncInterval = setInterval(() => {
-    if (navigator.onLine) {
-      void syncOfflineQueue();
-    }
+    // Recuperar IndexedDB también sin Wi-Fi; el replay comprueba la red.
+    void syncOfflineQueue();
   }, 5000);
 
   // Sync when connection returns
@@ -418,6 +418,12 @@ export function initBackgroundSync() {
 
 export async function syncOfflineQueue(opts?: { force?: boolean }) {
   try { await waitForOfflineHydration(); } catch { return; }
+  if (useOfflineStorageHealth.getState().status === 'error') {
+    // La cola ya está hidratada; reintentar persistir la copia viva, no
+    // cargar una copia anterior de IndexedDB que podría perder operaciones.
+    useOfflineStore.setState({});
+    try { await flushOfflinePersistence(); } catch { return; }
+  }
   const store = useOfflineStore.getState();
   const authStore = useAuthStore.getState();
 
@@ -458,6 +464,9 @@ export async function syncOfflineQueue(opts?: { force?: boolean }) {
   // al servidor. Sin JWT dejamos la cola intacta hasta reautenticación.
   if (!(await getToken())) return;
 
+  // No enviar una transacción que el cajero todavía no pudo guardar.
+  try { await flushOfflinePersistence(); } catch { return; }
+  if (useOfflineStore.getState().syncInProgress && Date.now() - syncHeartbeat < SYNC_STALE_MS) return;
   store.setSyncInProgress(true);
   syncHeartbeat = Date.now();
 
@@ -504,6 +513,7 @@ export async function syncOfflineQueue(opts?: { force?: boolean }) {
       // fuera del loop para que una cola larga no se auto-desbloquee.
       syncHeartbeat = Date.now();
       try {
+        if (!useOfflineStore.getState().queue.some(t => t.id === transaction.id && !t.synced && !t.failed)) continue;
         if (!transactionMatchesCurrentScope(transaction)) {
           console.warn(
             `Tx ${transaction.id} pertenece a otro restaurante, sucursal o empleado; replay pausado`,
@@ -587,7 +597,11 @@ export async function syncOfflineQueue(opts?: { force?: boolean }) {
         store.markSynced(transaction.id, replayResponse);
         // El alias local → servidor y el ACK deben sobrevivir ANTES de
         // enviar una ronda/pago que dependa del identificador recién creado.
-        await flushOfflinePersistence();
+        try { await flushOfflinePersistence(); } catch {
+          // El servidor sí respondió: no confundir un fallo local con una
+          // caída del backend ni enviar hijos sin el alias durable.
+          break;
+        }
       } catch (err: any) {
         if (isPermanentReplayError(err)) {
           // El backend ya dictaminó: reintentar no la va a salvar. La

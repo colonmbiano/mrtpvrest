@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { CloudOff, RefreshCcw, CloudUpload, X, Clock, AlertTriangle, Trash2 } from "lucide-react";
-import useOfflineStore, { type OfflineTransaction } from "@/store/useOfflineStore";
+import useOfflineStore, { recoverOfflineStorage, flushOfflinePersistence, useOfflineStorageHealth, type OfflineTransaction } from "@/store/useOfflineStore";
 import { useAuthStore } from "@/store/authStore";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import { useBackendAvailability } from "@/hooks/useBackendAvailability";
@@ -30,6 +30,8 @@ export default function OfflineIndicator() {
   const backendAvailability = useBackendAvailability();
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const token = useAuthStore((s) => s.token);
+  const storageStatus = useOfflineStorageHealth((s) => s.status);
+  const [retryingStorage, setRetryingStorage] = useState(false);
   const queue = useOfflineStore((s) => s.queue);
   const syncInProgress = useOfflineStore((s) => s.syncInProgress);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -54,9 +56,10 @@ export default function OfflineIndicator() {
   // falta PIN para sincronizar, o hay operaciones rechazadas. Esto se muestra
   // completo aunque el chip esté colapsado; lo benigno (pendientes/sincronizando)
   // sí respeta el colapso para no tapar el menú.
-  const isUrgent = !isOnline || serverUnavailable || needsOnlineAuth || failedCount > 0;
+  const isUrgent = storageStatus !== "ready" || !isOnline || serverUnavailable || needsOnlineAuth || failedCount > 0;
 
   if (
+    storageStatus === "ready" &&
     isOnline &&
     !serverUnavailable &&
     !needsOnlineAuth &&
@@ -70,7 +73,33 @@ export default function OfflineIndicator() {
   const base =
     "flex items-center gap-2 px-3.5 py-2 rounded-full border backdrop-blur-md shadow-lg text-[10px] font-black uppercase tracking-[0.2em] active:scale-95 transition-transform";
 
-  const chip = !isOnline || serverUnavailable ? (
+  const chip = storageStatus !== "ready" ? (
+    <button
+      type="button"
+      disabled={retryingStorage}
+      onClick={async () => {
+        setRetryingStorage(true);
+        try {
+          await recoverOfflineStorage();
+          // Si el fallo era de escritura y la cola ya se recuperó, volver
+          // a persistir el snapshot actual, sin vaciarlo ni rehidratarlo.
+          useOfflineStore.setState({});
+          await flushOfflinePersistence();
+          toast.success("Almacenamiento local recuperado");
+          void syncOfflineQueue({ force: true });
+        } catch {
+          toast.error("No se pudo recuperar el almacenamiento. No borres los datos del TPV.");
+        } finally {
+          setRetryingStorage(false);
+        }
+      }}
+      className={`${base} bg-red-500/15 border-red-500/40 text-red-400`}
+      aria-label="Reintentar almacenamiento local"
+    >
+      <AlertTriangle size={14} strokeWidth={2.5} />
+      <span>{storageStatus === "recovering" ? "Recuperando almacenamiento" : "Almacenamiento local · reintentar"}</span>
+    </button>
+  ) : !isOnline || serverUnavailable ? (
     <button
       type="button"
       onClick={() =>
