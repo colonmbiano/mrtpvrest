@@ -1,4 +1,5 @@
 "use client";
+import { toast } from "sonner";
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useTPVAuth } from "@/hooks/useTPVAuth";
@@ -6,7 +7,8 @@ import { usePrinters } from "@/hooks/usePrinters";
 import { openCashDrawer } from "@/lib/printer-tcp";
 import api from "@/lib/api";
 import { apiOrQueue } from "@/lib/offline";
-import { UtensilsCrossed, ArrowLeft, Users } from "lucide-react";
+import { ArrowLeft, Users } from "lucide-react";
+import { TouchButton } from "@/components/ui/TouchButton";
 
 const ShiftOpenPage = () => {
   const router = useRouter();
@@ -56,7 +58,7 @@ const ShiftOpenPage = () => {
 
   const handleOpenShift = async () => {
     if (!openingFloat) {
-      alert("Por favor, ingresa el fondo de caja inicial.");
+      toast.error("Escribe con cuánto efectivo abres la caja");
       return;
     }
     if (!currentEmployee) return;
@@ -87,11 +89,11 @@ const ShiftOpenPage = () => {
       // que el cajero sepa si es permisos vs. otra cosa, en vez de la alerta
       // genérica de antes.
       if (res.status === 403) {
-        alert(res.error || "No tienes permisos para abrir turno en esta sucursal.");
+        toast.error(res.error || "No tienes permisos para abrir turno en esta sucursal.");
       } else if (res.status === 400) {
-        alert(res.error || "Datos inválidos para abrir el turno.");
+        toast.error(res.error || "Datos inválidos para abrir el turno.");
       } else {
-        alert(res.error || "Error al abrir el turno");
+        toast.error(res.error || "Error al abrir el turno");
       }
     } finally {
       setLoading(false);
@@ -114,106 +116,65 @@ const ShiftOpenPage = () => {
 
   if (checking) {
     return (
-      <div className="min-h-[100dvh] bg-[var(--bg)] flex items-center justify-center">
-        <div className="text-[var(--brand)] animate-pulse font-semibold uppercase tracking-widest">
+      <div className="flex min-h-[100dvh] items-center justify-center bg-surf-0">
+        <div className="text-[15px] text-tx-sec">
           Verificando turno...
         </div>
       </div>
     );
   }
 
+  // El botón va justo debajo del monto: en la tablet acostada el teclado tapa la
+  // mitad de abajo de la pantalla. Es un form para que la tecla ✓ también abra.
   return (
-    <div className="min-h-[100dvh] bg-[var(--bg)] flex flex-col font-sans text-white overflow-hidden relative">
-      {/* Glow Effects */}
-      <div className="absolute top-0 left-0 w-full h-full pointer-events-none overflow-hidden">
-        <div className="absolute -top-60 -left-60 w-[600px] h-[600px] bg-[var(--brand-soft)] blur-[120px] rounded-full" />
-        <div className="absolute -bottom-60 -right-60 w-[600px] h-[600px] bg-[var(--brand-soft)] blur-[120px] rounded-full" />
-      </div>
-
-      <header className="h-20 flex items-center justify-between px-8 relative z-10">
-        <button 
-          onClick={() => router.replace("/hub")}
-          className="flex items-center gap-2 text-zinc-500 hover:text-white transition-colors font-bold text-sm uppercase tracking-widest"
-        >
-          <ArrowLeft size={18} />
-          <span>Volver al Hub</span>
-        </button>
-        <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-lg bg-[var(--brand)] flex items-center justify-center">
-            <UtensilsCrossed size={16} className="text-[var(--brand-fg)]" />
+    <div className="flex min-h-[100dvh] flex-col bg-surf-0 text-tx-pri">
+      <header className="flex items-center justify-between gap-3 px-4 py-3">
+        <TouchButton size="md" className="flex items-center gap-2 px-4" onClick={() => router.replace("/hub")}>
+          <ArrowLeft size={18} aria-hidden /> Volver
+        </TouchButton>
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="min-w-0 text-right leading-tight">
+            <div className="truncate text-[14px] font-semibold">{currentEmployee?.name}</div>
+            <div className="text-[13px] text-tx-sec">Abre la caja</div>
           </div>
-          <span className="font-black tracking-tighter text-xl">MRTPVREST</span>
+          <TouchButton size="md" className="flex shrink-0 items-center gap-2 px-4" onClick={handleSwitchEmployee}>
+            <Users size={18} aria-hidden /> Cambiar
+          </TouchButton>
         </div>
       </header>
 
-      <main className="flex-1 flex items-center justify-center p-6 relative z-10">
-        <div className="w-full max-w-md bg-[var(--surface-1)] border border-white/5 rounded-[2.5rem] p-10 shadow-2xl">
-          <div className="text-center mb-10">
-            <div className="inline-block px-4 py-1.5 mb-6 rounded-full text-[10px] font-semibold uppercase tracking-[0.3em] text-[var(--brand)] bg-[var(--brand-soft)] border border-[var(--brand)]">
-              Apertura de Caja
-            </div>
-            <h1 className="text-4xl font-black tracking-tight mb-4">Iniciar Turno</h1>
-            <p className="text-zinc-500 font-bold text-sm leading-relaxed">
-              Ingresa el monto inicial con el que comienza el turno hoy.
-            </p>
+      <main className="flex flex-1 items-start justify-center px-4 pb-6 pt-2 sm:items-center sm:pt-0">
+        <form
+          className="w-full max-w-md"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!loading) void handleOpenShift();
+          }}
+        >
+          <h1 className="text-[28px] font-bold leading-tight">Abrir turno</h1>
+          <label htmlFor="opening-float" className="mt-1 block text-[15px] text-tx-sec">
+            ¿Con cuánto efectivo empieza la caja?
+          </label>
+          <div className="relative mt-3">
+            <span className="absolute left-5 top-1/2 -translate-y-1/2 text-[28px] font-bold text-tx-sec" aria-hidden>$</span>
+            <input
+              id="opening-float"
+              type="number"
+              inputMode="decimal"
+              enterKeyHint="go"
+              min="0"
+              step="0.01"
+              value={openingFloat}
+              onChange={(e) => setOpeningFloat(e.target.value)}
+              placeholder="0.00"
+              className="tnum h-[72px] w-full rounded-md border border-bd-strong bg-surf-1 pl-14 pr-5 text-[32px] font-bold text-tx-pri placeholder:text-tx-dis focus:border-[var(--brand)] focus:outline-none"
+            />
           </div>
-
-          <div className="space-y-8">
-            <div className="space-y-3">
-              <label className="text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-500 ml-1">
-                Fondo de caja inicial
-              </label>
-              <div className="relative group">
-                <span className="absolute left-6 top-1/2 -translate-y-1/2 text-3xl font-black text-[var(--brand)] group-focus-within:scale-110 transition-transform">$</span>
-                <input
-                  type="number"
-                  value={openingFloat}
-                  onChange={(e) => setOpeningFloat(e.target.value)}
-                  placeholder="0.00"
-                  className="w-full h-24 bg-[var(--bg)] border border-white/5 rounded-3xl pl-16 pr-8 text-4xl font-black mono tnum text-white focus:outline-none focus:border-[var(--brand)] transition-all placeholder:text-zinc-800"
-                />
-              </div>
-            </div>
-
-            <div className="bg-[var(--surface-1)] border border-white/5 rounded-2xl p-6 flex items-center gap-4">
-              <div className="w-12 h-12 rounded-xl bg-[var(--brand-soft)] flex items-center justify-center text-[var(--brand)] shrink-0">
-                <span className="text-xl font-semibold">{currentEmployee?.name?.charAt(0).toUpperCase()}</span>
-              </div>
-              <div className="flex-1 min-w-0">
-                <span className="block text-[10px] font-semibold uppercase tracking-widest text-zinc-500">Operador</span>
-                <span className="block text-sm font-semibold text-white truncate">{currentEmployee?.name}</span>
-              </div>
-              <button
-                type="button"
-                onClick={handleSwitchEmployee}
-                className="shrink-0 inline-flex items-center gap-1.5 px-3.5 h-10 rounded-xl bg-white/5 border border-white/10 text-zinc-400 hover:text-white text-[10px] font-semibold uppercase tracking-[0.14em] active:scale-95 transition-all"
-              >
-                <Users size={14} />
-                Cambiar
-              </button>
-            </div>
-
-            <button
-              onClick={handleOpenShift}
-              disabled={loading || !openingFloat}
-              className="w-full h-20 bg-[var(--brand)] text-[var(--brand-fg)] rounded-2xl font-black uppercase tracking-[0.2em] text-sm shadow-[0_10px_30px_var(--brand-glow)] hover:scale-[1.02] active:scale-95 transition-all disabled:opacity-20 disabled:grayscale disabled:hover:scale-100"
-            >
-              {loading ? "Abriendo..." : "Abrir Turno Ahora"}
-            </button>
-
-            <button
-              onClick={() => { logout(); router.replace("/locked"); }}
-              className="w-full h-12 text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-600 hover:text-white transition-colors"
-            >
-              Cerrar Sesión
-            </button>
-          </div>
-        </div>
+          <TouchButton type="submit" size="xl" tone="primary" className="mt-3 w-full !text-[18px]" disabled={loading || !openingFloat}>
+            {loading ? "Abriendo..." : "Abrir turno"}
+          </TouchButton>
+        </form>
       </main>
-
-      <footer className="h-16 flex items-center justify-center text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-700">
-        MRTPVREST System · v2.4.0 · diseño operativo UI
-      </footer>
     </div>
   );
 };

@@ -1,5 +1,8 @@
 "use client";
 
+import { toast } from "sonner";
+import { confirmDialog } from "@/lib/dialogs";
+import { roleLabel } from "@/lib/roles";
 import { useEffect, useState } from "react";
 import {
   Plus,
@@ -125,12 +128,12 @@ interface Employee {
 const ROLE_STYLE: Record<string, { bg: string; text: string }> = {
   OWNER:    { bg: "bg-[var(--brand-soft)]",   text: "text-[var(--brand)]" },
   ADMIN:    { bg: "bg-[var(--brand-soft)]",   text: "text-[var(--brand)]" },
-  MANAGER:  { bg: "bg-blue-500/10",    text: "text-blue-400" },
+  MANAGER:  { bg: "bg-info-soft",    text: "text-info" },
   CASHIER:  { bg: "bg-zinc-800",       text: "text-zinc-300" },
-  WAITER:   { bg: "bg-emerald-500/10", text: "text-emerald-400" },
+  WAITER:   { bg: "bg-success-soft", text: "text-success" },
   KITCHEN:  { bg: "bg-[var(--brand-soft)]",  text: "text-[var(--brand)]" },
   COOK:     { bg: "bg-[var(--brand-soft)]",  text: "text-[var(--brand)]" },
-  DELIVERY: { bg: "bg-cyan-500/10",    text: "text-cyan-400" },
+  DELIVERY: { bg: "bg-info-soft",    text: "text-info" },
 };
 
 export default function PersonalAdmin() {
@@ -205,12 +208,12 @@ function EmpleadosTab() {
   );
 
   const handleDelete = async (emp: Employee) => {
-    if (!confirm(`¿Eliminar a ${emp.name}? Esta acción es permanente.`)) return;
+    if (!(await confirmDialog({ title: `¿Eliminar a ${emp.name}?`, message: "No se puede deshacer.", confirmLabel: "Eliminar", danger: true }))) return;
     try {
       await api.delete(`/api/employees/${emp.id}`);
       refresh();
     } catch (e: any) {
-      alert(e?.response?.data?.error || "Error al eliminar");
+      toast.error(e?.response?.data?.error || "Error al eliminar");
     }
   };
 
@@ -219,7 +222,7 @@ function EmpleadosTab() {
       await api.put(`/api/employees/${emp.id}`, { isActive: !emp.isActive });
       refresh();
     } catch (e: any) {
-      alert(e?.response?.data?.error || "Error al cambiar estado");
+      toast.error(e?.response?.data?.error || "Error al cambiar estado");
     }
   };
 
@@ -227,12 +230,12 @@ function EmpleadosTab() {
     <div>
       {/* Acciones del tab */}
       <div className="flex items-center justify-between gap-4 flex-wrap mb-8">
-        <p className="text-sm font-bold text-white/40">
+        <p className="text-sm font-bold text-tx-sec">
           {employees.length} usuarios registrados en la plataforma
         </p>
         <button
           onClick={() => setCreating(true)}
-          className="h-14 min-h-[64px] px-8 rounded-2xl font-black uppercase tracking-[0.14em] text-xs flex items-center gap-3 active:scale-95 transition-transform"
+          className="h-14 min-h-[64px] px-8 rounded-2xl font-black text-xs flex items-center gap-3 active:scale-95 transition-transform"
           style={{ background: "var(--brand)", color: "var(--brand-fg)", boxShadow: "0 10px 30px var(--brand-glow)" }}
         >
           <Plus size={20} strokeWidth={3} /> Nuevo empleado
@@ -241,24 +244,24 @@ function EmpleadosTab() {
 
       {/* SEARCH */}
       <div className="relative mb-10">
-        <Search className="absolute left-5 top-1/2 -translate-y-1/2 text-white/40" size={18} />
+        <Search className="absolute left-5 top-1/2 -translate-y-1/2 text-tx-sec" size={18} />
         <input
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Filtrar por nombre, cargo o ID…"
-          className="w-full h-16 bg-white/5 border border-white/10 rounded-2xl pl-14 pr-6 text-white font-bold outline-none focus:border-iris-500 transition-colors placeholder:text-white/30"
+          className="w-full h-16 bg-white/5 border border-white/10 rounded-2xl pl-14 pr-6 text-white font-bold outline-none focus:border-iris-500 transition-colors placeholder:text-tx-sec"
         />
       </div>
 
       {error && (
-        <div className="mb-10 rounded-3xl p-5 text-sm font-semibold uppercase tracking-widest bg-red-500/10 border border-red-500/20 text-red-400">
+        <div className="mb-10 rounded-3xl p-5 text-sm font-semibold bg-danger-soft border border-danger text-danger">
           Error: {error}
         </div>
       )}
 
       {/* TABLE */}
       <div className="rounded-[2.5rem] bg-white/5 backdrop-blur-md border border-white/10 shadow-2xl overflow-hidden">
-        <div className="grid grid-cols-[1fr_160px_160px_140px_160px] gap-6 px-10 py-6 text-[10px] font-semibold tracking-[0.3em] uppercase bg-black/20 text-white/40 border-b border-white/5">
+        <div className="grid grid-cols-[1fr_160px_160px_140px_160px] gap-6 px-10 py-6 text-[12px] font-semibold bg-black/20 text-tx-sec border-b border-white/5">
           <span>Identidad</span>
           <span>Jerarquía</span>
           <span>Contacto</span>
@@ -269,20 +272,20 @@ function EmpleadosTab() {
         {loading ? (
           <div className="px-10 py-24 text-center">
             <div className="w-10 h-10 border-4 border-[var(--brand-soft)] border-t-[var(--brand)] rounded-full animate-spin mx-auto mb-4" />
-            <span className="text-[10px] font-semibold text-white/40 uppercase tracking-widest">
+            <span className="text-[12px] font-semibold text-tx-sec">
               Sincronizando base de datos...
             </span>
           </div>
         ) : filtered.length === 0 ? (
           <div className="px-10 py-24 text-center opacity-40">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.3em] text-white/40 italic">
+            <p className="text-[12px] font-semibold text-tx-sec italic">
               {search ? "No hay coincidencias para el filtro" : "Lista de personal vacía"}
             </p>
           </div>
         ) : (
           <div className="divide-y divide-white/5">
             {filtered.map((emp) => {
-              const style = ROLE_STYLE[emp.role] ?? { bg: "bg-emerald-500/10", text: "text-emerald-400" };
+              const style = ROLE_STYLE[emp.role] ?? { bg: "bg-success-soft", text: "text-success" };
               return (
                 <div
                   key={emp.id}
@@ -296,16 +299,16 @@ function EmpleadosTab() {
                     </div>
                     <div className="flex flex-col">
                       <span className="font-semibold text-white tracking-tight">{emp.name}</span>
-                      <span className="text-[10px] text-white/40 font-bold uppercase">
+                      <span className="text-[12px] text-tx-sec font-bold">
                         ID: {emp.id.slice(-6).toUpperCase()}
                       </span>
                     </div>
                   </div>
                   <div>
                     <span
-                      className={`inline-flex items-center px-3 py-1 rounded-lg text-[9px] font-semibold uppercase tracking-widest border border-white/5 ${style.bg} ${style.text}`}
+                      className={`inline-flex items-center px-3 py-1 rounded-lg text-[12px] font-semibold border border-white/5 ${style.bg} ${style.text}`}
                     >
-                      {emp.role}
+                      {roleLabel(emp.role)}
                     </span>
                   </div>
                   <span className="text-[13px] font-semibold tabular-nums text-white/60">
@@ -314,10 +317,10 @@ function EmpleadosTab() {
                   <div className="flex justify-center">
                     <button
                       onClick={() => handleToggle(emp)}
-                      className={`min-h-[40px] h-10 px-4 rounded-xl text-[9px] font-semibold uppercase tracking-widest active:scale-95 transition-transform flex items-center gap-2 border ${
+                      className={`min-h-[40px] h-10 px-4 rounded-xl text-[12px] font-semibold active:scale-95 transition-transform flex items-center gap-2 border ${
                         emp.isActive
-                          ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
-                          : "bg-white/5 text-white/40 border-white/10"
+                          ? "bg-success-soft text-success border-success"
+                          : "bg-white/5 text-tx-sec border-white/10"
                       }`}
                     >
                       <Power size={12} strokeWidth={3} />
@@ -328,14 +331,14 @@ function EmpleadosTab() {
                     <button
                       onClick={() => setEditing(emp)}
                       aria-label={`Editar ${emp.name}`}
-                      className="w-12 h-12 min-h-[48px] rounded-xl flex items-center justify-center bg-white/5 text-white/50 active:text-iris-500 active:scale-95 transition-transform border border-white/10"
+                      className="w-12 h-12 min-h-[48px] rounded-xl flex items-center justify-center bg-white/5 text-tx-sec active:text-iris-500 active:scale-95 transition-transform border border-white/10"
                     >
                       <Pencil size={18} />
                     </button>
                     <button
                       onClick={() => handleDelete(emp)}
                       aria-label={`Eliminar ${emp.name}`}
-                      className="w-12 h-12 min-h-[48px] rounded-xl flex items-center justify-center bg-red-500/5 text-white/40 active:text-red-400 active:scale-95 transition-transform border border-red-500/10"
+                      className="w-12 h-12 min-h-[48px] rounded-xl flex items-center justify-center bg-danger-soft text-tx-sec active:text-danger active:scale-95 transition-transform border border-danger"
                     >
                       <Trash2 size={18} />
                     </button>
@@ -393,7 +396,7 @@ function WarmToggle({
       }}
       className={`relative shrink-0 w-14 h-8 rounded-full transition-colors active:scale-95 border ${
         active
-          ? "bg-iris-500 border-iris-500 shadow-[0_0_18px_var(--brand-glow)]"
+          ? "bg-iris-500 border-iris-500"
           : "bg-white/5 border-white/15"
       }`}
     >
@@ -497,7 +500,6 @@ function EmployeeModal({
     <div
       className="fixed inset-0 z-[200] flex items-center justify-center p-4 sm:p-6 bg-black/80 backdrop-blur-md animate-in fade-in duration-300"
       onClick={onClose}
-      style={{ fontFamily: "'Outfit', system-ui, sans-serif" }}
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -506,7 +508,7 @@ function EmployeeModal({
         {/* HEADER */}
         <div className="flex items-center justify-between p-7 sm:p-9 border-b border-white/5 bg-white/5 backdrop-blur-md shrink-0">
           <div className="flex flex-col gap-1 min-w-0">
-            <span className="text-[10px] font-semibold tracking-[0.25em] text-iris-500 uppercase">
+            <span className="text-[12px] font-semibold text-iris-500">
               Expediente de Personal
             </span>
             <h2 className="text-2xl sm:text-3xl font-black text-white tracking-tight truncate">
@@ -516,7 +518,7 @@ function EmployeeModal({
           <button
             onClick={onClose}
             aria-label="Cerrar"
-            className="w-12 h-12 min-h-[48px] rounded-2xl flex items-center justify-center bg-white/5 text-white/50 active:text-white active:scale-95 transition-transform border border-white/10 shrink-0"
+            className="w-12 h-12 min-h-[48px] rounded-2xl flex items-center justify-center bg-white/5 text-tx-sec active:text-white active:scale-95 transition-transform border border-white/10 shrink-0"
           >
             <X size={22} />
           </button>
@@ -535,7 +537,7 @@ function EmployeeModal({
                 value={form.name}
                 onChange={(e) => setForm({ ...form, name: e.target.value })}
                 placeholder="Nombre completo"
-                className="w-full h-14 min-h-[56px] px-6 rounded-2xl bg-white/5 border border-white/10 text-white font-bold outline-none focus:border-iris-500 transition-colors placeholder:text-white/30"
+                className="w-full h-14 min-h-[56px] px-6 rounded-2xl bg-white/5 border border-white/10 text-white font-bold outline-none focus:border-iris-500 transition-colors placeholder:text-tx-sec"
               />
             </Field>
 
@@ -561,7 +563,7 @@ function EmployeeModal({
                 value={form.phone}
                 onChange={(e) => setForm({ ...form, phone: e.target.value })}
                 placeholder="+52 000 000 0000"
-                className="w-full h-14 min-h-[56px] px-6 rounded-2xl bg-white/5 border border-white/10 text-white font-semibold tabular-nums outline-none focus:border-iris-500 transition-colors placeholder:text-white/30"
+                className="w-full h-14 min-h-[56px] px-6 rounded-2xl bg-white/5 border border-white/10 text-white font-semibold tabular-nums outline-none focus:border-iris-500 transition-colors placeholder:text-tx-sec"
               />
             </Field>
 
@@ -571,7 +573,7 @@ function EmployeeModal({
                 value={form.pin}
                 onChange={(pin) => setForm({ ...form, pin })}
                 placeholder={isEdit ? "••••••" : "Ej. 2580"}
-                className="w-full h-14 min-h-[56px] px-6 rounded-2xl bg-white/5 border border-white/10 text-white font-black tabular-nums text-lg outline-none focus:border-iris-500 transition-colors placeholder:text-white/30"
+                className="w-full h-14 min-h-[56px] px-6 rounded-2xl bg-white/5 border border-white/10 text-white font-black tabular-nums text-lg outline-none focus:border-iris-500 transition-colors placeholder:text-tx-sec"
               />
             </Field>
           </section>
@@ -589,13 +591,13 @@ function EmployeeModal({
                   <h3 className="text-[15px] font-semibold text-white tracking-tight">
                     Permisos operativos especiales
                   </h3>
-                  <p className="text-[11px] font-bold text-white/50 mt-0.5 leading-relaxed">
+                  <p className="text-[12px] font-bold text-tx-sec mt-0.5 leading-relaxed">
                     Refinan el rol principal con autorizaciones puntuales. Activa
                     solo lo que este empleado necesita.
                   </p>
                 </div>
               </div>
-              <span className="shrink-0 mt-1 px-3 h-7 rounded-full bg-iris-soft border border-iris-glow text-iris-500 text-[10px] font-semibold tracking-widest uppercase tabular-nums flex items-center">
+              <span className="shrink-0 mt-1 px-3 h-7 rounded-full bg-iris-soft border border-iris-glow text-iris-500 text-[12px] font-semibold tabular-nums flex items-center">
                 {activeSpecialCount} / {SPECIAL_PERMS.length}
               </span>
             </header>
@@ -611,7 +613,7 @@ function EmployeeModal({
                     onClick={() => setSpecial(p.key, !active)}
                     className={`group min-h-[88px] flex items-start gap-4 p-4 sm:p-5 rounded-2xl border-2 text-left active:scale-[0.99] transition-all ${
                       active
-                        ? "bg-iris-soft border-iris-glow shadow-[0_5px_20px_-5px_var(--brand-glow)]"
+                        ? "bg-iris-soft border-iris-glow"
                         : "bg-white/[0.03] border-white/10"
                     }`}
                   >
@@ -619,7 +621,7 @@ function EmployeeModal({
                       className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 border transition-colors ${
                         active
                           ? "bg-iris-soft border-iris-glow text-iris-500"
-                          : "bg-white/5 border-white/10 text-white/50"
+                          : "bg-white/5 border-white/10 text-tx-sec"
                       }`}
                     >
                       <Icon size={18} strokeWidth={2.5} />
@@ -635,8 +637,8 @@ function EmployeeModal({
                         </span>
                       </div>
                       <p
-                        className={`text-[11px] font-medium mt-0.5 leading-relaxed ${
-                          active ? "text-white/70" : "text-white/40"
+                        className={`text-[12px] font-medium mt-0.5 leading-relaxed ${
+                          active ? "text-white/70" : "text-tx-sec"
                         }`}
                       >
                         {p.description}
@@ -656,8 +658,8 @@ function EmployeeModal({
           {/* PERMISOS LEGACY DEL SISTEMA */}
           <section>
             <div className="flex items-center gap-3 mb-5 ml-1">
-              <ShieldCheck size={18} className="text-white/50" />
-              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-white/50">
+              <ShieldCheck size={18} className="text-tx-sec" />
+              <p className="text-[12px] font-semibold text-tx-sec">
                 Privilegios del sistema (legacy)
               </p>
             </div>
@@ -666,7 +668,7 @@ function EmployeeModal({
                 // Los meseros no cobran: el TPV los mete en "modo préstamo" por
                 // rol y el backend rechaza el cobro de un WAITER. Mostrar el
                 // checkbox "Cobrar" aquí era engañoso (no hacía nada).
-                <p className="sm:col-span-2 rounded-2xl border border-white/10 bg-white/[0.03] px-5 py-4 text-[11px] font-semibold uppercase tracking-widest leading-relaxed text-white/40">
+                <p className="sm:col-span-2 rounded-2xl border border-white/10 bg-white/[0.03] px-5 py-4 text-[12px] font-semibold leading-relaxed text-tx-sec">
                   Los meseros no cobran. El cobro es exclusivo de Cajero o superior — cambia el rol a Cajero si esta persona debe cobrar.
                 </p>
               ) : (
@@ -685,7 +687,7 @@ function EmployeeModal({
                           setForm({ ...form, [p.key]: e.target.checked })
                         }
                       />
-                      <span className="text-[11px] font-semibold uppercase tracking-widest text-white/60 group-active:text-white">
+                      <span className="text-[12px] font-semibold text-white/60 group-active:text-white">
                         {p.label}
                       </span>
                     </label>
@@ -696,7 +698,7 @@ function EmployeeModal({
           </section>
 
           {err && (
-            <div className="rounded-2xl p-5 text-[10px] font-semibold uppercase tracking-widest bg-red-500/10 border border-red-500/20 text-red-400">
+            <div className="rounded-2xl p-5 text-[12px] font-semibold bg-danger-soft border border-danger text-danger">
               {err}
             </div>
           )}
@@ -718,7 +720,7 @@ function EmployeeModal({
             type="button"
             onClick={onClose}
             disabled={submitting}
-            className="flex-1 min-h-[64px] h-16 rounded-2xl bg-white/5 border border-white/10 text-white/70 font-semibold uppercase tracking-[0.14em] text-[11px] active:scale-95 active:text-white transition-transform"
+            className="flex-1 min-h-[64px] h-16 rounded-2xl bg-white/5 border border-white/10 text-white/70 font-semibold text-[12px] active:scale-95 active:text-white transition-transform"
           >
             Cancelar
           </button>
@@ -726,7 +728,7 @@ function EmployeeModal({
             type="submit"
             onClick={submit}
             disabled={submitting}
-            className="flex-[2] min-h-[64px] h-16 rounded-2xl bg-iris-500 text-iris-fg font-black uppercase tracking-[0.14em] text-[11px] active:scale-95 transition-transform shadow-[0_10px_30px_var(--brand-glow)] disabled:opacity-30 disabled:active:scale-100"
+            className="flex-[2] min-h-[64px] h-16 rounded-2xl bg-iris-500 text-iris-fg font-black text-[12px] active:scale-95 transition-transform disabled:opacity-30 disabled:active:scale-100"
           >
             {submitting
               ? "Procesando..."
@@ -743,7 +745,7 @@ function EmployeeModal({
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-2.5">
-      <label className="text-[10px] font-semibold tracking-[0.25em] text-white/40 uppercase ml-1">
+      <label className="text-[12px] font-semibold text-tx-sec ml-1">
         {label}
       </label>
       {children}

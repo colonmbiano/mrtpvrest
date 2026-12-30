@@ -1,4 +1,5 @@
 "use client";
+import { money } from "@/lib/format";
 import { useCallback, useEffect, useState } from "react";
 import api from "@/lib/api";
 
@@ -70,13 +71,13 @@ export default function OrderPackagingPanel({ orderId, orderNumber, onClose }: {
           <button type="button" disabled={busy} onClick={onClose} className="min-h-11 px-3">Cerrar</button>
         </div>
         <p className="text-sm text-white/65 mb-3">Empaques incluidos en este pedido. Los extras vendidos se suman por separado. Para cambiar una caja por una charola, baja la caja a cero y agrega la charola. Captura las bolsas por pedido.</p>
-        {plan?.message && <p className="mb-3 text-amber-200">{plan.message}</p>}
-        {error && <p role="alert" className="mb-3 text-red-300">{error}</p>}
-        {notice && <p role="status" className="mb-3 text-emerald-300">{notice}</p>}
+        {plan?.message && <p className="mb-3 text-warning">{plan.message}</p>}
+        {error && <p role="alert" className="mb-3 text-danger">{error}</p>}
+        {notice && <p role="status" className="mb-3 text-success">{notice}</p>}
         {!plan && busy && <p>Cargando empaques…</p>}
         {visible.map(e => (
           <label key={e.ingredientId} className="flex items-center justify-between gap-3 py-3 border-b border-white/10">
-            <span className="text-sm">{e.name}<span className="block text-white/50">{unitLabel[e.unit] || e.unit}</span>{!!e.extraQuantity && <span className="block text-amber-200">+ {e.extraQuantity} extra(s) vendido(s)</span>}</span>
+            <span className="text-sm">{e.name}<span className="block text-tx-sec">{unitLabel[e.unit] || e.unit}</span>{!!e.extraQuantity && <span className="block text-warning">+ {e.extraQuantity} extra(s) vendido(s)</span>}</span>
             <input aria-label={`Cantidad de ${e.name}`} type="number" inputMode="decimal" min={0} max={10000}
               step={e.unit === "PIECE" ? 1 : 0.001} value={counts[e.ingredientId] ?? e.quantity}
               onChange={event => change(e.ingredientId, Number(event.target.value))} disabled={busy || !plan?.editable}
@@ -84,7 +85,7 @@ export default function OrderPackagingPanel({ orderId, orderNumber, onClose }: {
           </label>
         ))}
         {plan?.editable && <button type="button" onClick={() => setShowAll(!showAll)} className="min-h-11 mt-2 text-[var(--brand)]">{showAll ? "Mostrar usados" : "Agregar bolsa u otro empaque"}</button>}
-        {plan && <p className="text-sm text-white/60 mt-3">Costo de empaques: ${plan.packagingCost.toFixed(2)}{dirty ? " · hay cambios sin guardar" : ""}</p>}
+        {plan && <p className="text-sm text-white/60 mt-3">Costo de empaques: {money(plan.packagingCost)}{dirty ? " · hay cambios sin guardar" : ""}</p>}
         <div className="flex gap-3 mt-4">
           <button type="button" onClick={() => { setBusy(true); void load(); }} disabled={busy} className="min-h-12 rounded-xl px-4 border border-white/20 disabled:opacity-40">Actualizar</button>
           {plan?.editable && <button type="button" onClick={() => void save()} disabled={busy || !dirty}

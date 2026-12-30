@@ -1,16 +1,17 @@
 'use client';
 
+import { clock, elapsed, money } from "@/lib/format";
+import { toast } from "sonner";
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import {
-  ArrowLeft, ChevronRight, AlarmClock, ShieldAlert, Lock,
-  CreditCard, Wifi, Wallet, Plus, Bike, Receipt, ShoppingBag,
-  Printer, Eye, Check, X,
-} from 'lucide-react';
+import { ArrowLeft, Check, Plus } from 'lucide-react';
 import api from '@/lib/api';
 import { shiftActionQueued } from '@/lib/offline';
 import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 import { useAuthStore } from '@/store/authStore';
+import BaseModal from '@/components/ui/BaseModal';
+import { TouchButton } from '@/components/ui/TouchButton';
+import NumpadPIN from '@/components/NumpadPIN';
 import PurchasesExpensesModal from '@/components/pos/PurchasesExpensesModal';
 import ShiftControlPanel, { type DriverReceiptInput } from '@/components/admin/ShiftControlPanel';
 import { usePrinters, useReceiptIdentity, useFullTicketConfig } from '@/hooks/usePrinters';
@@ -87,18 +88,9 @@ function buildOfflineShift(): Shift {
   };
 }
 
-const fmtMoney = (n: number) =>
-  Number(n || 0).toLocaleString('es-MX', { style: 'currency', currency: 'MXN', minimumFractionDigits: 2 });
 
 // Monto con signo negativo SOLO si hay algo que restar (evita "−$0.00").
-const fmtNeg = (n: number) => (Number(n) > 0 ? `−${fmtMoney(n)}` : fmtMoney(n));
-
-function elapsed(opened: string) {
-  const ms = Date.now() - new Date(opened).getTime();
-  const h = Math.floor(ms / 3600000);
-  const m = Math.floor((ms % 3600000) / 60000);
-  return `${h}h ${m}m`;
-}
+const fmtNeg = (n: number) => (Number(n) > 0 ? `−${money(n)}` : money(n));
 
 // Un gasto del repartidor se reconoce porque el backend lo etiqueta con
 // category REPARTIDOR o el concepto empieza con "Repartidor".
@@ -135,6 +127,8 @@ export default function CierreTurno() {
   // Revelado del arqueo en corte ciego (tras validar PIN de admin).
   const [revealed, setRevealed] = useState<{ expectedCash: number; variance: number } | null>(null);
   const [showPinModal, setShowPinModal] = useState(false);
+  const [now, setNow] = useState(0);
+  useEffect(() => { queueMicrotask(() => setNow(Date.now())); }, []);
 
   // Arma el payload del ticket de cierre a partir del turno cerrado.
   const buildTicketInput = (s: Shift, reveal: boolean, isReprint = false): ShiftCloseTicketInput => ({
@@ -187,7 +181,7 @@ export default function CierreTurno() {
         setPrintMsg('Ticket de corte impreso.');
       } else {
         const why = res.failed[0]?.error || 'sin impresora de caja';
-        setPrintMsg(`No se pudo imprimir el corte (${why}).`);
+        setPrintMsg(`No se pudo imprimir el corte: ${why}`);
       }
     } catch (err: any) {
       setPrintMsg(`No se pudo imprimir el corte (${err?.message || 'error'}).`);
@@ -272,7 +266,7 @@ export default function CierreTurno() {
     const res = await shiftActionQueued(
       'shift-cashin', 'cash-ins', { description, amount, category }, shift.id || undefined,
     );
-    if (!res.ok) { alert(res.error || 'No se pudo registrar el ingreso'); return; }
+    if (!res.ok) { toast.error(res.error || 'No se pudo registrar el ingreso'); return; }
     // Optimista: lo agregamos al turno local (offline no podemos releer /current).
     const entry: ShiftCashIn = res.data ?? {
       id: '', description, amount, category, createdAt: new Date().toISOString(),
@@ -368,12 +362,6 @@ export default function CierreTurno() {
     router.replace('/hub');
   };
 
-  const userInitial = (employee?.name || 'U').charAt(0).toUpperCase();
-  const roleLabel =
-    employee?.role === 'CASHIER' ? 'Cajero' :
-    employee?.role === 'MANAGER' ? 'Gerente' :
-    employee?.role === 'ADMIN' ? 'Admin' : (employee?.role || 'Empleado');
-
   // ── PANTALLA POST-CIERRE ────────────────────────────────────────────────
   // Tras cerrar: resumen + ticket impreso. En corte ciego el desfase queda
   // oculto hasta que un supervisor lo revele con su PIN.
@@ -386,522 +374,206 @@ export default function CierreTurno() {
       (expected != null ? Number(cs.closingFloat || 0) - expected : null);
 
     return (
-      <div
-        className="relative h-[100dvh] flex flex-col items-center justify-center bg-[var(--bg)] text-white overflow-auto p-6"
-        style={{ fontFamily: "'Outfit', system-ui, sans-serif" }}
-      >
-        <div className="w-full max-w-md flex flex-col gap-5">
-          <div className="flex flex-col items-center gap-2 text-center">
-            <div className="w-16 h-16 rounded-full flex items-center justify-center bg-emerald-400/15 border border-emerald-400/40">
-              <Check size={30} className="text-emerald-400" strokeWidth={3} />
-            </div>
-            <h1 className="text-2xl font-black tracking-tight">Turno cerrado</h1>
-            <p className="text-sm text-white/55">{printMsg || 'Generando ticket de corte…'}</p>
-            {typeof cs.staffClockedOut === 'number' && cs.staffClockedOut > 0 && (
-              <p className="text-xs font-bold text-emerald-300/80">
-                {cs.staffClockedOut} {cs.staffClockedOut === 1 ? 'mesero cerrado' : 'meseros cerrados'} con la caja
-              </p>
-            )}
-            {typeof cs.driversCut === 'number' && cs.driversCut > 0 && (
-              <p className="text-xs font-bold text-emerald-300/80">
-                {cs.driversCut} {cs.driversCut === 1 ? 'repartidor cortado' : 'repartidores cortados'} con la caja
-              </p>
-            )}
-          </div>
+      <main className="flex h-[100dvh] flex-col items-center overflow-y-auto bg-surf-0 p-4 text-tx-pri">
+        <div className="my-auto w-full max-w-[480px]">
+          <h1 className="flex items-center gap-2 font-display text-[26px] font-bold">
+            <Check size={26} aria-hidden /> Turno cerrado
+          </h1>
+          <p role="status" className="mt-1 text-[15px] text-tx-sec">
+            {printMsg || 'Generando ticket de corte…'}
+            {!!cs.staffClockedOut && ` ${cs.staffClockedOut === 1 ? 'También salió 1 mesero.' : `También salieron ${cs.staffClockedOut} meseros.`}`}
+            {!!cs.driversCut && ` ${cs.driversCut === 1 ? 'Se cortó 1 repartidor.' : `Se cortaron ${cs.driversCut} repartidores.`}`}
+          </p>
 
-          <div className="rounded-3xl p-6 flex flex-col gap-3 bg-white/5 backdrop-blur-md border border-white/10">
-            <Line label="Ventas totales" value={fmtMoney(cs.totalSales || 0)} strong />
-            <Line label="Efectivo" value={fmtMoney(cs.totalCash || 0)} />
-            <Line label="Tarjeta" value={fmtMoney(cs.totalCard || 0)} />
-            <Line label="Transferencia" value={fmtMoney(cs.totalTransfer || 0)} />
-            {Number(cs.totalCourtesy || 0) > 0 && (
-              <Line label="Cortesía" value={fmtMoney(cs.totalCourtesy || 0)} />
-            )}
-            {Number(cs.totalCashIn || 0) > 0 && (
-              <Line label="Ingresos de efectivo" value={`+${fmtMoney(cs.totalCashIn || 0)}`} />
-            )}
-            <Line label="Gastos" value={fmtNeg(cs.totalExpenses || 0)} />
-            <div className="border-t border-white/10 my-1" />
-            <Line label="Efectivo contado" value={fmtMoney(cs.closingFloat || 0)} strong />
+          <dl className="mt-4 flex flex-col gap-2 rounded-lg border border-bd bg-surf-1 p-4 text-[15px]">
+            <Line label="Ventas" value={money(cs.totalSales)} strong />
+            <Line label="Efectivo" value={money(cs.totalCash)} />
+            <Line label="Tarjeta" value={money(cs.totalCard)} />
+            <Line label="Transferencia" value={money(cs.totalTransfer)} />
+            {Number(cs.totalCourtesy) > 0 && <Line label="Cortesía" value={money(cs.totalCourtesy)} />}
+            {Number(cs.totalCashIn) > 0 && <Line label="Efectivo que metiste" value={`+${money(cs.totalCashIn)}`} />}
+            <Line label="Gastos" value={fmtNeg(cs.totalExpenses)} />
+            <div className="my-1 border-t border-bd" />
+            <Line label="Efectivo contado" value={money(cs.closingFloat)} strong />
+            {showArqueo && expected != null
+              ? <><Line label="Esperado en caja" value={money(expected)} /><Difference value={variance ?? 0} /></>
+              : <p className="text-[14px] text-tx-sec">Corte ciego: un supervisor puede ver la diferencia con su PIN.</p>}
+          </dl>
 
-            {showArqueo && expected != null ? (
-              <>
-                <Line label="Esperado en caja" value={fmtMoney(expected)} />
-                <div
-                  className="mt-1 rounded-2xl p-4 flex items-center justify-between"
-                  style={{
-                    background:
-                      (variance ?? 0) === 0 ? 'rgba(136,214,108,0.12)'
-                      : (variance ?? 0) > 0 ? 'rgba(136,214,108,0.12)'
-                      : 'rgba(255,92,51,0.10)',
-                    border:
-                      (variance ?? 0) < 0 ? '1px solid rgba(255,92,51,0.35)'
-                      : '1px solid rgba(136,214,108,0.35)',
-                  }}
-                >
-                  <span className="text-xs font-semibold tracking-widest text-white/70">
-                    {(variance ?? 0) === 0 ? 'CAJA CUADRADA' : (variance ?? 0) > 0 ? 'SOBRANTE' : 'FALTANTE'}
-                  </span>
-                  <span
-                    className="text-xl font-black tabular-nums"
-                    style={{ color: (variance ?? 0) < 0 ? '#FF5C33' : '#88D66C' }}
-                  >
-                    {fmtMoney(variance ?? 0)}
-                  </span>
-                </div>
-              </>
-            ) : (
-              <div className="mt-1 rounded-2xl p-4 flex items-start gap-2.5 bg-[var(--brand-soft)] border border-[var(--brand)]">
-                <ShieldAlert size={16} className="text-[var(--brand)] flex-shrink-0 mt-0.5" />
-                <p className="text-[11px] font-medium leading-relaxed text-[var(--text-primary)]">
-                  Corte ciego: el desfase queda oculto. Un supervisor puede revelarlo con su PIN.
-                </p>
-              </div>
-            )}
-          </div>
-
-          <div className="flex flex-col gap-2.5">
-            <button
-              onClick={() => printTicket(cs, showArqueo, true)}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-2xl py-3.5 min-h-[52px] text-sm font-semibold text-white bg-white/8 border border-white/15 active:scale-95 transition-transform"
-            >
-              <Printer size={16} /> Reimprimir corte
-            </button>
-
-            {cs.blindClose && !revealed && (
-              <button
-                onClick={() => setShowPinModal(true)}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-2xl py-3.5 min-h-[52px] text-sm font-black text-[var(--brand-fg)] bg-[var(--brand)] active:scale-95 transition-transform"
-              >
-                <Eye size={16} /> Ver desfase (PIN admin)
-              </button>
-            )}
-
-            <button
-              onClick={() => router.replace('/hub')}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-2xl py-3.5 min-h-[52px] text-sm font-semibold text-emerald-300 bg-emerald-400/10 border border-emerald-400/30 active:scale-95 transition-transform"
-            >
-              Listo
-            </button>
+          <div className="mt-4 flex flex-col gap-2">
+            {cs.blindClose && !revealed && <TouchButton size="lg" onClick={() => setShowPinModal(true)}>Ver diferencia con PIN</TouchButton>}
+            <TouchButton size="lg" onClick={() => printTicket(cs, showArqueo, true)}>Reimprimir corte</TouchButton>
+            <TouchButton size="lg" tone="primary" onClick={() => router.replace('/hub')}>Listo</TouchButton>
           </div>
         </div>
-
-        {showPinModal && (
-          <PinModal onClose={() => setShowPinModal(false)} onSubmit={onRevealPin} />
-        )}
-      </div>
+        {showPinModal && <PinModal onClose={() => setShowPinModal(false)} onSubmit={onRevealPin} />}
+      </main>
     );
   }
 
+  // Qué falta para cerrar: el botón lo dice en vez de quedarse gris.
+  const missing = !countedValid ? 'Escribe cuánto contaste'
+    : !shift ? (error ? 'Sin turno abierto' : 'Cargando turno…')
+    : !shift.id ? 'Sin conexión: guarda el borrador'
+    : !reviewValid ? 'Resuelve los pendientes'
+    : null;
+
   return (
-    <div
-      className="relative h-[100dvh] flex flex-col bg-[var(--bg)] text-white overflow-hidden"
-      style={{ fontFamily: "'Outfit', system-ui, sans-serif" }}
-    >
-      {/* Ambient glows */}
-      <div
-        aria-hidden
-        className="pointer-events-none absolute -top-60 -left-60 w-[700px] h-[700px] rounded-full blur-[120px] opacity-50"
-        style={{ background: 'radial-gradient(circle, var(--brand-soft) 0%, transparent 70%)' }}
-      />
-      <div
-        aria-hidden
-        className="pointer-events-none absolute top-[400px] -right-40 w-[700px] h-[700px] rounded-full blur-[120px] opacity-40"
-        style={{ background: 'radial-gradient(circle, rgba(136,214,108,0.10) 0%, transparent 70%)' }}
-      />
-
-      {/* HEADER */}
-      <header className="relative z-10 flex items-center justify-between px-6 md:px-8 py-4 bg-white/5 backdrop-blur-md border-b border-white/10">
-        <div className="flex items-center gap-3.5">
-          <button
-            onClick={() => router.back()}
-            className="w-11 h-11 min-h-[44px] rounded-2xl flex items-center justify-center bg-white/5 border border-white/10 active:scale-95 transition-transform"
-            aria-label="Atrás"
-          >
-            <ArrowLeft size={18} />
-          </button>
-          <div className="flex flex-col gap-0.5">
-            <div className="flex items-center gap-1.5 text-[11px] font-medium">
-              <span className="text-white/55">Caja Principal</span>
-              <ChevronRight size={11} className="text-white/30" />
-              <span className="font-bold text-white">Cierre de Turno</span>
-            </div>
-            <h1 className="text-lg font-black text-white tracking-tight">
-              Cierre de Turno · Corte Ciego
-            </h1>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2.5 pl-1.5 pr-3.5 py-1.5 rounded-full bg-white/5 backdrop-blur-md border border-white/10">
-            <div className="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-semibold text-[var(--brand-fg)] bg-[var(--brand)]">
-              {userInitial}
-            </div>
-            <div className="flex flex-col">
-              <span className="text-[11px] font-bold leading-none text-white">{employee?.name || 'Empleado'}</span>
-              <span className="text-[9px] mt-0.5 text-white/55">{roleLabel} · Caja Principal</span>
-            </div>
-          </div>
-          {shift && (
-            <div className="hidden md:flex items-center gap-2 px-3.5 py-2 rounded-full bg-white/5 backdrop-blur-md border border-white/10">
-              <AlarmClock size={14} className="text-[var(--brand)]" />
-              <span className="text-xs font-bold text-white">
-                {new Date(shift.openedAt).toLocaleTimeString('es-MX', { timeZone: "America/Mexico_City", hour: '2-digit', minute: '2-digit' })} → {new Date().toLocaleTimeString('es-MX', { timeZone: "America/Mexico_City", hour: '2-digit', minute: '2-digit' })} · {elapsed(shift.openedAt)}
-              </span>
-            </div>
+    <main className="flex h-[100dvh] flex-col bg-surf-0 text-tx-pri">
+      <header className="flex shrink-0 items-center gap-3 border-b border-bd bg-surf-1 p-3">
+        <TouchButton onClick={() => router.back()} className="flex items-center gap-2 px-3">
+          <ArrowLeft size={18} aria-hidden /> Volver
+        </TouchButton>
+        <div className="min-w-0">
+          <h1 className="font-display text-[20px] font-bold leading-tight">Corte de caja</h1>
+          {shift && !shift._offline && now > 0 && (
+            <p className="truncate text-[14px] text-tx-sec">Abierto a las {clock(shift.openedAt).time} · {elapsed(shift.openedAt, now)}</p>
           )}
         </div>
       </header>
 
-      {/* CONTENT */}
-      <div className="relative z-10 flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[1fr_360px] lg:grid-cols-[1fr_420px] gap-6 p-6 md:p-8 overflow-auto">
-        {/* LEFT */}
-        <div className="flex flex-col gap-5">
+      <div className="min-h-0 flex-1 overflow-y-auto md:grid md:grid-cols-[minmax(0,1fr)_minmax(300px,380px)] md:overflow-hidden">
+        <div className="flex flex-col gap-4 p-4 md:min-h-0 md:overflow-y-auto">
+          <section className="rounded-lg border border-bd bg-surf-1 p-4">
+            <label htmlFor="counted" className="block text-[17px] font-semibold">Efectivo que contaste</label>
+            <p className="text-[14px] text-tx-sec">Todo lo que hay en la caja, con el fondo.</p>
+            <input
+              id="counted"
+              type="number"
+              inputMode="decimal"
+              min={0}
+              step="0.01"
+              value={countedTotal}
+              onChange={(e) => setCountedTotal(e.target.value)}
+              placeholder="0.00"
+              autoFocus
+              className="mt-2 h-[76px] w-full rounded-md border border-bd-strong bg-surf-2 px-4 text-[36px] font-bold tabular-nums text-tx-pri outline-none placeholder:text-tx-sec focus:border-[var(--brand)]"
+            />
+          </section>
+
           {shift?.id ? (
             <ShiftControlPanel key={`${shift.id}:${reviewRevision}`} shiftId={shift.id} onChange={updateCloseReview} />
           ) : shift?._offline ? (
-            <p role="alert" className="rounded-2xl border border-amber-400/30 p-4 text-sm text-amber-300">
-              Reconecta para revisar los pendientes antes de confirmar el cierre. Puedes guardar el borrador mientras tanto.
+            <p role="alert" className="rounded-md border border-[var(--warning)] bg-warning-soft p-3 text-[15px]">
+              Sin conexión no se pueden revisar los pendientes. Guarda el borrador y cierra cuando vuelva la red.
             </p>
           ) : null}
-          {/* TOTAL EN CAJA */}
-          <div className="rounded-3xl p-6 md:p-8 flex flex-col gap-5 bg-white/5 backdrop-blur-md border border-white/10">
-            <div className="flex items-center justify-between gap-3 flex-wrap">
-              <div className="flex flex-col">
-                <h2 className="text-base font-semibold text-white">Total en caja</h2>
-                <p className="text-xs font-medium text-white/55">
-                  Cuenta todo el efectivo de la caja y captura el total que se queda.
-                </p>
-              </div>
-              {canReveal ? (
-                <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-400/15 border border-emerald-400/40">
-                  <Wallet size={11} className="text-emerald-300" />
-                  <span className="text-[10px] font-semibold tracking-widest text-emerald-300">CORTE ABIERTO</span>
-                </div>
-              ) : (
-                <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--brand-soft)] border border-[var(--brand)]">
-                  <ShieldAlert size={11} className="text-[var(--brand)]" />
-                  <span className="text-[10px] font-semibold tracking-widest text-[var(--brand)]">CORTE CIEGO</span>
-                </div>
-              )}
-            </div>
 
-            <div className="relative">
-              <span className="absolute left-6 top-1/2 -translate-y-1/2 text-3xl font-black text-emerald-400">$</span>
-              <input
-                type="number"
-                inputMode="decimal"
-                min={0}
-                step="0.01"
-                value={countedTotal}
-                onChange={(e) => setCountedTotal(e.target.value)}
-                placeholder="0.00"
-                autoFocus
-                className="w-full h-24 rounded-3xl bg-[var(--bg)] border border-white/10 pl-14 pr-6 text-5xl font-black text-emerald-400 outline-none tabular-nums focus:border-emerald-400/40 transition-colors"
-                style={{ fontFamily: 'inherit' }}
-              />
-            </div>
-          </div>
+          <Movements title="Gastos y compras" action="Registrar" onAction={() => setShowExpenses(true)} empty="Sin gastos en este turno."
+            rows={expenses.map((e) => ({ id: e.id, name: e.description, note: isDriverExpense(e) ? 'Repartidor' : null, amount: fmtNeg(e.amount) }))}
+            total={expenses.length > 1 ? fmtNeg(totalExpenses) : null} />
+          <Movements title="Efectivo que metiste a la caja" action="Agregar" onAction={() => setShowCashIn(true)} empty="Nada en este turno."
+            rows={cashIns.map((c) => ({ id: c.id, name: c.description, note: null, amount: `+${money(c.amount)}` }))}
+            total={cashIns.length > 1 ? `+${money(totalCashIn)}` : null} />
 
-          {/* GASTOS Y COMPRAS DEL TURNO */}
-          <div className="rounded-3xl p-6 flex flex-col gap-4 bg-white/5 backdrop-blur-md border border-white/10">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <Receipt size={15} className="text-[var(--brand)]" />
-                <span className="text-[11px] font-semibold tracking-[0.14em] text-white/55">GASTOS Y COMPRAS DEL TURNO</span>
-              </div>
-              <button
-                onClick={() => setShowExpenses(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[var(--brand-soft)] border border-[var(--brand)] text-[var(--brand)] text-[11px] font-semibold active:scale-95 transition-transform"
-              >
-                <Plus size={14} strokeWidth={3} /> Registrar
-              </button>
-            </div>
-
-            {expenses.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-white/10 bg-white/[0.02] p-6 text-center">
-                <ShoppingBag size={24} className="mx-auto text-white/25" />
-                <p className="mt-2 text-[12px] text-white/40">
-                  Sin gastos ni compras en este turno.
-                </p>
-              </div>
-            ) : (
-              <div className="flex flex-col gap-2">
-                {expenses.map((e) => {
-                  const driver = isDriverExpense(e);
-                  return (
-                    <div
-                      key={e.id}
-                      className="flex items-center gap-3 rounded-2xl p-3 bg-white/5 border border-white/10"
-                    >
-                      <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${driver ? 'bg-sky-400/10 border border-sky-400/20' : 'bg-[var(--brand-soft)] border border-[var(--brand)]'}`}>
-                        {driver ? <Bike size={16} className="text-sky-300" /> : <Wallet size={16} className="text-[var(--brand)]" />}
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-bold text-white truncate">{e.description}</p>
-                        <p className="text-[10px] font-semibold uppercase tracking-wider text-white/35">
-                          {(e.category || 'OTRO').replace(/_/g, ' ')}
-                          {driver && <span className="text-sky-300"> · repartidor</span>}
-                        </p>
-                      </div>
-                      <span className="text-sm font-semibold tabular-nums text-[#ff8a5c] shrink-0">
-                        {fmtNeg(e.amount)}
-                      </span>
-                    </div>
-                  );
-                })}
-                <div className="flex items-center justify-between pt-2 mt-1 border-t border-white/10">
-                  <span className="text-[11px] font-semibold tracking-[0.15em] text-white/40">TOTAL GASTOS</span>
-                  <span className="text-base font-semibold tabular-nums text-[#ff8a5c]">{fmtNeg(totalExpenses)}</span>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* INGRESOS DE EFECTIVO DEL TURNO (cambio/feria a la gaveta) */}
-          <div className="rounded-3xl p-6 flex flex-col gap-4 bg-white/5 backdrop-blur-md border border-white/10">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <Wallet size={15} className="text-emerald-400" />
-                <span className="text-[11px] font-semibold tracking-[0.14em] text-white/55">INGRESOS DE EFECTIVO</span>
-              </div>
-              <button
-                onClick={() => setShowCashIn(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-400/15 border border-emerald-400/30 text-emerald-300 text-[11px] font-semibold active:scale-95 transition-transform"
-              >
-                <Plus size={14} strokeWidth={3} /> Ingresar
-              </button>
-            </div>
-
-            {cashIns.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-white/10 bg-white/[0.02] p-6 text-center">
-                <Wallet size={24} className="mx-auto text-white/25" />
-                <p className="mt-2 text-[12px] text-white/40">
-                  Sin ingresos de efectivo en este turno.
-                </p>
-              </div>
-            ) : (
-              <div className="flex flex-col gap-2">
-                {cashIns.map((c) => (
-                  <div
-                    key={c.id}
-                    className="flex items-center gap-3 rounded-2xl p-3 bg-white/5 border border-white/10"
-                  >
-                    <div className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 bg-emerald-400/10 border border-emerald-400/20">
-                      <Wallet size={16} className="text-emerald-300" />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-bold text-white truncate">{c.description}</p>
-                      <p className="text-[10px] font-semibold uppercase tracking-wider text-white/35">
-                        {(c.category || 'CAMBIO').replace(/_/g, ' ')}
-                      </p>
-                    </div>
-                    <span className="text-sm font-semibold tabular-nums text-emerald-300 shrink-0">
-                      +{fmtMoney(c.amount)}
-                    </span>
-                  </div>
-                ))}
-                <div className="flex items-center justify-between pt-2 mt-1 border-t border-white/10">
-                  <span className="text-[11px] font-semibold tracking-[0.15em] text-white/40">TOTAL INGRESOS</span>
-                  <span className="text-base font-semibold tabular-nums text-emerald-300">+{fmtMoney(totalCashIn)}</span>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* NOTAS */}
-          <div className="rounded-3xl p-5 flex flex-col gap-2 bg-white/5 backdrop-blur-md border border-white/10">
-            <label className="text-[11px] font-semibold tracking-[0.14em] text-white/55">
-              NOTAS / OBSERVACIONES
-            </label>
+          <label className="block text-[14px] text-tx-sec">
+            Notas (opcional)
             <textarea
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="Ej. Faltó cambio en moneda de $2 al iniciar el turno…"
-              rows={3}
-              className="rounded-2xl px-4 py-3 text-sm font-medium resize-none outline-none bg-[var(--bg)] text-white border border-white/10 focus:border-[var(--brand)] transition-colors"
-              style={{ fontFamily: 'inherit' }}
+              placeholder="Ej. Faltó cambio en monedas al abrir"
+              rows={2}
+              className="mt-1 w-full resize-none rounded-md border border-bd-strong bg-surf-2 p-3 text-[16px] text-tx-pri outline-none placeholder:text-tx-sec focus:border-[var(--brand)]"
             />
-          </div>
+          </label>
         </div>
 
-        {/* RIGHT: confirmación */}
-        <aside className="flex flex-col rounded-3xl overflow-hidden bg-white/5 backdrop-blur-md border border-white/10 sticky top-4 self-start">
-          <div className="flex flex-col gap-1.5 px-6 py-6 border-b border-white/10">
-            <span className="text-[10px] font-semibold tracking-[0.25em] text-white/40">RESUMEN DEL CORTE</span>
-            <span className="text-sm font-medium text-white/55">Total que se queda en caja</span>
-            <span className="text-4xl font-black text-emerald-400 tracking-tight tabular-nums">
-              {fmtMoney(counted || 0)}
-            </span>
-          </div>
-
-          <div className="flex-1 flex flex-col gap-4 px-6 py-5 overflow-auto">
-            {/* EFECTIVO ESPERADO — solo si este empleado puede verlo (corte
-                abierto, o permiso canViewExpectedCash). El backend ya gateó. */}
-            {canReveal && (
-              <div className="flex flex-col gap-3">
-                <div className="rounded-2xl p-4 bg-emerald-400/8 border border-emerald-400/30">
-                  <p className="text-[10px] font-black tracking-[0.18em] text-emerald-300/80">
-                    EFECTIVO ESPERADO EN CAJA
-                  </p>
-                  <p className="mt-1 text-2xl font-black tabular-nums text-emerald-300">
-                    {fmtMoney(expectedCashLive || 0)}
-                  </p>
-                  <p className="mt-1 text-[11px] text-white/45">
-                    Fondo inicial + ventas en efectivo + ingresos − gastos del turno.
-                  </p>
-                </div>
-                {difference != null && (
-                  <div
-                    className={`rounded-2xl p-4 border ${
-                      difference === 0
-                        ? 'bg-emerald-400/8 border-emerald-400/30 text-emerald-300'
-                        : difference < 0
-                          ? 'bg-red-500/8 border-red-500/30 text-red-300'
-                          : 'bg-[var(--brand-soft)] border-[var(--brand)] text-[var(--brand)]'
-                    }`}
-                  >
-                    <p className="text-[10px] font-black tracking-[0.18em] opacity-80">
-                      DIFERENCIA (CONTADO − ESPERADO)
-                    </p>
-                    <p className="mt-1 text-xl font-black tabular-nums">
-                      {difference < 0 ? '−' : difference > 0 ? '+' : ''}{fmtMoney(Math.abs(difference))}
-                      <span className="ml-2 text-[11px] font-bold uppercase tracking-wide opacity-80">
-                        {difference === 0 ? 'cuadra' : difference < 0 ? 'faltante' : 'sobrante'}
-                      </span>
-                    </p>
-                  </div>
-                )}
-              </div>
+        <aside aria-label="Resumen del corte" className="flex flex-col border-t border-bd bg-surf-1 md:min-h-0 md:border-l md:border-t-0">
+          <dl className="flex flex-1 flex-col gap-2 p-4 text-[15px] md:overflow-y-auto">
+            <Line label="Contaste" value={money(countedValid ? counted : 0)} strong />
+            {canReveal ? (
+              <>
+                <Line label="Debe haber" value={money(expectedCashLive)} />
+                {difference != null && <Difference value={difference} />}
+              </>
+            ) : (
+              <p className="text-[14px] text-tx-sec">Corte ciego: la diferencia la ve el supervisor.</p>
             )}
-
-            <span className="text-[10px] font-semibold tracking-[0.14em] text-white/40">
-              INFORMATIVO · NO SE SUMA AL EFECTIVO
-            </span>
-            <SummaryCard
-              icon={<CreditCard size={14} className="text-[var(--brand)]" />}
-              label="Tarjeta"
-              value={fmtMoney(shift?.totalCard ?? 0)}
-            />
-            <SummaryCard
-              icon={<Wifi size={14} className="text-sky-400" />}
-              label="Transferencia"
-              value={fmtMoney(shift?.totalTransfer ?? 0)}
-            />
-            <SummaryCard
-              icon={<Receipt size={14} className="text-[#ff8a5c]" />}
-              label="Gastos del turno"
-              value={fmtNeg(totalExpenses)}
-            />
-            {totalCashIn > 0 && (
-              <SummaryCard
-                icon={<Wallet size={14} className="text-emerald-400" />}
-                label="Ingresos de efectivo"
-                value={`+${fmtMoney(totalCashIn)}`}
-              />
-            )}
-
-            <div className="rounded-2xl p-4 flex items-start gap-2.5 bg-[var(--brand-soft)] border border-[var(--brand)]">
-              <ShieldAlert size={16} className="text-[var(--brand)] flex-shrink-0 mt-0.5" />
-              <p className="text-[11px] font-medium leading-relaxed text-[var(--text-primary)]">
-                {canReveal
-                  ? 'Corte abierto: ves el efectivo esperado y la diferencia en vivo. Cuenta el efectivo real y captura el total.'
-                  : 'Corte ciego: declaras el total sin ver el esperado. La conciliación la verá el supervisor.'}
-              </p>
-            </div>
-
-            {error && (
-              <div
-                className="rounded-2xl p-3 text-[11px] font-semibold"
-                style={{ background: 'rgba(255,92,51,0.08)', border: '1px solid rgba(255,92,51,0.25)', color: '#FF5C33' }}
-              >
-                {error}
-              </div>
-            )}
-          </div>
-
-          <div className="flex flex-col gap-2.5 px-5 py-5 border-t border-white/10">
-            <button
-              onClick={onSubmit}
-              disabled={!shift?.id || submitting || !countedValid || !reviewValid}
-              className="w-full inline-flex items-center justify-center gap-2.5 rounded-2xl py-4 min-h-[56px] text-sm font-black tracking-tight text-[var(--brand-fg)] bg-[var(--brand)] active:scale-95 transition-transform disabled:opacity-40 shadow-[0_15px_40px_var(--brand-glow)]"
-            >
-              <Lock size={16} strokeWidth={3} />
-              {submitting ? 'Cerrando…' : 'Confirmar y Cerrar Turno'}
-            </button>
-            {shift?.id && !reviewValid && (
-              <p className="text-xs text-amber-300" role="status">
-                Completa la revisión del cierre: registra el efectivo recibido de los repartidores y, si quedan pendientes, explica el motivo.
-              </p>
-            )}
-            <button
-              onClick={onSaveDraft}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-2xl py-3 min-h-[48px] text-xs font-bold text-white/55 active:scale-95 transition-transform"
-            >
-              Guardar borrador y salir
-            </button>
+            <div className="my-1 border-t border-bd" />
+            <p className="text-[14px] text-tx-sec">No cuenta como efectivo</p>
+            <Line label="Tarjeta" value={money(shift?.totalCard)} />
+            <Line label="Transferencia" value={money(shift?.totalTransfer)} />
+          </dl>
+          <div className="flex shrink-0 flex-col gap-2 border-t border-bd p-3">
+            {error && <p role="alert" className="rounded-md border border-[var(--danger)] bg-danger-soft p-3 text-[15px]">{error}</p>}
+            <TouchButton size="xl" tone="primary" onClick={onSubmit} disabled={missing !== null || submitting} className="text-[17px] disabled:!text-tx-pri">
+              {submitting ? 'Cerrando…' : missing ?? 'Cerrar turno'}
+            </TouchButton>
+            <TouchButton onClick={onSaveDraft}>Guardar borrador y salir</TouchButton>
           </div>
         </aside>
       </div>
 
-      {/* Modal de gastos/compras — al cerrar, refrescamos el turno para que
-          los nuevos movimientos aparezcan en el corte. */}
+      {/* Al cerrar la ventana se relee el turno para que el gasto nuevo entre al corte. */}
       <PurchasesExpensesModal
         isOpen={showExpenses}
         onClose={() => { setShowExpenses(false); loadShift(); }}
       />
-
-      {showCashIn && (
-        <CashInModal
-          onClose={() => setShowCashIn(false)}
-          onSubmit={addCashIn}
-        />
-      )}
-    </div>
+      {showCashIn && <CashInModal onClose={() => setShowCashIn(false)} onSubmit={addCashIn} />}
+    </main>
   );
 }
 
-function SummaryCard({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) {
+function Movements({ title, action, onAction, empty, rows, total }: {
+  title: string;
+  action: string;
+  onAction: () => void;
+  empty: string;
+  rows: { id: string; name: string; note: string | null; amount: string }[];
+  total: string | null;
+}) {
   return (
-    <div className="rounded-2xl flex items-center gap-3 p-3.5 bg-white/5 border border-white/10">
-      <div className="w-9 h-9 rounded-xl flex items-center justify-center bg-white/5 border border-white/5">
-        {icon}
+    <section className="rounded-lg border border-bd bg-surf-1 p-4">
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-[17px] font-semibold">{title}</h2>
+        <TouchButton onClick={onAction} className="flex shrink-0 items-center gap-2 px-4"><Plus size={18} aria-hidden /> {action}</TouchButton>
       </div>
-      <div className="flex-1">
-        <p className="text-[10px] font-semibold tracking-[0.14em] text-white/40">{label.toUpperCase()}</p>
-        <p className="text-sm font-semibold text-white tabular-nums">{value}</p>
-      </div>
-    </div>
+      {rows.length === 0 ? <p className="text-[15px] text-tx-sec">{empty}</p> : (
+        <ul className="mt-2 divide-y divide-bd text-[15px]">
+          {rows.map((row, i) => (
+            <li key={row.id || i} className="flex items-baseline justify-between gap-3 py-2.5">
+              <span className="min-w-0 break-words">{row.name}{row.note && <span className="text-tx-sec"> · {row.note}</span>}</span>
+              <span className="shrink-0 font-semibold tabular-nums">{row.amount}</span>
+            </li>
+          ))}
+          {total && <li className="flex justify-between py-2.5 font-semibold"><span>Total</span><span className="tabular-nums">{total}</span></li>}
+        </ul>
+      )}
+    </section>
   );
 }
 
 function Line({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
   return (
-    <div className="flex items-center justify-between">
-      <span className={`text-sm ${strong ? 'font-semibold text-white' : 'font-medium text-white/60'}`}>{label}</span>
-      <span className={`tabular-nums ${strong ? 'text-base font-semibold text-white' : 'text-sm font-bold text-white/85'}`}>{value}</span>
+    <div className="flex items-baseline justify-between gap-3">
+      <dt className={strong ? 'font-semibold' : 'text-tx-sec'}>{label}</dt>
+      <dd className={`tabular-nums ${strong ? 'text-[20px] font-bold' : 'font-semibold'}`}>{value}</dd>
     </div>
   );
 }
 
-// Modal de PIN para revelar el arqueo de un corte ciego (supervisor/admin).
-function PinModal({
-  onClose,
-  onSubmit,
-}: {
-  onClose: () => void;
-  onSubmit: (pin: string) => Promise<void>;
-}) {
-  const [pin, setPin] = useState('');
+function Difference({ value }: { value: number }) {
+  const off = Math.abs(value) >= 0.005;
+  return (
+    <div role="status" className={`flex items-baseline justify-between gap-3 rounded-md border px-3 py-2.5 ${
+      !off ? 'border-[var(--success)] bg-success-soft' : value < 0 ? 'border-[var(--danger)] bg-danger-soft' : 'border-[var(--warning)] bg-warning-soft'
+    }`}>
+      <span className="font-semibold">{!off ? 'La caja cuadra' : value < 0 ? 'Falta' : 'Sobra'}</span>
+      {off && <span className="text-[20px] font-bold tabular-nums">{money(Math.abs(value))}</span>}
+    </div>
+  );
+}
+
+// PIN de supervisor para ver la diferencia de un corte ciego.
+function PinModal({ onClose, onSubmit }: { onClose: () => void; onSubmit: (pin: string) => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
 
-  const submit = async () => {
-    if (!pin.trim() || busy) return;
+  const submit = async (pin: string) => {
     setBusy(true);
     setErr('');
     try {
-      await onSubmit(pin.trim());
+      await onSubmit(pin);
     } catch (e: any) {
       setErr(e?.message || 'PIN incorrecto');
       setBusy(false);
@@ -909,46 +581,19 @@ function PinModal({
   };
 
   return (
-    <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-6">
-      <div className="w-full max-w-xs rounded-3xl p-6 flex flex-col gap-4 bg-[var(--surface-1)] border border-white/10">
-        <div className="flex items-center justify-between">
-          <h3 className="text-base font-semibold">PIN de administrador</h3>
-          <button onClick={onClose} className="w-9 h-9 rounded-xl flex items-center justify-center bg-white/5 border border-white/10 active:scale-95">
-            <X size={16} />
-          </button>
-        </div>
-        <p className="text-xs text-white/55">Ingresa el PIN de un supervisor para ver e imprimir el desfase.</p>
-        <input
-          type="password"
-          inputMode="numeric"
-          autoFocus
-          value={pin}
-          onChange={(e) => setPin(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter') submit(); }}
-          placeholder="••••"
-          className="w-full h-14 rounded-2xl bg-[var(--bg)] border border-white/10 px-4 text-2xl font-black text-center tracking-[0.4em] text-white outline-none focus:border-[var(--brand)]"
-        />
-        {err && (
-          <p className="text-[11px] font-semibold text-center" style={{ color: '#FF5C33' }}>{err}</p>
-        )}
-        <button
-          onClick={submit}
-          disabled={!pin.trim() || busy}
-          className="w-full inline-flex items-center justify-center gap-2 rounded-2xl py-3.5 min-h-[52px] text-sm font-black text-[var(--brand-fg)] bg-[var(--brand)] active:scale-95 transition-transform disabled:opacity-40"
-        >
-          <Eye size={16} /> {busy ? 'Validando…' : 'Revelar desfase'}
-        </button>
-      </div>
-    </div>
+    <BaseModal open size="sm" onClose={onClose} busy={busy} title="Ver diferencia" description="PIN de un administrador">
+      <NumpadPIN onSubmit={submit} disabled={busy} maxDigits={4} />
+      {err && <p role="alert" className="mt-3 rounded-md border border-[var(--danger)] bg-danger-soft px-3 py-2.5 text-center text-[15px]">{err}</p>}
+    </BaseModal>
   );
 }
 
 // Modal para registrar un ingreso de efectivo a la caja (cambio/feria que el
 // cajero mete a la gaveta y que no proviene de una venta).
 const CASH_IN_CATEGORIES = [
-  { value: 'CHANGE', label: '🪙 Cambio / feria' },
-  { value: 'DEPOSIT', label: '💵 Depósito a caja' },
-  { value: 'OTHER', label: '📦 Otro' },
+  { value: 'CHANGE', label: 'Cambio' },
+  { value: 'DEPOSIT', label: 'Depósito' },
+  { value: 'OTHER', label: 'Otro' },
 ];
 
 function CashInModal({
@@ -981,75 +626,46 @@ function CashInModal({
   };
 
   return (
-    <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/70 backdrop-blur-sm p-6" onClick={onClose}>
-      <div className="w-full max-w-sm rounded-3xl p-6 flex flex-col gap-4 bg-[var(--surface-1)] border border-white/10" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-2xl bg-emerald-400/15 border border-emerald-400/30 flex items-center justify-center">
-              <Wallet size={16} className="text-emerald-400" />
-            </div>
-            <h3 className="text-base font-semibold">Ingresar efectivo</h3>
-          </div>
-          <button onClick={onClose} className="w-9 h-9 rounded-xl flex items-center justify-center bg-white/5 border border-white/10 active:scale-95">
-            <X size={16} />
-          </button>
-        </div>
-        <p className="text-xs text-white/55">Efectivo o cambio que metes a la gaveta. Suma al esperado del corte.</p>
-
+    <BaseModal
+      open
+      top
+      size="sm"
+      busy={busy}
+      onClose={onClose}
+      title="Meter efectivo a la caja"
+      description="Cambio o dinero que no viene de una venta. Suma a lo que debe haber."
+      footer={<TouchButton size="lg" tone="primary" disabled={busy} onClick={submit} className="flex-1">{busy ? 'Guardando…' : 'Agregar'}</TouchButton>}
+    >
+      <label className="block text-[14px] text-tx-sec">
+        Monto
         <input
-          type="text"
+          type="number"
+          inputMode="decimal"
           autoFocus
+          min={0}
+          step="0.01"
+          value={amount}
+          onChange={(e) => setAmount(e.target.value)}
+          placeholder="0.00"
+          className="mt-1 h-[60px] w-full rounded-md border border-bd-strong bg-surf-2 px-4 text-[26px] font-bold tabular-nums text-tx-pri outline-none placeholder:text-tx-sec focus:border-[var(--brand)]"
+        />
+      </label>
+      <label className="mt-3 block text-[14px] text-tx-sec">
+        Descripción
+        <input
           value={description}
           onChange={(e) => setDescription(e.target.value)}
-          placeholder="Descripción (ej. Cambio para caja)"
-          className="w-full h-12 rounded-2xl bg-[var(--bg)] border border-white/10 px-4 text-sm font-medium text-white outline-none focus:border-emerald-400/40"
+          onKeyDown={(e) => { if (e.key === 'Enter') submit(); }}
+          placeholder="Ej. Cambio para la caja"
+          className="mt-1 h-[52px] w-full rounded-md border border-bd-strong bg-surf-2 px-3 text-[16px] text-tx-pri outline-none placeholder:text-tx-sec focus:border-[var(--brand)]"
         />
-
-        <div className="relative">
-          <span className="absolute left-4 top-1/2 -translate-y-1/2 text-emerald-400 font-semibold">$</span>
-          <input
-            type="number"
-            inputMode="decimal"
-            min={0}
-            step="0.01"
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') submit(); }}
-            placeholder="0.00"
-            className="w-full h-12 rounded-2xl bg-[var(--bg)] border border-white/10 pl-9 pr-4 text-lg font-black text-emerald-400 outline-none tabular-nums focus:border-emerald-400/40"
-          />
-        </div>
-
-        <div className="grid grid-cols-3 gap-2">
-          {CASH_IN_CATEGORIES.map((c) => {
-            const active = category === c.value;
-            return (
-              <button
-                key={c.value}
-                type="button"
-                onClick={() => setCategory(c.value)}
-                className={`h-12 rounded-2xl border text-[10px] font-semibold uppercase tracking-wider transition-all ${
-                  active ? 'bg-emerald-400/15 border-emerald-400/50 text-emerald-300' : 'bg-white/5 border-white/10 text-white/60'
-                }`}
-              >
-                {c.label}
-              </button>
-            );
-          })}
-        </div>
-
-        {err && (
-          <p className="text-[11px] font-semibold text-center" style={{ color: '#FF5C33' }}>{err}</p>
-        )}
-
-        <button
-          onClick={submit}
-          disabled={busy}
-          className="w-full inline-flex items-center justify-center gap-2 rounded-2xl py-3.5 min-h-[52px] text-sm font-black text-[var(--brand-fg)] bg-emerald-400 active:scale-95 transition-transform disabled:opacity-40"
-        >
-          <Plus size={16} strokeWidth={3} /> {busy ? 'Guardando…' : 'Registrar ingreso'}
-        </button>
+      </label>
+      <div role="group" aria-label="Tipo" className="mt-3 grid grid-cols-3 gap-2">
+        {CASH_IN_CATEGORIES.map((c) => (
+          <TouchButton key={c.value} selected={category === c.value} onClick={() => setCategory(c.value)}>{c.label}</TouchButton>
+        ))}
       </div>
-    </div>
+      {err && <p role="alert" className="mt-3 rounded-md border border-[var(--danger)] bg-danger-soft px-3 py-2.5 text-[15px]">{err}</p>}
+    </BaseModal>
   );
 }

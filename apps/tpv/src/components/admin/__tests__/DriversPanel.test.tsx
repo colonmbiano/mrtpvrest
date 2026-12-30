@@ -48,7 +48,6 @@ describe("DriversPanel", () => {
       <DriversPanel
         isOpen
         onClose={jest.fn()}
-        accent="#ffb84d"
         currentRole="CASHIER"
       />,
     );
@@ -85,7 +84,6 @@ describe("DriversPanel", () => {
         <DriversPanel
           isOpen
           onClose={jest.fn()}
-          accent="#ffb84d"
           currentRole={role}
         />,
       );
@@ -135,7 +133,6 @@ describe("DriversPanel", () => {
       <DriversPanel
         isOpen
         onClose={jest.fn()}
-        accent="#ffb84d"
         currentRole="CASHIER"
       />,
     );
@@ -157,7 +154,6 @@ describe("DriversPanel", () => {
       <DriversPanel
         isOpen
         onClose={jest.fn()}
-        accent="#ffb84d"
         currentRole="CASHIER"
       />,
     );
@@ -176,7 +172,6 @@ describe("DriversPanel", () => {
       <DriversPanel
         isOpen
         onClose={jest.fn()}
-        accent="#ffb84d"
         currentRole="CASHIER"
       />,
     );

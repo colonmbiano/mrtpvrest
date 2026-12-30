@@ -26,18 +26,9 @@ import React, { useState } from "react";
 import { Type, PanelRightClose, Palette as PaletteIcon, Sun, Moon, Info, SlidersHorizontal } from "lucide-react";
 import { AdminScreen, AdminHeader } from "@/components/admin/AdminScreen";
 import { useThemeStore, type Palette as PaletteType } from "@/store/themeStore";
-import { useAuthStore, type EmployeeRole } from "@/store/authStore";
+import { useAuthStore } from "@/store/authStore";
+import { roleLabel as roleName } from "@/lib/roles";
 
-const ROLE_LABEL: Record<EmployeeRole, string> = {
-  OWNER: "Propietario",
-  ADMIN: "Administrador",
-  MANAGER: "Gerente",
-  CASHIER: "Cajero",
-  WAITER: "Mesero",
-  KITCHEN: "Cocina",
-  COOK: "Cocinero",
-  DELIVERY: "Repartidor",
-};
 import {
   type UiScale,
   type SidebarWidthPreset as SidebarPreset,
@@ -74,7 +65,7 @@ export default function AparienciaPage() {
       .slice(0, 2)
       .map((p) => p[0]?.toUpperCase() ?? "")
       .join("") || "??";
-  const roleLabel = employee?.role ? ROLE_LABEL[employee.role] : "Sin sesión";
+  const roleLabel = employee?.role ? roleName(employee.role) : "Sin sesión";
 
   // Inicializadores perezosos (SSR-safe: readX devuelve default sin
   // window). Esta página solo se monta en cliente — AdminLayout muestra
@@ -104,18 +95,18 @@ export default function AparienciaPage() {
 
       {/* SESIÓN ACTIVA */}
       <section className="mb-6 rounded-3xl border border-white/5 bg-[var(--surface-1)] p-6">
-        <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-500">
+        <span className="text-[12px] font-semibold text-tx-sec">
           Sesión activa
         </span>
         <div className="mt-4 flex items-center gap-4">
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--brand)] text-xl font-black text-[var(--brand-fg)] shadow-[0_0_15px_var(--brand-glow)]">
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--brand)] text-xl font-black text-[var(--brand-fg)]">
             {initials}
           </div>
           <div className="flex flex-col gap-0.5">
             <span className="text-base font-semibold tracking-tight text-white">
               {employee?.name ?? "Invitado"}
             </span>
-            <span className="text-[10px] font-semibold uppercase tracking-[0.15em] text-[var(--brand)]">
+            <span className="text-[12px] font-semibold text-[var(--brand)]">
               {roleLabel}
             </span>
           </div>
@@ -127,10 +118,10 @@ export default function AparienciaPage() {
         <div className="rounded-2xl bg-[var(--warning-soft)] border border-[var(--warning)] p-4 mb-8 flex gap-3 items-start">
           <Info size={18} className="text-[var(--warning)] shrink-0 mt-0.5" />
           <div>
-            <p className="text-xs font-semibold text-[var(--warning)] uppercase tracking-widest mb-1">
+            <p className="text-xs font-semibold text-[var(--warning)] mb-1">
               Modo claro experimental
             </p>
-            <p className="text-[11px] text-zinc-300 leading-relaxed">
+            <p className="text-[12px] text-zinc-300 leading-relaxed">
               Algunos componentes del POS aún tienen colores fijos y se quedan oscuros en este modo.
               Recomendamos volver al nocturno hasta el siguiente parche.
             </p>
@@ -143,11 +134,11 @@ export default function AparienciaPage() {
         <section className="bg-[var(--surface-1)] rounded-3xl border border-white/5 p-6">
           <div className="flex items-center gap-2 mb-4">
             <Type size={16} style={{ color: "var(--brand)" }} />
-            <h2 className="text-sm font-semibold uppercase tracking-[0.14em] text-white">
+            <h2 className="text-sm font-semibold text-white">
               Tamaño de letra
             </h2>
           </div>
-          <p className="text-[11px] font-medium text-zinc-500 mb-4">
+          <p className="text-[12px] font-medium text-tx-sec mb-4">
             Aplica al TPV completo. El tamaño por defecto es Chico.
           </p>
           <div className="grid grid-cols-3 gap-3">
@@ -162,7 +153,7 @@ export default function AparienciaPage() {
                   className={`flex flex-col items-center justify-center gap-1 min-h-[72px] py-3 rounded-2xl border transition-all active:scale-95 ${
                     active
                       ? "bg-[var(--surface-2)] text-white"
-                      : "bg-[var(--bg)] border-white/5 text-zinc-500"
+                      : "bg-[var(--bg)] border-white/5 text-tx-sec"
                   }`}
                   style={active ? {
                     borderColor: "var(--brand)",
@@ -173,8 +164,8 @@ export default function AparienciaPage() {
                   }}
                 >
                   <span className="font-semibold">Aa</span>
-                  <span className="text-[9px] font-semibold uppercase tracking-widest">{meta.label}</span>
-                  <span className="text-[8px] font-bold text-zinc-600">{meta.px}</span>
+                  <span className="text-[12px] font-semibold">{meta.label}</span>
+                  <span className="text-[12px] font-bold text-tx-sec">{meta.px}</span>
                 </button>
               );
             })}
@@ -185,11 +176,11 @@ export default function AparienciaPage() {
         <section className="bg-[var(--surface-1)] rounded-3xl border border-white/5 p-6">
           <div className="flex items-center gap-2 mb-4">
             <PanelRightClose size={16} style={{ color: "var(--brand)" }} />
-            <h2 className="text-sm font-semibold uppercase tracking-[0.14em] text-white">
+            <h2 className="text-sm font-semibold text-white">
               Ancho del panel ticket
             </h2>
           </div>
-          <p className="text-[11px] font-medium text-zinc-500 mb-4">
+          <p className="text-[12px] font-medium text-tx-sec mb-4">
             Más estrecho = más espacio para el catálogo. Útil en tablets 7&quot;.
           </p>
           <div className="grid grid-cols-3 gap-3">
@@ -208,15 +199,15 @@ export default function AparienciaPage() {
                   className={`flex flex-col items-center justify-center gap-1 min-h-[72px] py-3 rounded-2xl border-2 transition-all active:scale-95 ${
                     active
                       ? "text-black font-semibold border-transparent"
-                      : "bg-[var(--bg)] border-white/10 text-zinc-400 hover:text-white hover:border-white/30"
+                      : "bg-[var(--bg)] border-white/10 text-tx-sec hover:text-white hover:border-white/30"
                   }`}
                   style={active ? {
                     background: "var(--brand)",
                     boxShadow: "0 0 20px var(--brand-glow)",
                   } : undefined}
                 >
-                  <span className="text-[11px] font-semibold uppercase tracking-widest">{meta.label}</span>
-                  <span className="text-[10px] font-bold text-zinc-600">{meta.px}px</span>
+                  <span className="text-[12px] font-semibold">{meta.label}</span>
+                  <span className="text-[12px] font-bold text-tx-sec">{meta.px}px</span>
                 </button>
               );
             })}
@@ -227,11 +218,11 @@ export default function AparienciaPage() {
         <section className="bg-[var(--surface-1)] rounded-3xl border border-white/5 p-6">
           <div className="flex items-center gap-2 mb-4">
             <PaletteIcon size={16} style={{ color: "var(--brand)" }} />
-            <h2 className="text-sm font-semibold uppercase tracking-[0.14em] text-white">
+            <h2 className="text-sm font-semibold text-white">
               Paleta de acento
             </h2>
           </div>
-          <p className="text-[11px] font-medium text-zinc-500 mb-4">
+          <p className="text-[12px] font-medium text-tx-sec mb-4">
             Tema del color principal. El naranja es el default.
           </p>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -242,10 +233,10 @@ export default function AparienciaPage() {
                   key={t.id}
                   type="button"
                   onClick={() => setPalette(t.id)}
-                  className={`flex flex-col items-center justify-center gap-3 min-h-[80px] py-3 rounded-2xl border text-[10px] font-semibold uppercase tracking-widest transition-all active:scale-95 ${
+                  className={`flex flex-col items-center justify-center gap-3 min-h-[80px] py-3 rounded-2xl border text-[12px] font-semibold transition-all active:scale-95 ${
                     active
                       ? "bg-[var(--surface-2)] text-white"
-                      : "bg-[var(--bg)] border-white/5 text-zinc-600"
+                      : "bg-[var(--bg)] border-white/5 text-tx-sec"
                   }`}
                   style={active ? {
                     borderColor: t.color,
@@ -268,11 +259,11 @@ export default function AparienciaPage() {
             ) : (
               <Sun size={16} className="text-[var(--brand)]" />
             )}
-            <h2 className="text-sm font-semibold uppercase tracking-[0.14em] text-white">
+            <h2 className="text-sm font-semibold text-white">
               Modo {mode === "dark" ? "nocturno" : "claro"}
             </h2>
           </div>
-          <p className="text-[11px] font-medium text-zinc-500 mb-4">
+          <p className="text-[12px] font-medium text-tx-sec mb-4">
             Cambia entre fondo oscuro y fondo claro. Modo claro tiene bugs conocidos por ahora.
           </p>
           <button
@@ -280,7 +271,7 @@ export default function AparienciaPage() {
             onClick={toggleMode}
             className="w-full inline-flex items-center justify-between gap-3 px-5 h-14 rounded-2xl bg-[var(--bg)] border border-white/5 active:scale-95 transition-all"
           >
-            <span className="text-sm font-semibold uppercase tracking-widest text-white">
+            <span className="text-sm font-semibold text-white">
               {mode === "dark" ? "Cambiar a claro" : "Cambiar a nocturno"}
             </span>
             <div

@@ -1,5 +1,6 @@
 "use client";
 
+import { roleLabel } from "@/lib/roles";
 import { useEffect, useMemo, useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import Link from "next/link";
@@ -8,6 +9,7 @@ import {
   ArrowLeft, LogOut, AlertCircle, Trash2, ShoppingCart,
 } from "lucide-react";
 import api from "@/lib/api";
+import { TouchButton } from "@/components/ui/TouchButton";
 import { useAuthStore } from "@/store/authStore";
 import { useHydrated } from "@/hooks/useClientValue";
 
@@ -19,7 +21,7 @@ const TABS = [
   { href: "/centro/resumen",     label: "Resumen",     Icon: BarChart3 },
   { href: "/centro/platos",      label: "Platos",      Icon: ChefHat },
   { href: "/centro/ingenieria",  label: "Ingeniería",  Icon: Network },
-  { href: "/centro/variance",    label: "Variance",    Icon: AlertTriangle },
+  { href: "/centro/variance",    label: "Diferencias", Icon: AlertTriangle },
   { href: "/centro/costos",      label: "Costos",      Icon: TrendingUp },
   { href: "/centro/mermas",      label: "Mermas",      Icon: Trash2 },
   { href: "/centro/sugerencias", label: "Sugerencias", Icon: ShoppingCart },
@@ -84,8 +86,8 @@ export default function CentroLayout({ children }: { children: React.ReactNode }
     return (
       <div className="h-[100dvh] w-full flex flex-col items-center justify-center bg-[var(--bg)] text-white">
         <div className="w-12 h-12 border-4 border-[var(--brand-soft)] border-t-[var(--brand)] rounded-full animate-spin mb-4" />
-        <span className="text-[10px] font-semibold uppercase tracking-[0.3em] text-[var(--text-muted)]">
-          Verificando credenciales…
+        <span className="text-[12px] font-semibold text-tx-sec">
+          Cargando…
         </span>
       </div>
     );
@@ -94,8 +96,8 @@ export default function CentroLayout({ children }: { children: React.ReactNode }
   if (!roleAllowed) {
     return (
       <Forbidden
-        title="Sólo administradores"
-        message="El Centro Financiero está restringido a roles OWNER y ADMIN."
+        title="Solo administradores"
+        message="Solo dueños y administradores pueden ver Finanzas."
         ctaHref="/hub"
       />
     );
@@ -105,8 +107,8 @@ export default function CentroLayout({ children }: { children: React.ReactNode }
     return (
       <div className="h-[100dvh] w-full flex flex-col items-center justify-center bg-[var(--bg)] text-white">
         <div className="w-12 h-12 border-4 border-[var(--brand-soft)] border-t-[var(--brand)] rounded-full animate-spin mb-4" />
-        <span className="text-[10px] font-semibold uppercase tracking-[0.3em] text-[var(--text-muted)]">
-          Verificando módulo…
+        <span className="text-[12px] font-semibold text-tx-sec">
+          Cargando…
         </span>
       </div>
     );
@@ -115,8 +117,8 @@ export default function CentroLayout({ children }: { children: React.ReactNode }
   if (moduleStatus === "missing") {
     return (
       <Forbidden
-        title="Módulo FINANCE no incluido"
-        message="Tu plan actual no incluye el Centro Financiero. Actualiza a PRO o UNLIMITED para activar food cost en tiempo real, menu engineering, variance y más."
+        title="Finanzas no está en tu plan"
+        message="Cambia de plan para ver el costo de cada platillo, qué conviene vender y las diferencias de inventario."
         ctaHref="/hub"
       />
     );
@@ -125,8 +127,8 @@ export default function CentroLayout({ children }: { children: React.ReactNode }
   if (moduleStatus === "denied") {
     return (
       <Forbidden
-        title="Módulo FINANCE desactivado"
-        message="El Centro Financiero está disponible en tu plan pero no está activado. Pídele al OWNER que lo habilite desde Ajustes → Módulos."
+        title="Finanzas está apagado"
+        message="Tu plan lo incluye. Pide al dueño que lo active en su panel, en Módulos."
         ctaHref="/hub"
       />
     );
@@ -135,7 +137,7 @@ export default function CentroLayout({ children }: { children: React.ReactNode }
   if (moduleStatus === "error") {
     return (
       <Forbidden
-        title="No pudimos verificar el módulo"
+        title="No se pudo abrir Finanzas"
         message="Revisa tu conexión y vuelve a intentar."
         ctaHref="/hub"
       />
@@ -150,41 +152,22 @@ export default function CentroLayout({ children }: { children: React.ReactNode }
         style={{ borderColor: "var(--border)" }}
       >
         <div className="flex items-center gap-3">
-          <button
-            onClick={() => router.push("/hub")}
-            className="w-9 h-9 rounded-xl flex items-center justify-center hover:bg-white/5 active:scale-95 transition-all"
-            aria-label="Volver al hub"
-          >
-            <ArrowLeft size={18} className="text-white/70" />
-          </button>
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl flex items-center justify-center bg-[var(--brand-soft)] border border-[var(--brand)]">
-              <BarChart3 size={16} className="text-[var(--brand)]" strokeWidth={2.5} />
-            </div>
-            <div className="flex flex-col leading-tight">
-              <span className="text-[9px] font-semibold tracking-[0.25em] text-white/40 uppercase">
-                Centro
-              </span>
-              <span className="text-sm font-bold text-white">Financiero</span>
-            </div>
-          </div>
+          <TouchButton onClick={() => router.push("/hub")} className="flex items-center gap-2 px-3">
+            <ArrowLeft size={18} aria-hidden /> Volver
+          </TouchButton>
+          <h1 className="font-display text-[20px] font-bold">Finanzas</h1>
         </div>
 
         <div className="flex items-center gap-2">
           <div className="hidden md:flex flex-col items-end leading-tight">
-            <span className="text-[11px] font-bold text-white">{employee.name}</span>
-            <span className="text-[9px] font-semibold tracking-[0.14em] text-white/40 uppercase">
-              {employee.role}
+            <span className="text-[12px] font-bold text-white">{employee.name}</span>
+            <span className="text-[12px] font-semibold text-tx-sec">
+              {roleLabel(employee.role)}
             </span>
           </div>
-          <button
-            type="button"
-            onClick={() => { logout(); router.replace("/locked"); }}
-            className="w-9 h-9 rounded-xl flex items-center justify-center hover:bg-white/5 active:scale-95 transition-all"
-            aria-label="Cerrar sesión"
-          >
-            <LogOut size={16} className="text-white/55" />
-          </button>
+          <TouchButton onClick={() => { logout(); router.replace("/locked"); }} aria-label="Cerrar sesión" className="flex w-[48px] items-center justify-center">
+            <LogOut size={18} aria-hidden />
+          </TouchButton>
         </div>
       </header>
 
@@ -199,13 +182,12 @@ export default function CentroLayout({ children }: { children: React.ReactNode }
             <Link
               key={href}
               href={href}
-              className={`shrink-0 inline-flex items-center gap-2 px-3.5 py-2 rounded-full text-[12px] font-bold transition-all ${
-                active
-                  ? "text-[var(--brand-fg)] bg-[var(--brand)] shadow-[0_10px_30px_var(--brand-glow)]"
-                  : "text-white/70 bg-white/5 border border-white/10 hover:bg-white/10"
+              aria-current={active ? "page" : undefined}
+              className={`inline-flex h-[44px] shrink-0 items-center gap-2 rounded-md px-4 text-[14px] font-semibold ${
+                active ? "bg-tx-pri text-surf-0" : "border border-bd-strong bg-surf-2 text-tx-pri active:bg-surf-hover"
               }`}
             >
-              <Icon size={13} strokeWidth={active ? 2.8 : 2.2} />
+              <Icon size={16} aria-hidden />
               {label}
             </Link>
           );

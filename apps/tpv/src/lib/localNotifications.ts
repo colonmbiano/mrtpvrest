@@ -9,15 +9,19 @@
 // (ahí ya hay sonido + notificación in-app).
 import { Capacitor } from "@capacitor/core";
 
-let pluginPromise: Promise<any | null> | null = null;
+// El plugin viaja envuelto en un objeto: los plugins de Capacitor son un Proxy
+// que responde a CUALQUIER propiedad, incluida `then`. Devolverlo tal cual desde
+// una promesa hace que JS lo trate como otra promesa, llame a `then()` en Android
+// ("not implemented") y nunca resuelva: ninguna notificación llegaba a salir.
+let pluginPromise: Promise<{ plugin: any | null }> | null = null;
 let permissionGranted: boolean | null = null;
 
-async function loadPlugin(): Promise<any | null> {
-  if (!Capacitor.isNativePlatform()) return null;
+async function loadPlugin(): Promise<{ plugin: any | null }> {
+  if (!Capacitor.isNativePlatform()) return { plugin: null };
   if (!pluginPromise) {
     pluginPromise = import("@capacitor/local-notifications")
-      .then((mod: any) => mod?.LocalNotifications ?? mod?.default ?? null)
-      .catch(() => null);
+      .then((mod: any) => ({ plugin: mod?.LocalNotifications ?? null }))
+      .catch(() => ({ plugin: null }));
   }
   return pluginPromise;
 }
@@ -25,7 +29,7 @@ async function loadPlugin(): Promise<any | null> {
 // Pide (una vez) el permiso de notificaciones. Android 13+ lo requiere en
 // runtime. Idempotente: cachea el resultado. Llamar al arrancar el shell.
 export async function ensureNotifPermission(): Promise<boolean> {
-  const plugin = await loadPlugin();
+  const { plugin } = await loadPlugin();
   if (!plugin) return false;
   if (permissionGranted !== null) return permissionGranted;
   try {
@@ -68,7 +72,7 @@ async function ensureChannel(plugin: any): Promise<void> {
 // Dispara una notificación inmediata en la bandeja. No lanza nunca: una
 // notificación fallida jamás debe romper el flujo del TPV.
 export async function fireLocalNotification(title: string, body: string): Promise<void> {
-  const plugin = await loadPlugin();
+  const { plugin } = await loadPlugin();
   if (!plugin) return;
   try {
     const ok = await ensureNotifPermission();

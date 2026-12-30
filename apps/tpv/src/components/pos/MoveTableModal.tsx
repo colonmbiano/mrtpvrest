@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowRightLeft, X } from "lucide-react";
 import { toast } from "sonner";
 import api from "@/lib/api";
+import BaseModal from "@/components/ui/BaseModal";
+import { TouchButton } from "@/components/ui/TouchButton";
 import { reassignOrderTable } from "@/lib/order-repository";
 
 interface DestinationTable {
@@ -27,7 +28,6 @@ export default function MoveTableModal({ source, onClose, onSuccess }: MoveTable
   const [selectedId, setSelectedId] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [revision, setRevision] = useState(0);
-  const dialogRef = useRef<HTMLDivElement>(null);
   const submittingRef = useRef(false);
   const selected = tables.find(table => table.id === selectedId);
   const available = (table: DestinationTable) => table.status === "AVAILABLE" && !table.activeOrder;
@@ -51,41 +51,6 @@ export default function MoveTableModal({ source, onClose, onSuccess }: MoveTable
     void loadTables();
     return () => { cancelled = true; };
   }, [source.table.id, revision]);
-
-  useEffect(() => {
-    const previousFocus = document.activeElement as HTMLElement | null;
-    const overflow = document.body.style.overflow;
-    const previousModal = document.body.dataset.modalOpen;
-    document.body.style.overflow = "hidden";
-    document.body.dataset.modalOpen = "true";
-    dialogRef.current?.focus();
-    const close = () => { if (!submittingRef.current) onClose(); };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { event.preventDefault(); close(); }
-      if (event.key !== "Tab") return;
-      const controls = dialogRef.current?.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), [tabindex="0"]',
-      );
-      if (!controls?.length) return;
-      const first = controls[0]!;
-      const last = controls[controls.length - 1]!;
-      if (event.shiftKey && (document.activeElement === first || document.activeElement === dialogRef.current)) {
-        event.preventDefault(); last.focus();
-      } else if (!event.shiftKey && (document.activeElement === last || document.activeElement === dialogRef.current)) {
-        event.preventDefault(); first.focus();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    window.addEventListener("hardware-back", close);
-    return () => {
-      document.body.style.overflow = overflow;
-      if (previousModal === undefined) delete document.body.dataset.modalOpen;
-      else document.body.dataset.modalOpen = previousModal;
-      window.removeEventListener("keydown", onKey);
-      window.removeEventListener("hardware-back", close);
-      previousFocus?.focus();
-    };
-  }, [onClose]);
 
   async function confirmMove() {
     if (!selected || !available(selected) || submittingRef.current) return;
@@ -113,54 +78,42 @@ export default function MoveTableModal({ source, onClose, onSuccess }: MoveTable
   }
 
   return (
-    <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/75 p-4 backdrop-blur-md">
-      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="move-table-title"
-        aria-describedby="move-table-description" tabIndex={-1}
-        className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-white/10 bg-[var(--bg)] text-white shadow-2xl outline-none">
-        <header className="flex items-center gap-3 border-b border-white/10 p-5">
-          <ArrowRightLeft className="shrink-0 text-[var(--brand)]" size={24} />
-          <div className="min-w-0 flex-1">
-            <h2 id="move-table-title" className="text-lg font-bold">Cambiar mesa</h2>
-            <p className="text-sm text-white/60">{source.table.name} · #{source.orderNumber}</p>
-          </div>
-          <button type="button" aria-label="Cerrar" disabled={submitting} onClick={onClose}
-            className="flex min-h-11 min-w-11 items-center justify-center rounded-xl bg-white/5 disabled:opacity-40">
-            <X size={20} />
-          </button>
-        </header>
-        <div className="overflow-y-auto p-5">
-          <p id="move-table-description" className="mb-4 text-sm text-white/65">
-            Elige una mesa libre. La cuenta conserva sus productos, rondas y total.
-          </p>
-          {error && <p role="alert" className="mb-4 rounded-xl bg-red-500/10 p-3 text-sm text-red-300">{error}</p>}
-          {loading ? <p role="status" className="py-6 text-center text-white/60">Consultando mesas…</p> : (
-            <div role="group" aria-label="Mesa destino" className="grid grid-cols-2 gap-3">
-              {tables.map(table => (
-                <button key={table.id} type="button" disabled={!available(table) || submitting}
-                  aria-pressed={selectedId === table.id} onClick={() => setSelectedId(table.id)}
-                  className={`min-h-20 rounded-2xl border p-3 text-left disabled:opacity-40 ${selectedId === table.id
-                    ? "border-[var(--brand)] bg-[var(--brand-soft)]" : "border-white/10 bg-white/5"}`}>
-                  <span className="block font-semibold">{table.name}</span>
-                  <span className="block text-xs text-white/60">
-                    {table.zone?.name ? `${table.zone.name} · ` : ""}
-                    {available(table) ? "Libre" : table.status === "DIRTY" ? "Sucia" : "Ocupada"}
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
-          {!loading && !tables.some(available) && <p className="mt-4 text-sm text-white/60">No hay mesas libres para cambiar la cuenta.</p>}
-          {!loading && <button type="button" disabled={submitting} onClick={() => setRevision(value => value + 1)}
-            className="mt-3 min-h-11 text-sm text-[var(--brand)]">Actualizar mesas</button>}
-        </div>
-        <footer className="flex flex-col gap-2 border-t border-white/10 p-5">
-          <button type="button" disabled={!selected || loading || submitting} onClick={confirmMove}
-            className="min-h-14 rounded-2xl bg-[var(--brand)] px-4 font-bold text-[var(--brand-fg)] disabled:opacity-40">
+    <BaseModal
+      open
+      busy={submitting}
+      onClose={onClose}
+      title="Cambiar mesa"
+      description={`${source.table.name} · #${source.orderNumber}. La cuenta conserva sus productos y total.`}
+      footer={
+        <>
+          <TouchButton size="lg" disabled={submitting} onClick={onClose} className="px-5">Cancelar</TouchButton>
+          <TouchButton size="lg" tone="primary" disabled={!selected || loading || submitting} onClick={confirmMove} className="flex-1">
             {submitting ? "Cambiando mesa…" : selected ? `Mover a ${selected.name}` : "Selecciona una mesa"}
-          </button>
-          <button type="button" disabled={submitting} onClick={onClose} className="min-h-11 text-sm text-white/60">Cancelar</button>
-        </footer>
-      </div>
-    </div>
+          </TouchButton>
+        </>
+      }
+    >
+      {error && <p role="alert" className="mb-3 rounded-md border border-[var(--danger)] bg-danger-soft px-3 py-2.5 text-[15px]">{error}</p>}
+      {loading ? <p role="status" className="py-6 text-center text-[15px] text-tx-sec">Consultando mesas…</p> : (
+        <div role="group" aria-label="Mesa destino" className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+          {tables.map(table => (
+            <TouchButton key={table.id} size="lg" disabled={!available(table) || submitting}
+              selected={selectedId === table.id} onClick={() => setSelectedId(table.id)} className="px-3 text-left">
+              <span className="block truncate text-[16px]">{table.name}</span>
+              <span className="block truncate text-[13px] font-normal">
+                {table.zone?.name ? `${table.zone.name} · ` : ""}
+                {available(table) ? "Libre" : table.status === "DIRTY" ? "Sucia" : "Ocupada"}
+              </span>
+            </TouchButton>
+          ))}
+        </div>
+      )}
+      {!loading && (
+        <div className="mt-3 flex flex-wrap items-center gap-3 text-[15px] text-tx-sec">
+          <TouchButton disabled={submitting} onClick={() => setRevision(value => value + 1)} className="px-4">Actualizar mesas</TouchButton>
+          {!tables.some(available) && "No hay mesas libres para cambiar la cuenta."}
+        </div>
+      )}
+    </BaseModal>
   );
 }

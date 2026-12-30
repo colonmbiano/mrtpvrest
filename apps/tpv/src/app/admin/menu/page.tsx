@@ -1,5 +1,8 @@
 "use client";
 
+import { money } from "@/lib/format";
+import { itemsLabel } from "@/lib/catalog-helpers";
+import { confirmDialog, textDialog } from "@/lib/dialogs";
 import MinimumWeightInput from "@/components/admin/MinimumWeightInput";
 import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
 import api from "@/lib/api";
@@ -308,7 +311,7 @@ export default function MenuEditorPage() {
   }
 
   async function deleteItem(item: MenuItem) {
-    if (!confirm(`Eliminar "${item.name}"?`)) return;
+    if (!(await confirmDialog({ title: `¿Eliminar ${item.name}?`, confirmLabel: "Eliminar", danger: true }))) return;
     await api.delete(`/api/menu/items/${item.id}`);
     toast.success("Producto eliminado");
     await fetchData();
@@ -335,7 +338,7 @@ export default function MenuEditorPage() {
   }
 
   async function bulkDelete() {
-    if (!confirm(`Eliminar ${selectedIds.size} producto(s)?`)) return;
+    if (!(await confirmDialog({ title: `¿Eliminar ${itemsLabel(selectedIds.size)}?`, confirmLabel: "Eliminar", danger: true }))) return;
     await Promise.all([...selectedIds].map((id) => api.delete(`/api/menu/items/${id}`)));
     setSelectedIds(new Set());
     await fetchData();
@@ -350,7 +353,7 @@ export default function MenuEditorPage() {
   }
 
   async function renameCategory(category: Category) {
-    const name = prompt("Nuevo nombre:", category.name)?.trim();
+    const name = await textDialog({ title: "Nombre de la categoría", initial: category.name, minLength: 1 });
     if (!name) return;
     await api.put(`/api/menu/categories/${category.id}`, { name });
     await fetchData();
@@ -358,8 +361,8 @@ export default function MenuEditorPage() {
 
   async function deleteCategory(category: Category) {
     const count = items.filter((item) => item.categoryId === category.id).length;
-    if (count > 0) return toast.error(`Mueve primero ${count} producto(s) de esta categoria`);
-    if (!confirm(`Eliminar "${category.name}"?`)) return;
+    if (count > 0) return toast.error(`Mueve primero ${itemsLabel(count)} de esta categoría`);
+    if (!(await confirmDialog({ title: `¿Eliminar la categoría ${category.name}?`, confirmLabel: "Eliminar", danger: true }))) return;
     await api.delete(`/api/menu/categories/${category.id}`);
     await fetchData();
   }
@@ -370,7 +373,7 @@ export default function MenuEditorPage() {
   async function toggleCategoryActive(category: Category) {
     const willShow = category.isActive === false; // oculta → mostrar; visible → ocultar
     const count = items.filter((item) => item.categoryId === category.id).length;
-    if (!willShow && !confirm(`¿Ocultar "${category.name}" y sus ${count} producto(s) del POS y la tienda?`)) return;
+    if (!willShow && !(await confirmDialog({ title: `¿Ocultar ${category.name}?`, message: `La categoría y ${itemsLabel(count)} dejan de verse en la caja y en la tienda en línea. Puedes mostrarla de nuevo.`, confirmLabel: "Ocultar" }))) return;
     await api.put(`/api/menu/categories/${category.id}`, { isActive: willShow });
     toast.success(willShow ? `"${category.name}" visible de nuevo` : `"${category.name}" oculta`);
     await fetchData();
@@ -386,14 +389,14 @@ export default function MenuEditorPage() {
   }
 
   async function renameTemplate(template: VariantTemplate) {
-    const name = prompt("Nuevo nombre:", template.name)?.trim();
+    const name = await textDialog({ title: "Nombre del grupo", initial: template.name, minLength: 1 });
     if (!name) return;
     await api.put(`/api/menu/variant-templates/${template.id}`, { name });
     await fetchData();
   }
 
   async function deleteTemplate(template: VariantTemplate) {
-    if (!confirm(`Eliminar grupo "${template.name}"?`)) return;
+    if (!(await confirmDialog({ title: `¿Eliminar el grupo ${template.name}?`, confirmLabel: "Eliminar", danger: true }))) return;
     await api.delete(`/api/menu/variant-templates/${template.id}`);
     setSelectedTemplateId(null);
     await fetchData();
@@ -410,9 +413,10 @@ export default function MenuEditorPage() {
   }
 
   async function editTemplateOption(option: VariantTemplateOption) {
-    const name = prompt("Opcion:", option.name)?.trim();
+    const name = await textDialog({ title: "Nombre de la opción", initial: option.name, minLength: 1, submitLabel: "Seguir" });
     if (!name) return;
-    const price = prompt("Precio adicional:", String(option.price));
+    const price = await textDialog({ title: `Precio adicional de ${name}`, initial: String(option.price), inputMode: "decimal" });
+    if (price === null) return;
     await api.put(`/api/menu/variant-templates/options/${option.id}`, {
       name,
       price: parseFloat(price || "0") || 0,
@@ -421,7 +425,7 @@ export default function MenuEditorPage() {
   }
 
   async function deleteTemplateOption(option: VariantTemplateOption) {
-    if (!confirm(`Eliminar opcion "${option.name}"?`)) return;
+    if (!(await confirmDialog({ title: `¿Eliminar la opción ${option.name}?`, confirmLabel: "Eliminar", danger: true }))) return;
     await api.delete(`/api/menu/variant-templates/options/${option.id}`);
     await fetchData();
   }
@@ -550,7 +554,7 @@ export default function MenuEditorPage() {
         action={
           <div className="flex flex-wrap gap-3">
             <label
-              className="inline-flex h-12 cursor-pointer items-center gap-2 rounded-2xl border px-4 text-xs font-semibold uppercase tracking-[0.16em]"
+              className="inline-flex h-12 cursor-pointer items-center gap-2 rounded-2xl border px-4 text-xs font-semibold"
               style={{ borderColor: "var(--brand-glow)", background: "var(--brand-soft)", color: "var(--brand)" }}
             >
               <Sparkles size={16} />
@@ -559,7 +563,7 @@ export default function MenuEditorPage() {
             </label>
             <button
               onClick={() => openEditor()}
-              className="inline-flex h-12 items-center gap-2 rounded-2xl px-5 text-xs font-black uppercase tracking-[0.16em] active:scale-95"
+              className="inline-flex h-12 items-center gap-2 rounded-2xl px-5 text-xs font-black active:scale-95"
               style={{ background: "var(--brand)", color: "var(--brand-fg)" }}
             >
               <Plus size={18} strokeWidth={3} />
@@ -579,16 +583,16 @@ export default function MenuEditorPage() {
 
         <div className="flex flex-col gap-4 rounded-[2rem] border border-white/10 bg-[var(--surface-1)] p-4 shadow-2xl">
           <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-            <div className="grid grid-cols-3 rounded-2xl bg-black/30 p-1">
+            <div className="grid grid-cols-3 rounded-2xl bg-surf-2 p-1">
               {[
                 ["products", "Productos", Settings2],
-                ["categories", "Categorias", Folder],
+                ["categories", "Categorías", Folder],
                 ["variants", "Variantes", Layers],
               ].map(([id, label, Icon]) => {
                 const active = section === id;
                 const IconCmp = Icon as typeof Settings2;
                 return (
-                  <button key={id as string} onClick={() => setSection(id as Section)} className={`flex h-12 items-center justify-center gap-2 rounded-xl text-[10px] font-semibold uppercase tracking-[0.16em] ${active ? "bg-iris-500 text-iris-fg" : "text-zinc-500"}`}>
+                  <button key={id as string} onClick={() => setSection(id as Section)} className={`flex h-12 items-center justify-center gap-2 rounded-xl text-[12px] font-semibold ${active ? "bg-iris-500 text-iris-fg" : "text-tx-sec"}`}>
                     <IconCmp size={15} />
                     <span className="hidden sm:inline">{label as string}</span>
                   </button>
@@ -598,7 +602,7 @@ export default function MenuEditorPage() {
             {section === "products" && (
               <div className="flex flex-col gap-3 md:flex-row">
                 <div className="relative md:w-80">
-                  <Search className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-zinc-600" size={16} />
+                  <Search className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-tx-sec" size={16} />
                   <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar producto..." className="h-12 w-full rounded-2xl border border-white/10 bg-[var(--bg)] pl-11 pr-4 text-sm font-bold outline-none" />
                 </div>
                 <select value={filterCat} onChange={(e) => setFilterCat(e.target.value)} className="h-12 rounded-2xl border border-white/10 bg-[var(--bg)] px-4 text-sm font-bold outline-none">
@@ -654,15 +658,15 @@ export default function MenuEditorPage() {
 
       {selectedIds.size > 0 && (
         <div className="fixed bottom-5 left-1/2 z-[120] flex -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-2xl border border-iris-glow bg-[var(--surface-1)] p-3 shadow-2xl">
-          <span className="px-3 text-xs font-semibold uppercase text-iris-500">{selectedIds.size} seleccionados</span>
-          <button onClick={() => bulkPatch({ isAvailable: true })} className="rounded-xl bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-400">Activar</button>
-          <button onClick={() => bulkPatch({ isAvailable: false })} className="rounded-xl bg-red-500/10 px-3 py-2 text-xs font-semibold text-red-400">Agotar</button>
+          <span className="px-3 text-xs font-semibold text-iris-500">{selectedIds.size} seleccionados</span>
+          <button onClick={() => bulkPatch({ isAvailable: true })} className="rounded-xl bg-success-soft px-3 py-2 text-xs font-semibold text-success">Activar</button>
+          <button onClick={() => bulkPatch({ isAvailable: false })} className="rounded-xl bg-danger-soft px-3 py-2 text-xs font-semibold text-danger">Agotar</button>
           <select onChange={(e) => { bulkPatch({ categoryId: e.target.value }); e.target.value = ""; }} defaultValue="" className="rounded-xl border border-white/10 bg-[var(--bg)] px-3 py-2 text-xs font-semibold">
             <option value="" disabled>Mover categoria</option>
             {categories.map((cat) => <option key={cat.id} value={cat.id}>{cat.name}</option>)}
           </select>
-          <button onClick={bulkDelete} className="rounded-xl bg-red-500/10 px-3 py-2 text-xs font-semibold text-red-400">Eliminar</button>
-          <button onClick={() => setSelectedIds(new Set())} className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/5 text-zinc-400"><X size={16} /></button>
+          <button onClick={bulkDelete} className="rounded-xl bg-danger-soft px-3 py-2 text-xs font-semibold text-danger">Eliminar</button>
+          <button onClick={() => setSelectedIds(new Set())} className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/5 text-tx-sec"><X size={16} /></button>
         </div>
       )}
 
@@ -671,10 +675,10 @@ export default function MenuEditorPage() {
           <form onSubmit={saveProduct} className="my-4 flex w-full max-w-5xl flex-col overflow-hidden rounded-[2rem] border border-white/10 bg-[var(--surface-1)] shadow-2xl">
             <div className="flex flex-col gap-3 border-b border-white/10 bg-black/25 p-4 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <p className="text-[10px] font-semibold uppercase tracking-[0.25em] text-iris-500">{editingItem ? "Editar producto" : "Nuevo producto"}</p>
+                <p className="text-[12px] font-semibold text-iris-500">{editingItem ? "Editar producto" : "Nuevo producto"}</p>
                 <h2 className="mt-1 text-2xl font-black">{form.name || "Producto sin nombre"}</h2>
               </div>
-              <button type="button" onClick={() => setEditorOpen(false)} className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white/5 text-zinc-400">
+              <button type="button" onClick={() => setEditorOpen(false)} className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white/5 text-tx-sec">
                 <X size={18} />
               </button>
             </div>
@@ -689,7 +693,7 @@ export default function MenuEditorPage() {
                 const IconCmp = Icon as typeof Edit2;
                 const active = editorTab === id;
                 return (
-                  <button key={id as string} type="button" onClick={() => setEditorTab(id as EditorTab)} className={`flex min-h-14 flex-col items-center justify-center gap-1 text-[9px] font-semibold uppercase tracking-[0.12em] sm:flex-row sm:text-[10px] ${active ? "bg-white/5 text-iris-500" : "text-zinc-600"}`}>
+                  <button key={id as string} type="button" onClick={() => setEditorTab(id as EditorTab)} className={`flex min-h-14 flex-col items-center justify-center gap-1 text-[12px] font-semibold sm:flex-row sm:text-[12px] ${active ? "bg-white/5 text-iris-500" : "text-tx-sec"}`}>
                     <IconCmp size={15} />
                     {label as string}
                   </button>
@@ -705,9 +709,9 @@ export default function MenuEditorPage() {
                       {imageFile || form.imageUrl ? (
                         <img src={imageFile ? URL.createObjectURL(imageFile) : form.imageUrl} alt="" className={`h-full w-full ${form.imageFit === "contain" ? "object-contain" : "object-cover"}`} />
                       ) : (
-                        <div className="flex h-full flex-col items-center justify-center gap-2 text-zinc-700">
+                        <div className="flex h-full flex-col items-center justify-center gap-2 text-tx-sec">
                           <ImagePlus size={34} />
-                          <span className="text-[10px] font-semibold uppercase tracking-[0.14em]">Sin foto</span>
+                          <span className="text-[12px] font-semibold">Sin foto</span>
                         </div>
                       )}
                     </div>
@@ -720,7 +724,7 @@ export default function MenuEditorPage() {
                               key={val}
                               type="button"
                               onClick={() => setForm((prev) => ({ ...prev, imageFit: val }))}
-                              className={`h-10 rounded-2xl border text-[11px] font-semibold uppercase tracking-[0.12em] transition-colors ${active ? "border-iris-500 bg-iris-500 text-iris-fg" : "border-white/10 bg-white/5 text-zinc-400"}`}
+                              className={`h-10 rounded-2xl border text-[12px] font-semibold transition-colors ${active ? "border-iris-500 bg-iris-500 text-iris-fg" : "border-white/10 bg-white/5 text-tx-sec"}`}
                             >
                               {label}
                             </button>
@@ -728,7 +732,7 @@ export default function MenuEditorPage() {
                         })}
                       </div>
                     )}
-                    <label className="flex h-12 cursor-pointer items-center justify-center gap-2 rounded-2xl border border-white/10 bg-white/5 text-xs font-semibold uppercase tracking-[0.14em] text-zinc-300">
+                    <label className="flex h-12 cursor-pointer items-center justify-center gap-2 rounded-2xl border border-white/10 bg-white/5 text-xs font-semibold text-zinc-300">
                       <ImagePlus size={16} />
                       Subir foto
                       <input type="file" accept="image/*" onChange={(e) => setImageFile(e.target.files?.[0] || null)} className="hidden" />
@@ -779,7 +783,7 @@ export default function MenuEditorPage() {
                           {days.map(([key, label]) => {
                             const active = form.activeDays.includes(key);
                             return (
-                              <button key={key} type="button" onClick={() => setForm((prev) => ({ ...prev, activeDays: active ? prev.activeDays.filter((day) => day !== key) : [...prev.activeDays, key] }))} className={`rounded-xl px-4 py-2 text-xs font-semibold ${active ? "bg-red-500 text-white" : "bg-white/5 text-zinc-500"}`}>
+                              <button key={key} type="button" onClick={() => setForm((prev) => ({ ...prev, activeDays: active ? prev.activeDays.filter((day) => day !== key) : [...prev.activeDays, key] }))} className={`rounded-xl px-4 py-2 text-xs font-semibold ${active ? "bg-red-500 text-white" : "bg-white/5 text-tx-sec"}`}>
                                 {label}
                               </button>
                             );
@@ -801,11 +805,11 @@ export default function MenuEditorPage() {
                     {form.variantMultiSelect && (
                       <div className="mt-4 grid gap-3 sm:grid-cols-2">
                         <label className="flex flex-col gap-1">
-                          <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-zinc-500">Minimo (0 = opcional)</span>
+                          <span className="text-[12px] font-semibold text-tx-sec">Minimo (0 = opcional)</span>
                           <input type="number" min={0} value={form.variantMinSelection} onChange={(e) => setForm((prev) => ({ ...prev, variantMinSelection: Math.max(0, parseInt(e.target.value, 10) || 0) }))} className="h-12 rounded-2xl border border-white/10 bg-[var(--bg)] px-4 text-sm font-bold outline-none" />
                         </label>
                         <label className="flex flex-col gap-1">
-                          <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-zinc-500">Maximo (0 = sin tope)</span>
+                          <span className="text-[12px] font-semibold text-tx-sec">Maximo (0 = sin tope)</span>
                           <input type="number" min={0} value={form.variantMaxSelection} onChange={(e) => setForm((prev) => ({ ...prev, variantMaxSelection: Math.max(0, parseInt(e.target.value, 10) || 0) }))} className="h-12 rounded-2xl border border-white/10 bg-[var(--bg)] px-4 text-sm font-bold outline-none" />
                         </label>
                       </div>
@@ -821,7 +825,7 @@ export default function MenuEditorPage() {
                             <span className="font-semibold">{tpl.name}</span>
                             {active && <Check size={18} strokeWidth={4} />}
                           </div>
-                          <p className={`mt-1 text-[10px] font-semibold uppercase tracking-[0.16em] ${active ? "text-[var(--brand-fg)]" : "text-zinc-500"}`}>{tpl.options.length} opciones</p>
+                          <p className={`mt-1 text-[12px] font-semibold ${active ? "text-[var(--brand-fg)]" : "text-tx-sec"}`}>{tpl.options.length} opciones</p>
                         </button>
                       );
                     })}
@@ -845,14 +849,14 @@ export default function MenuEditorPage() {
               {editorTab === "modifiers" && (
                 <div className="rounded-2xl border border-white/10 bg-white/5 p-4">
                   <PanelTitle title="Modificadores avanzados" desc="Grupos obligatorios/opcionales, defaults y limites de seleccion." />
-                  {editingItem?.id ? <ModifierGroupsEditor itemId={editingItem.id} /> : <p className="text-sm font-bold text-zinc-500">Guarda el producto primero para crear modificadores.</p>}
+                  {editingItem?.id ? <ModifierGroupsEditor itemId={editingItem.id} /> : <p className="text-sm font-bold text-tx-sec">Guarda el producto primero para crear modificadores.</p>}
                 </div>
               )}
             </div>
 
-            <div className="flex gap-3 border-t border-white/10 bg-black/30 p-4">
-              <button type="button" onClick={() => setEditorOpen(false)} className="h-14 rounded-2xl border border-white/10 px-6 text-xs font-semibold uppercase tracking-[0.16em] text-zinc-400">Cerrar</button>
-              <button type="submit" disabled={saving} className="flex h-14 flex-1 items-center justify-center gap-2 rounded-2xl bg-iris-500 text-xs font-black uppercase tracking-[0.16em] text-iris-fg disabled:opacity-50">
+            <div className="flex gap-3 border-t border-white/10 bg-surf-2 p-4">
+              <button type="button" onClick={() => setEditorOpen(false)} className="h-14 rounded-2xl border border-white/10 px-6 text-xs font-semibold text-tx-sec">Cerrar</button>
+              <button type="submit" disabled={saving} className="flex h-14 flex-1 items-center justify-center gap-2 rounded-2xl bg-iris-500 text-xs font-black text-iris-fg disabled:opacity-50">
                 {saving ? <Loader2 className="animate-spin" size={18} /> : <Save size={18} />}
                 Guardar producto
               </button>
@@ -864,9 +868,9 @@ export default function MenuEditorPage() {
       {scanState.active && (
         <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/80 p-4">
           <div className="w-full max-w-sm rounded-3xl border border-white/10 bg-[var(--surface-1)] p-8 text-center">
-            <Sparkles className={`mx-auto ${scanState.error ? "text-red-400" : "text-iris-500"}`} size={44} />
+            <Sparkles className={`mx-auto ${scanState.error ? "text-danger" : "text-iris-500"}`} size={44} />
             <h3 className="mt-4 text-xl font-black">{scanState.error ? "No se pudo importar" : "Analizando menu"}</h3>
-            <p className="mt-2 text-sm font-bold text-zinc-500">{scanState.error || scanState.label}</p>
+            <p className="mt-2 text-sm font-bold text-tx-sec">{scanState.error || scanState.label}</p>
           </div>
         </div>
       )}
@@ -875,10 +879,10 @@ export default function MenuEditorPage() {
 }
 
 function Stat({ label, value, tone = "zinc" }: { label: string; value: number; tone?: "zinc" | "green" | "amber" | "red" }) {
-  const color = tone === "green" ? "text-emerald-400" : tone === "amber" ? "text-[var(--warning)]" : tone === "red" ? "text-red-400" : "text-white";
+  const color = tone === "green" ? "text-success" : tone === "amber" ? "text-[var(--warning)]" : tone === "red" ? "text-danger" : "text-white";
   return (
     <div className="rounded-2xl border border-white/10 bg-[var(--surface-1)] p-4">
-      <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-600">{label}</p>
+      <p className="text-[12px] font-semibold text-tx-sec">{label}</p>
       <p className={`mt-2 text-3xl font-black ${color}`}>{value}</p>
     </div>
   );
@@ -893,8 +897,8 @@ function ProductsView(props: {
   deleteItem: (item: MenuItem) => void;
   patchItem: (item: MenuItem, patch: Partial<MenuItem>) => void;
 }) {
-  if (props.loading) return <div className="py-16 text-center text-sm font-bold text-zinc-500">Cargando...</div>;
-  if (props.items.length === 0) return <div className="py-16 text-center text-sm font-bold text-zinc-500">Sin productos</div>;
+  if (props.loading) return <div className="py-16 text-center text-sm font-bold text-tx-sec">Cargando...</div>;
+  if (props.items.length === 0) return <div className="py-16 text-center text-sm font-bold text-tx-sec">Sin productos</div>;
   return (
     <div className="grid gap-3">
       {props.items.map((item) => {
@@ -902,7 +906,7 @@ function ProductsView(props: {
         return (
           <div key={item.id} className={`grid gap-3 rounded-2xl border p-4 md:grid-cols-[auto_1fr_auto] md:items-center ${selected ? "border-iris-glow bg-iris-soft" : "border-white/10 bg-[var(--bg)]"}`}>
             <div className="flex items-center gap-3">
-              <input type="checkbox" checked={selected} onChange={() => props.toggleSelect(item.id)} className="h-5 w-5 accent-iris-500" />
+              <input type="checkbox" aria-label={`Seleccionar ${item.name}`} checked={selected} onChange={() => props.toggleSelect(item.id)} className="h-5 w-5 accent-iris-500" />
               <div className="h-16 w-16 overflow-hidden rounded-2xl bg-white/5">
                 {item.imageUrl ? <img src={item.imageUrl} alt="" className={`h-full w-full ${item.imageFit === "contain" ? "object-contain" : "object-cover"}`} /> : <div className="flex h-full items-center justify-center text-xl">🍽</div>}
               </div>
@@ -911,29 +915,29 @@ function ProductsView(props: {
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="truncate text-base font-semibold">{item.name}</h3>
                 {item.isFavorite && <Star size={14} className="text-[var(--brand)]" fill="currentColor" />}
-                {item.isPromo && <span className="rounded-full bg-red-500/10 px-2 py-1 text-[9px] font-semibold uppercase text-red-400">Promo</span>}
+                {item.isPromo && <span className="rounded-full bg-danger-soft px-2 py-1 text-[12px] font-semibold text-danger">Promo</span>}
               </div>
-              <p className="mt-1 text-xs font-bold text-zinc-500">
+              <p className="mt-1 text-xs font-bold text-tx-sec">
                 {item.category?.name || "Sin categoria"} ·{" "}
-                {item.isPromo && item.promoPrice != null && <span className="mr-1 line-through">${Number(item.price).toFixed(2)}</span>}
-                <span className={item.isPromo && item.promoPrice != null ? "text-red-400" : ""}>
-                  ${Number(item.isPromo && item.promoPrice != null ? item.promoPrice : item.price).toFixed(2)}
+                {item.isPromo && item.promoPrice != null && <span className="mr-1 line-through">{money(Number(item.price))}</span>}
+                <span className={item.isPromo && item.promoPrice != null ? "text-danger" : ""}>
+                  {money(Number(item.isPromo && item.promoPrice != null ? item.promoPrice : item.price))}
                 </span>
               </p>
-              <p className="mt-1 text-[10px] font-bold uppercase tracking-[0.14em] text-zinc-700">ID {item.id.slice(-6).toUpperCase()}</p>
+              <p className="mt-1 text-[12px] font-bold text-tx-sec">ID {item.id.slice(-6).toUpperCase()}</p>
             </div>
             <div className="flex flex-wrap justify-end gap-2">
-              <button onClick={() => props.patchItem(item, { isAvailable: !item.isAvailable })} className={`inline-flex h-11 items-center gap-2 rounded-xl border px-3 text-[10px] font-semibold uppercase ${item.isAvailable ? "border-emerald-500/20 bg-emerald-500/10 text-emerald-400" : "border-red-500/20 bg-red-500/10 text-red-400"}`}>
+              <button onClick={() => props.patchItem(item, { isAvailable: !item.isAvailable })} className={`inline-flex h-11 items-center gap-2 rounded-xl border px-3 text-[12px] font-semibold ${item.isAvailable ? "border-success bg-success-soft text-success" : "border-danger bg-danger-soft text-danger"}`}>
                 {item.isAvailable ? <Check size={13} /> : <XCircle size={13} />}
                 {item.isAvailable ? "Activo" : "Agotado"}
               </button>
-              <button onClick={() => props.patchItem(item, { isFavorite: !item.isFavorite })} className={`flex h-11 w-11 items-center justify-center rounded-xl border ${item.isFavorite ? "border-[var(--brand)] bg-[var(--brand-soft)] text-[var(--brand)]" : "border-white/10 bg-white/5 text-zinc-600"}`}>
+              <button onClick={() => props.patchItem(item, { isFavorite: !item.isFavorite })} className={`flex h-11 w-11 items-center justify-center rounded-xl border ${item.isFavorite ? "border-[var(--brand)] bg-[var(--brand-soft)] text-[var(--brand)]" : "border-white/10 bg-white/5 text-tx-sec"}`}>
                 <Star size={17} fill={item.isFavorite ? "currentColor" : "none"} />
               </button>
-              <button onClick={() => props.openEditor(item)} className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-zinc-400">
+              <button onClick={() => props.openEditor(item)} className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-tx-sec">
                 <Settings2 size={17} />
               </button>
-              <button onClick={() => props.deleteItem(item)} className="flex h-11 w-11 items-center justify-center rounded-xl border border-red-500/20 bg-red-500/10 text-red-400">
+              <button onClick={() => props.deleteItem(item)} className="flex h-11 w-11 items-center justify-center rounded-xl border border-danger bg-danger-soft text-danger">
                 <Trash2 size={17} />
               </button>
             </div>
@@ -958,28 +962,28 @@ function CategoriesView(props: {
     <div className="grid gap-3">
       <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
         <input value={props.newCategoryName} onChange={(e) => props.setNewCategoryName(e.target.value)} placeholder="Nueva categoria" className="h-12 rounded-2xl border border-white/10 bg-[var(--bg)] px-4 text-sm font-bold outline-none" />
-        <button onClick={props.createCategory} className="h-12 rounded-2xl bg-iris-500 px-5 text-xs font-black uppercase text-iris-fg">Crear categoria</button>
+        <button onClick={props.createCategory} className="h-12 rounded-2xl bg-iris-500 px-5 text-xs font-black text-iris-fg">Crear categoria</button>
       </div>
       {props.categories.map((cat) => {
         const count = props.items.filter((item) => item.categoryId === cat.id).length;
         const hidden = cat.isActive === false;
         return (
-          <div key={cat.id} className={`flex flex-col gap-3 rounded-2xl border p-4 sm:flex-row sm:items-center ${hidden ? "border-amber-500/20 bg-amber-500/5 opacity-70" : "border-white/10 bg-[var(--bg)]"}`}>
+          <div key={cat.id} className={`flex flex-col gap-3 rounded-2xl border p-4 sm:flex-row sm:items-center ${hidden ? "border-warning bg-warning-soft opacity-70" : "border-white/10 bg-[var(--bg)]"}`}>
             <div className="flex-1">
               <h3 className="flex items-center gap-2 font-semibold">
                 {cat.name}
-                {hidden && <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-black uppercase text-amber-400">Oculta</span>}
+                {hidden && <span className="rounded-full bg-warning-soft px-2 py-0.5 text-[12px] font-black text-warning">Oculta</span>}
               </h3>
-              <p className="text-xs font-bold text-zinc-500">{count} producto(s)</p>
+              <p className="text-xs font-bold text-tx-sec">{count} producto(s)</p>
             </div>
             <button
               onClick={() => props.toggleCategoryActive(cat)}
-              className={`rounded-xl border px-4 py-2 text-xs font-semibold uppercase ${hidden ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400" : "border-white/10 text-zinc-400"}`}
+              className={`rounded-xl border px-4 py-2 text-xs font-semibold ${hidden ? "border-success bg-success-soft text-success" : "border-white/10 text-tx-sec"}`}
             >
               {hidden ? "Mostrar" : "Ocultar"}
             </button>
-            <button onClick={() => props.renameCategory(cat)} className="rounded-xl border border-white/10 px-4 py-2 text-xs font-semibold uppercase text-zinc-400">Editar</button>
-            <button onClick={() => props.deleteCategory(cat)} className="rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-2 text-xs font-semibold uppercase text-red-400">Eliminar</button>
+            <button onClick={() => props.renameCategory(cat)} className="rounded-xl border border-white/10 px-4 py-2 text-xs font-semibold text-tx-sec">Editar</button>
+            <button onClick={() => props.deleteCategory(cat)} className="rounded-xl border border-danger bg-danger-soft px-4 py-2 text-xs font-semibold text-danger">Eliminar</button>
           </div>
         );
       })}
@@ -1007,12 +1011,12 @@ function VariantsView(props: {
       <div className="space-y-3">
         <div className="grid gap-2">
           <input value={props.newTemplateName} onChange={(e) => props.setNewTemplateName(e.target.value)} placeholder="Nuevo grupo: tamanos, sabores..." className="h-12 rounded-2xl border border-white/10 bg-[var(--bg)] px-4 text-sm font-bold outline-none" />
-          <button onClick={props.createTemplate} className="h-12 rounded-2xl bg-iris-500 px-5 text-xs font-black uppercase text-iris-fg">Crear grupo</button>
+          <button onClick={props.createTemplate} className="h-12 rounded-2xl bg-iris-500 px-5 text-xs font-black text-iris-fg">Crear grupo</button>
         </div>
         {props.templates.map((tpl) => (
           <button key={tpl.id} onClick={() => props.setSelectedTemplateId(tpl.id)} className={`w-full rounded-2xl border p-4 text-left ${props.selectedTemplate?.id === tpl.id ? "border-iris-500 bg-iris-soft" : "border-white/10 bg-[var(--bg)]"}`}>
             <p className="font-semibold">{tpl.name}</p>
-            <p className="text-xs font-bold text-zinc-500">{tpl.options.length} opciones</p>
+            <p className="text-xs font-bold text-tx-sec">{tpl.options.length} opciones</p>
           </button>
         ))}
       </div>
@@ -1022,17 +1026,17 @@ function VariantsView(props: {
             <div className="mb-4 flex items-start justify-between gap-3">
               <div>
                 <h3 className="text-xl font-black">{props.selectedTemplate.name}</h3>
-                <p className="text-xs font-bold text-zinc-500">Opciones reutilizables</p>
+                <p className="text-xs font-bold text-tx-sec">Opciones reutilizables</p>
               </div>
               <div className="flex gap-2">
-                <button onClick={() => props.renameTemplate(props.selectedTemplate!)} className="rounded-xl border border-white/10 px-3 py-2 text-xs font-semibold uppercase text-zinc-400">Editar</button>
-                <button onClick={() => props.deleteTemplate(props.selectedTemplate!)} className="rounded-xl border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs font-semibold uppercase text-red-400">Eliminar</button>
+                <button onClick={() => props.renameTemplate(props.selectedTemplate!)} className="rounded-xl border border-white/10 px-3 py-2 text-xs font-semibold text-tx-sec">Editar</button>
+                <button onClick={() => props.deleteTemplate(props.selectedTemplate!)} className="rounded-xl border border-danger bg-danger-soft px-3 py-2 text-xs font-semibold text-danger">Eliminar</button>
               </div>
             </div>
             <div className="grid gap-2 sm:grid-cols-[1fr_100px_auto]">
               <input value={props.newOption.name} onChange={(e) => props.setNewOption({ ...props.newOption, name: e.target.value })} placeholder="Opcion" className="h-12 rounded-2xl border border-white/10 bg-white/5 px-4 text-sm font-bold outline-none" />
               <input value={props.newOption.price} onChange={(e) => props.setNewOption({ ...props.newOption, price: e.target.value })} type="number" placeholder="$0" className="h-12 rounded-2xl border border-white/10 bg-white/5 px-4 text-sm font-bold outline-none" />
-              <button onClick={props.addTemplateOption} className="h-12 rounded-2xl bg-iris-500 px-5 text-xs font-black uppercase text-iris-fg">Agregar</button>
+              <button onClick={props.addTemplateOption} className="h-12 rounded-2xl bg-iris-500 px-5 text-xs font-black text-iris-fg">Agregar</button>
             </div>
             <div className="mt-4 space-y-2">
               {props.selectedTemplate.options.map((opt) => (
@@ -1041,14 +1045,14 @@ function VariantsView(props: {
                     <p className="font-semibold">{opt.name}</p>
                     <p className="text-xs font-bold text-[var(--brand)]">{opt.price > 0 ? `+$${opt.price}` : "Gratis"}</p>
                   </div>
-                  <button onClick={() => props.editTemplateOption(opt)} className="rounded-xl border border-white/10 px-3 py-2 text-xs font-semibold uppercase text-zinc-400">Editar</button>
-                  <button onClick={() => props.deleteTemplateOption(opt)} className="rounded-xl border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs font-semibold uppercase text-red-400">Eliminar</button>
+                  <button onClick={() => props.editTemplateOption(opt)} className="rounded-xl border border-white/10 px-3 py-2 text-xs font-semibold text-tx-sec">Editar</button>
+                  <button onClick={() => props.deleteTemplateOption(opt)} className="rounded-xl border border-danger bg-danger-soft px-3 py-2 text-xs font-semibold text-danger">Eliminar</button>
                 </div>
               ))}
             </div>
           </>
         ) : (
-          <div className="py-16 text-center text-sm font-bold text-zinc-500">Crea o selecciona un grupo</div>
+          <div className="py-16 text-center text-sm font-bold text-tx-sec">Crea o selecciona un grupo</div>
         )}
       </div>
     </div>
@@ -1058,7 +1062,7 @@ function VariantsView(props: {
 function Field({ label, className = "", children }: { label: string; className?: string; children: React.ReactNode }) {
   return (
     <label className={`block ${className}`}>
-      <span className="mb-2 block text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-500">{label}</span>
+      <span className="mb-2 block text-[12px] font-semibold text-tx-sec">{label}</span>
       {children}
     </label>
   );
@@ -1067,7 +1071,7 @@ function Field({ label, className = "", children }: { label: string; className?:
 function Switch({ label, checked, onChange }: { label: string; checked: boolean; onChange: (value: boolean) => void }) {
   return (
     <button type="button" onClick={() => onChange(!checked)} className="flex h-14 items-center justify-between rounded-2xl border border-white/10 bg-white/5 px-4 text-left">
-      <span className="text-xs font-semibold uppercase tracking-[0.16em] text-zinc-300">{label}</span>
+      <span className="text-xs font-semibold text-zinc-300">{label}</span>
       <span className={`relative h-7 w-12 rounded-full ${checked ? "bg-iris-500" : "bg-white/10"}`}>
         <span className={`absolute top-1 h-5 w-5 rounded-full bg-white transition-transform ${checked ? "translate-x-6" : "translate-x-1"}`} />
       </span>
@@ -1079,7 +1083,7 @@ function PanelTitle({ title, desc }: { title: string; desc: string }) {
   return (
     <div className="mb-4">
       <h3 className="text-lg font-black">{title}</h3>
-      <p className="text-xs font-bold text-zinc-500">{desc}</p>
+      <p className="text-xs font-bold text-tx-sec">{desc}</p>
     </div>
   );
 }
@@ -1095,20 +1099,20 @@ function InlineAdder({ name, price, setValue, onAdd, disabled }: {
     <div className="mb-4 grid gap-2 sm:grid-cols-[1fr_110px_auto]">
       <input value={name} onChange={(e) => setValue({ name: e.target.value, price })} placeholder={disabled ? "Guarda primero" : "Nombre"} disabled={disabled} className="h-12 rounded-2xl border border-white/10 bg-[var(--bg)] px-4 text-sm font-bold outline-none disabled:opacity-40" />
       <input value={price} onChange={(e) => setValue({ name, price: e.target.value })} type="number" placeholder="$0" disabled={disabled} className="h-12 rounded-2xl border border-white/10 bg-[var(--bg)] px-4 text-sm font-bold outline-none disabled:opacity-40" />
-      <button type="button" onClick={onAdd} disabled={disabled || !name.trim()} className="h-12 rounded-2xl bg-iris-500 px-5 text-xs font-black uppercase text-iris-fg disabled:opacity-40">Agregar</button>
+      <button type="button" onClick={onAdd} disabled={disabled || !name.trim()} className="h-12 rounded-2xl bg-iris-500 px-5 text-xs font-black text-iris-fg disabled:opacity-40">Agregar</button>
     </div>
   );
 }
 
 function ItemOptionList({ options, onDelete }: { options: Array<{ id: string; name: string; price: number }>; onDelete: (id: string) => void }) {
-  if (options.length === 0) return <p className="rounded-2xl border border-dashed border-white/10 py-8 text-center text-xs font-semibold uppercase tracking-[0.16em] text-zinc-600">Sin opciones</p>;
+  if (options.length === 0) return <p className="rounded-2xl border border-dashed border-white/10 py-8 text-center text-xs font-semibold text-tx-sec">Sin opciones</p>;
   return (
     <div className="space-y-2">
       {options.map((option) => (
         <div key={option.id} className="flex items-center gap-3 rounded-2xl bg-[var(--bg)] p-3">
           <span className="flex-1 text-sm font-semibold">{option.name}</span>
-          <span className="font-mono text-xs font-semibold text-[var(--brand)]">{option.price > 0 ? `+$${Number(option.price).toFixed(2)}` : "Gratis"}</span>
-          <button type="button" onClick={() => onDelete(option.id)} className="flex h-9 w-9 items-center justify-center rounded-xl text-red-400"><Trash2 size={15} /></button>
+          <span className="font-mono text-xs font-semibold text-[var(--brand)]">{option.price > 0 ? `+${money(Number(option.price))}` : "Gratis"}</span>
+          <button type="button" onClick={() => onDelete(option.id)} className="flex h-9 w-9 items-center justify-center rounded-xl text-danger"><Trash2 size={15} /></button>
         </div>
       ))}
     </div>

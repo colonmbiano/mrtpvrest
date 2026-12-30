@@ -1,4 +1,5 @@
 "use client";
+import { money } from "@/lib/format";
 import React, { useMemo, useState } from "react";
 import {
   X,
@@ -78,7 +79,7 @@ const TYPE_LABEL: Record<string, string> = {
 const TYPE_TONE: Record<string, string> = {
   DINE_IN: "bg-[var(--brand-soft)] text-[var(--brand)] border-[var(--brand)]",
   TAKEOUT: "bg-white/8 text-white/70 border-white/15",
-  DELIVERY: "bg-sky-400/15 text-sky-300 border-sky-400/25",
+  DELIVERY: "bg-info-soft text-info border-info",
 };
 
 const STATUS_LABEL: Record<string, string> = {
@@ -98,8 +99,6 @@ function timeAgo(iso: string): string {
   return `${h}h`;
 }
 
-const money = (n: number) =>
-  `$${Number(n ?? 0).toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 export default function WebOrdersPanel({
   isOpen,
@@ -146,7 +145,6 @@ export default function WebOrdersPanel({
   return (
     <div
       className="fixed inset-0 z-[130] flex justify-end"
-      style={{ fontFamily: "'Outfit', system-ui, sans-serif" }}
     >
       {/* OVERLAY */}
       <div
@@ -156,37 +154,13 @@ export default function WebOrdersPanel({
 
       {/* PANEL */}
       <aside className="relative w-full max-w-[560px] h-full shadow-2xl flex flex-col animate-in slide-in-from-right duration-300 ease-out overflow-hidden bg-[var(--bg)] text-white border-l border-white/10">
-        {/* Glows */}
-        <div
-          className="absolute pointer-events-none"
-          style={{
-            width: 700,
-            height: 700,
-            top: -150,
-            right: -250,
-            background:
-              "radial-gradient(circle, rgba(94,106,210,0.18) 0%, transparent 70%)",
-          }}
-        />
-        <div
-          className="absolute pointer-events-none"
-          style={{
-            width: 700,
-            height: 700,
-            bottom: -150,
-            left: -250,
-            background:
-              "radial-gradient(circle, rgba(136,214,108,0.10) 0%, transparent 70%)",
-          }}
-        />
-
         {/* HEADER */}
         <div className="relative z-10 p-5 border-b border-white/5 flex items-center gap-4 shrink-0 bg-white/5 backdrop-blur-md">
-          <div className="w-12 h-12 rounded-2xl flex items-center justify-center bg-[#5e6ad2]/15 text-[#8b97f0] border border-[#5e6ad2]/30 shrink-0">
+          <div className="w-12 h-12 rounded-2xl flex items-center justify-center bg-surf-3 text-tx-pri shrink-0">
             <Globe size={22} />
           </div>
           <div className="flex-1 flex flex-col min-w-0">
-            <span className="text-[10px] font-semibold tracking-[0.25em] text-white/40 uppercase">
+            <span className="text-[12px] font-semibold text-tx-sec">
               Pedidos web
             </span>
             <span className="text-[16px] font-semibold text-white truncate leading-none">
@@ -205,13 +179,13 @@ export default function WebOrdersPanel({
         </div>
 
         {overdue && (
-          <div role="alert" className="relative z-10 bg-red-600 p-4 font-bold text-white">
+          <div role="alert" className="relative z-10 border-b border-danger bg-danger-soft p-4 font-semibold text-tx-pri">
             Hay pedidos del Mercadito esperando más de 5 minutos. Acéptalos o recházalos.
           </div>
         )}
         {needsSound && (
           <button type="button" onClick={activateSound}
-            className="relative z-10 min-h-12 bg-amber-400 p-3 font-bold text-black">
+            className="relative z-10 min-h-12 border-b border-bd-strong bg-surf-3 p-3 text-[15px] font-semibold text-tx-pri">
             Activar sonido
           </button>
         )}
@@ -221,13 +195,13 @@ export default function WebOrdersPanel({
           {orders.length === 0 && (
             <div className="flex flex-col items-center justify-center text-center py-20 gap-4">
               <div className="w-16 h-16 rounded-2xl flex items-center justify-center bg-white/5 border border-white/10">
-                <Globe size={28} className="text-white/30" />
+                <Globe size={28} className="text-tx-sec" />
               </div>
               <div>
                 <p className="text-sm font-bold text-white/70">
                   Sin pedidos web
                 </p>
-                <p className="text-[11px] mt-1 text-white/40">
+                <p className="text-[12px] mt-1 text-tx-sec">
                   Los pedidos de la tienda en línea, WhatsApp y el marketplace aparecerán aquí.
                 </p>
               </div>
@@ -235,7 +209,7 @@ export default function WebOrdersPanel({
           )}
 
           {pending.length > 0 && (
-            <Section title="Nuevos · requieren aceptar" accent="#5e6ad2">
+            <Section title="Nuevos · requieren aceptar" accent="var(--brand)">
               {pending.map((o) => (
                 <WebOrderCard
                   key={o.id}
@@ -253,7 +227,7 @@ export default function WebOrdersPanel({
           )}
 
           {inProgress.length > 0 && (
-            <Section title="En curso" accent="#88D66C">
+            <Section title="En curso" accent="var(--success)">
               {inProgress.map((o) => (
                 <WebOrderCard
                   key={o.id}
@@ -272,17 +246,17 @@ export default function WebOrdersPanel({
       </aside>
       {overrideOrder && <div className="fixed inset-0 z-[140] flex items-center justify-center bg-black/70 p-4">
         <section role="dialog" aria-modal="true" aria-labelledby="delivery-override-title"
-          className="w-full max-w-md rounded-2xl bg-[#17212b] p-5 text-white">
+          className="w-full max-w-md rounded-2xl border border-bd-strong bg-surf-1 p-5 text-tx-pri">
           <h2 id="delivery-override-title" className="font-bold">Entrega sin código · {overrideOrder.orderNumber}</h2>
           <label className="mt-4 block text-sm">Motivo de la entrega sin código
             <textarea required minLength={5} maxLength={200} value={reason} onChange={event => setReason(event.target.value)}
-              className="mt-2 min-h-24 w-full rounded-xl bg-black/25 p-3" />
+              className="mt-2 min-h-24 w-full rounded-xl border border-bd-strong bg-surf-2 p-3" />
           </label>
-          {deliveryError && <p role="alert" className="mt-2 text-red-300">{deliveryError}</p>}
+          {deliveryError && <p role="alert" className="mt-2 text-danger">{deliveryError}</p>}
           <div className="mt-4 flex gap-3">
             <button type="button" disabled={delivering} onClick={() => setOverrideOrder(null)} className="min-h-12 flex-1 rounded-xl border border-white/20">Volver</button>
             <button type="button" disabled={delivering || reason.trim().length < 5}
-              onClick={deliverWithoutPin} className="min-h-12 flex-1 rounded-xl bg-amber-400 font-bold text-black disabled:opacity-50">
+              onClick={deliverWithoutPin} className="min-h-12 flex-1 rounded-xl bg-[var(--brand)] font-bold text-[var(--brand-fg)] disabled:opacity-50">
               {delivering ? "Confirmando…" : "Confirmar entrega"}
             </button>
           </div>
@@ -310,7 +284,7 @@ function Section({
           className="w-1.5 h-1.5 rounded-full"
           style={{ background: accent }}
         />
-        <span className="text-[10px] font-semibold tracking-[0.14em] text-white/40 uppercase">
+        <span className="text-[12px] font-semibold text-tx-sec">
           {title}
         </span>
       </div>
@@ -370,10 +344,10 @@ function WebOrderCard({
     <div
       className={`rounded-2xl border p-4 transition-all ${
         awaitingTable
-          ? "bg-amber-400/8 border-amber-400/40"
+          ? "bg-warning-soft border-warning"
           : isPending
-            ? "bg-[#5e6ad2]/8 border-[#5e6ad2]/30"
-            : "bg-white/[0.03] border-white/8"
+            ? "bg-surf-1 border-bd-strong"
+            : "bg-surf-1 border-bd"
       }`}
     >
       {/* Encabezado: cliente + total */}
@@ -384,46 +358,46 @@ function WebOrderCard({
           </p>
           <div className="flex flex-wrap items-center gap-2 mt-1">
             {fromMarketplace && (
-              <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md border inline-flex items-center gap-1 bg-amber-400/15 text-amber-300 border-amber-400/35">
+              <span className="text-[12px] font-bold px-2 py-0.5 rounded-md border inline-flex items-center gap-1 bg-warning-soft text-warning border-warning">
                 <Store size={11} /> Marketplace
               </span>
             )}
             <span
-              className={`text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-md border ${typeTone}`}
+              className={`text-[12px] font-semibold px-2 py-0.5 rounded-md border ${typeTone}`}
             >
               {typeLabel}
             </span>
             <span
-              className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md border inline-flex items-center gap-1 ${
+              className={`text-[12px] font-bold px-2 py-0.5 rounded-md border inline-flex items-center gap-1 ${
                 paid
-                  ? "bg-[#88D66C]/15 text-[#88D66C] border-[#88D66C]/35"
-                  : "bg-amber-400/15 text-amber-300 border-amber-400/40"
+                  ? "bg-success-soft text-success border-success"
+                  : "bg-warning-soft text-warning border-warning"
               }`}
             >
               {paid ? <CreditCard size={11} /> : <Wallet size={11} />}
               {paidLabel}
             </span>
             {awaitingTable && (
-              <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md border inline-flex items-center gap-1 bg-amber-400/15 text-amber-300 border-amber-400/40">
+              <span className="text-[12px] font-bold px-2 py-0.5 rounded-md border inline-flex items-center gap-1 bg-warning-soft text-warning border-warning">
                 <AlertTriangle size={11} /> Confirma la mesa
               </span>
             )}
-            <span className="text-[11px] font-bold text-white/40">
+            <span className="text-[12px] font-bold text-tx-sec">
               {order.orderNumber}
             </span>
           </div>
         </div>
         {!hideMoney && (
-          <span className="text-[16px] font-black text-[#88D66C] shrink-0 tabular-nums">
+          <span className="text-[17px] font-bold text-tx-pri shrink-0 tabular-nums">
             {money(order.total)}
           </span>
         )}
       </div>
 
       {/* Meta: items · tiempo · dirección · teléfono */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-2.5 text-[11px] text-white/45 font-semibold">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-2.5 text-[12px] text-tx-sec font-semibold">
         <span className="flex items-center gap-1">
-          <ShoppingBag size={12} /> {order.itemsCount} item
+          <ShoppingBag size={12} /> {order.itemsCount} producto
           {order.itemsCount === 1 ? "" : "s"}
         </span>
         <span className="flex items-center gap-1">
@@ -438,17 +412,17 @@ function WebOrderCard({
         )}
       </div>
       {order.address && (
-        <p className="flex items-center gap-1 mt-1.5 text-[11px] text-white/45 font-semibold truncate">
+        <p className="flex items-center gap-1 mt-1.5 text-[12px] text-tx-sec font-semibold truncate">
           <MapPin size={12} className="shrink-0" /> {order.address}
         </p>
       )}
       {order.customerPhone && (
-        <p className="flex items-center gap-1 mt-1 text-[11px] text-white/45 font-semibold">
+        <p className="flex items-center gap-1 mt-1 text-[12px] text-tx-sec font-semibold">
           <Phone size={12} className="shrink-0" /> {order.customerPhone}
         </p>
       )}
       {awaitingTable && (
-        <p className="mt-2 text-[11px] font-semibold text-amber-200/90 leading-snug">
+        <p className="mt-2 text-[12px] font-semibold text-warning leading-snug">
           Pedido por QR. Revisa que haya clientes en la mesa antes de aceptar; al
           aceptarlo entra a cocina.
         </p>
@@ -463,14 +437,14 @@ function WebOrderCard({
           <Eye size={16} /> Ver detalle
         </button>
         {onDeliver && <button type="button" onClick={onDeliver}
-          className="min-h-11 rounded-xl border border-amber-400/40 px-3 text-sm font-bold text-amber-200">
+          className="min-h-11 rounded-xl border border-warning px-3 text-sm font-bold text-warning">
           Entregar sin código
         </button>}
         {isPending && (fromMarketplace || awaitingTable) && onReject && (
           <button
             onClick={onReject}
             disabled={busy}
-            className="h-11 px-4 rounded-xl bg-rose-500/10 border border-rose-400/30 text-rose-300 flex items-center justify-center gap-2 text-[13px] font-bold active:scale-95 transition-all disabled:opacity-60"
+            className="h-11 px-4 rounded-xl bg-danger-soft border border-danger text-danger flex items-center justify-center gap-2 text-[13px] font-bold active:scale-95 transition-all disabled:opacity-60"
           >
             {rejecting ? (
               <Loader2 size={16} className="animate-spin" />
@@ -484,7 +458,7 @@ function WebOrderCard({
           <button
             onClick={onAccept}
             disabled={busy}
-            className="flex-1 h-11 rounded-xl bg-[#88D66C] text-[#0C0C0E] flex items-center justify-center gap-2 text-[13px] font-black active:scale-95 transition-all disabled:opacity-60"
+            className="flex-1 h-11 rounded-xl bg-[var(--brand)] text-[var(--brand-fg)] flex items-center justify-center gap-2 text-[13px] font-black active:scale-95 transition-all disabled:opacity-60"
           >
             {accepting ? (
               <Loader2 size={16} className="animate-spin" />

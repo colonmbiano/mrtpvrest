@@ -11,6 +11,7 @@
  * migrarlas a grupos con un click para que los grupos sean la única fuente.
  */
 
+import { confirmDialog } from "@/lib/dialogs";
 import React, { useEffect, useState } from "react";
 import { toast } from "sonner";
 import api from "@/lib/api";
@@ -130,7 +131,7 @@ export default function RoutingTab() {
   };
 
   const handleDelete = async (g: PrinterGroup) => {
-    if (!confirm(`¿Eliminar grupo "${g.name}"?`)) return;
+    if (!(await confirmDialog({ title: `¿Eliminar el grupo ${g.name}?`, confirmLabel: "Eliminar", danger: true }))) return;
     setBusyId(g.id);
     try {
       await api.delete(`/api/printer-groups/${g.id}`, { timeout: 15000 });
@@ -146,7 +147,7 @@ export default function RoutingTab() {
   };
 
   const migrateLegacy = async () => {
-    if (!confirm(`Convertir las categorías legacy de ${legacyCount} impresora(s) en grupos? Es seguro e idempotente.`)) return;
+    if (!(await confirmDialog({ title: "¿Convertir la configuración anterior en grupos?", message: `Se aplica a ${legacyCount} ${legacyCount === 1 ? "impresora" : "impresoras"}. No cambia qué imprime cada una.`, confirmLabel: "Convertir" }))) return;
     const tid = toast.loading("Migrando ruteo legacy…");
     try {
       const { data } = await api.post<{ migrated: number }>("/api/printer-groups/migrate-legacy", {}, { timeout: 30000 });
@@ -184,9 +185,9 @@ export default function RoutingTab() {
         <div className="flex items-center justify-between gap-4 bg-iris-soft border border-iris-glow rounded-2xl p-5">
           <div>
             <p className="text-sm font-semibold text-iris-500">{legacyCount} impresora(s) con ruteo legacy</p>
-            <p className="text-xs text-zinc-400 font-medium mt-1">Migra las categorías por-impresora a grupos para tener una sola fuente de ruteo.</p>
+            <p className="text-xs text-tx-sec font-medium mt-1">Migra las categorías por-impresora a grupos para tener una sola fuente de ruteo.</p>
           </div>
-          <button onClick={migrateLegacy} className="flex items-center gap-2 bg-iris-500 text-iris-fg px-5 py-3 rounded-2xl font-black uppercase tracking-widest text-xs active:scale-95 shrink-0">
+          <button onClick={migrateLegacy} className="flex items-center gap-2 bg-iris-500 text-iris-fg px-5 py-3 rounded-2xl font-black text-xs active:scale-95 shrink-0">
             <ArrowRightLeft size={16} /> Migrar
           </button>
         </div>
@@ -196,9 +197,9 @@ export default function RoutingTab() {
         <div className="flex justify-between items-center mb-5">
           <div>
             <h2 className="text-xl font-black text-white tracking-tight">Grupos de impresión</h2>
-            <p className="text-sm text-zinc-400 font-medium">Cada grupo: impresoras + categorías que enrutan a ellas.</p>
+            <p className="text-sm text-tx-sec font-medium">Cada grupo: impresoras + categorías que enrutan a ellas.</p>
           </div>
-          <button onClick={openNew} className="flex items-center gap-2 bg-iris-500 text-iris-fg px-6 py-3 rounded-2xl font-black uppercase tracking-widest text-xs hover:scale-105 active:scale-95 shadow-lg">
+          <button onClick={openNew} className="flex items-center gap-2 bg-iris-500 text-iris-fg px-6 py-3 rounded-2xl font-black text-xs hover:scale-105 active:scale-95 shadow-lg">
             <Plus size={18} /> Nuevo grupo
           </button>
         </div>
@@ -207,9 +208,9 @@ export default function RoutingTab() {
           <div className="flex justify-center py-16"><div className="w-10 h-10 border-4 rounded-full animate-spin" style={{ borderColor: "var(--brand-soft)", borderTopColor: "var(--brand)" }} /></div>
         ) : groups.length === 0 ? (
           <div className="bg-[var(--surface-1)] rounded-[2rem] p-12 border border-white/5 text-center">
-            <Layers size={36} className="mx-auto text-zinc-700 mb-4" />
+            <Layers size={36} className="mx-auto text-tx-sec mb-4" />
             <h3 className="text-lg font-black text-white mb-2">Sin grupos configurados</h3>
-            <p className="text-zinc-500 max-w-sm mx-auto text-sm font-medium">Crea impresoras y categorías primero, luego agrúpalas aquí.</p>
+            <p className="text-tx-sec max-w-sm mx-auto text-sm font-medium">Crea impresoras y categorías primero, luego agrúpalas aquí.</p>
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -219,24 +220,24 @@ export default function RoutingTab() {
                   <div className="w-14 h-14 rounded-2xl bg-iris-soft text-iris-500 border border-iris-glow flex items-center justify-center"><Layers size={24} /></div>
                   <div className="flex gap-2">
                     <button onClick={() => openEdit(g)} className="w-10 h-10 rounded-xl bg-white/5 hover:bg-white/10 text-zinc-300 active:scale-95 flex items-center justify-center"><Edit3 size={14} /></button>
-                    <button onClick={() => handleDelete(g)} disabled={busyId === g.id} className="w-10 h-10 rounded-xl bg-red-500/10 hover:bg-red-500/20 text-red-400 active:scale-95 flex items-center justify-center disabled:opacity-40"><Trash2 size={14} /></button>
+                    <button onClick={() => handleDelete(g)} disabled={busyId === g.id} className="w-10 h-10 rounded-xl bg-danger-soft hover:bg-danger-soft text-danger active:scale-95 flex items-center justify-center disabled:opacity-40"><Trash2 size={14} /></button>
                   </div>
                 </div>
                 <h3 className="text-xl font-black text-white tracking-tight mb-4">{formatDisplayName(g.name)}</h3>
                 <div className="space-y-3">
                   <div>
-                    <p className="text-[9px] font-semibold uppercase tracking-widest text-zinc-500 mb-1.5 flex items-center gap-1.5"><PrinterIcon size={10} /> Impresoras ({g.members.length})</p>
+                    <p className="text-[12px] font-semibold text-tx-sec mb-1.5 flex items-center gap-1.5"><PrinterIcon size={10} /> Impresoras ({g.members.length})</p>
                     <div className="flex flex-wrap gap-1.5">
-                      {g.members.length === 0 ? <span className="text-[10px] text-zinc-600 italic">Sin impresoras</span> :
+                      {g.members.length === 0 ? <span className="text-[12px] text-tx-sec italic">Sin impresoras</span> :
                         g.members.map((m) => {
                           const meta = printers.find((p) => p.id === m.printerId);
                           const inactive = meta?.isActive === false;
                           return (
                             <span
                               key={m.printerId}
-                              className={`text-[10px] font-bold rounded-lg px-2 py-1 border ${
+                              className={`text-[12px] font-bold rounded-lg px-2 py-1 border ${
                                 inactive
-                                  ? "text-amber-300 bg-amber-500/15 border-amber-500/40"
+                                  ? "text-warning bg-warning-soft border-warning"
                                   : "text-zinc-300 bg-white/5 border-white/10"
                               }`}
                             >
@@ -246,16 +247,16 @@ export default function RoutingTab() {
                         })}
                     </div>
                     {g.members.length > 0 && g.members.every((m) => printers.find((p) => p.id === m.printerId)?.isActive === false) && (
-                      <p className="mt-1.5 text-[10px] font-semibold text-amber-300">
+                      <p className="mt-1.5 text-[12px] font-semibold text-warning">
                         Todas las impresoras de este grupo están inactivas · actívalas en Dispositivos.
                       </p>
                     )}
                   </div>
                   <div>
-                    <p className="text-[9px] font-semibold uppercase tracking-widest text-zinc-500 mb-1.5 flex items-center gap-1.5"><Tag size={10} /> Categorías ({g.categories.length})</p>
+                    <p className="text-[12px] font-semibold text-tx-sec mb-1.5 flex items-center gap-1.5"><Tag size={10} /> Categorías ({g.categories.length})</p>
                     <div className="flex flex-wrap gap-1.5">
-                      {g.categories.length === 0 ? <span className="text-[10px] text-zinc-600 italic">Sin categorías</span> :
-                        g.categories.map((c) => <span key={c.categoryId} className="text-[10px] font-bold text-iris-500 bg-iris-soft border border-iris-glow rounded-lg px-2 py-1">{c.category?.name ?? "?"}</span>)}
+                      {g.categories.length === 0 ? <span className="text-[12px] text-tx-sec italic">Sin categorías</span> :
+                        g.categories.map((c) => <span key={c.categoryId} className="text-[12px] font-bold text-iris-500 bg-iris-soft border border-iris-glow rounded-lg px-2 py-1">{c.category?.name ?? "?"}</span>)}
                     </div>
                   </div>
                 </div>
@@ -268,7 +269,7 @@ export default function RoutingTab() {
       {/* Override por producto */}
       <div className="border-t border-white/5 pt-8">
         <h2 className="text-xl font-black text-white tracking-tight mb-1">Override por producto</h2>
-        <p className="text-sm text-zinc-400 font-medium mb-5">Opcional: enruta un producto a grupos distintos a los de su categoría.</p>
+        <p className="text-sm text-tx-sec font-medium mb-5">Opcional: enruta un producto a grupos distintos a los de su categoría.</p>
         <select value={overrideCat} onChange={(e) => loadItems(e.target.value)}
           className="w-full max-w-sm h-14 bg-[var(--surface-1)] border border-white/5 rounded-2xl px-5 text-white font-bold focus:outline-none focus:border-[var(--brand)] appearance-none mb-5">
           <option value="">Elige una categoría…</option>
@@ -278,7 +279,7 @@ export default function RoutingTab() {
         {itemsLoading ? (
           <div className="flex justify-center py-10"><div className="w-8 h-8 border-4 rounded-full animate-spin" style={{ borderColor: "var(--brand-soft)", borderTopColor: "var(--brand)" }} /></div>
         ) : overrideCat && items.length === 0 ? (
-          <p className="text-zinc-600 text-sm italic">Sin productos en esta categoría.</p>
+          <p className="text-tx-sec text-sm italic">Sin productos en esta categoría.</p>
         ) : (
           <div className="space-y-3">
             {items.map((item) => {
@@ -287,17 +288,17 @@ export default function RoutingTab() {
                 <div key={item.id} className="bg-[var(--surface-1)] border border-white/5 rounded-2xl p-4">
                   <div className="flex items-center justify-between gap-3 mb-3">
                     <span className="text-sm font-semibold text-white truncate">{formatDisplayName(item.name)}</span>
-                    {savingItem === item.id && <span className="text-[10px] text-iris-500 font-bold">Guardando…</span>}
+                    {savingItem === item.id && <span className="text-[12px] text-iris-500 font-bold">Guardando…</span>}
                   </div>
                   {groups.length === 0 ? (
-                    <p className="text-[11px] text-zinc-600 italic">Crea grupos arriba para poder asignar.</p>
+                    <p className="text-[12px] text-tx-sec italic">Crea grupos arriba para poder asignar.</p>
                   ) : (
                     <div className="flex flex-wrap gap-2">
                       {groups.map((g) => {
                         const active = itemGroupIds.has(g.id);
                         return (
                           <button key={g.id} type="button" disabled={savingItem === item.id} onClick={() => toggleItemGroup(item, g.id)}
-                            className="text-[11px] font-semibold rounded-lg px-3 py-1.5 border transition-all active:scale-95 disabled:opacity-50"
+                            className="text-[12px] font-semibold rounded-lg px-3 py-1.5 border transition-all active:scale-95 disabled:opacity-50"
                             style={{ background: active ? "var(--brand-soft)" : "var(--bg)", borderColor: active ? "var(--brand)" : "rgba(255,255,255,0.08)", color: active ? "var(--brand)" : "#a1a1aa" }}>
                             {g.name}
                           </button>
@@ -318,20 +319,20 @@ export default function RoutingTab() {
             <div className="p-6 border-b border-white/10 flex justify-between items-start">
               <div>
                 <h2 className="text-xl font-black text-white tracking-tight mb-1">{editingId ? "Editar grupo" : "Nuevo grupo"}</h2>
-                <p className="text-[10px] text-zinc-500 font-bold uppercase tracking-widest">Enrutamiento de impresoras</p>
+                <p className="text-[12px] text-tx-sec font-bold">Enrutamiento de impresoras</p>
               </div>
-              <button type="button" onClick={() => setIsFormOpen(false)} disabled={saving} className="text-zinc-500 hover:text-white text-2xl leading-none disabled:opacity-40" aria-label="Cerrar">×</button>
+              <button type="button" onClick={() => setIsFormOpen(false)} disabled={saving} className="text-tx-sec hover:text-white text-2xl leading-none disabled:opacity-40" aria-label="Cerrar">×</button>
             </div>
             <div className="flex-1 overflow-y-auto p-6 space-y-6 scrollbar-hide">
               <div className="space-y-1.5">
-                <label className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider ml-1">Nombre del grupo</label>
+                <label className="text-[12px] font-semibold text-tx-sec ml-1">Nombre del grupo</label>
                 <input required autoFocus value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })}
                   placeholder="Ej. Cocina caliente, Barra, Postre"
                   className="w-full h-14 bg-[var(--surface-1)] border border-white/5 rounded-2xl px-5 text-white font-bold focus:outline-none focus:border-[var(--brand)]" />
               </div>
               <div>
-                <p className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider mb-3 flex items-center gap-2"><PrinterIcon size={12} /> Impresoras ({form.printerIds.length})</p>
-                {printers.length === 0 ? <p className="text-zinc-600 text-sm italic">Crea impresoras en el tab Dispositivos.</p> : (
+                <p className="text-[12px] font-semibold text-tx-sec mb-3 flex items-center gap-2"><PrinterIcon size={12} /> Impresoras ({form.printerIds.length})</p>
+                {printers.length === 0 ? <p className="text-tx-sec text-sm italic">Crea impresoras en el tab Dispositivos.</p> : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {printers.map((p) => {
                       const active = form.printerIds.includes(p.id);
@@ -349,9 +350,9 @@ export default function RoutingTab() {
                           <div className="flex flex-col flex-1 min-w-0">
                             <span className="text-sm font-semibold text-white truncate flex items-center gap-1.5">
                               <span className="truncate">{formatDisplayName(p.name)}</span>
-                              {inactive && <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 shrink-0">Inactiva</span>}
+                              {inactive && <span className="text-[12px] font-bold px-1.5 py-0.5 rounded bg-warning-soft text-warning shrink-0">Inactiva</span>}
                             </span>
-                            <span className="text-[10px] text-zinc-500 truncate">{p.type} · {connLabel}</span>
+                            <span className="text-[12px] text-tx-sec truncate">{p.type} · {connLabel}</span>
                           </div>
                         </button>
                       );
@@ -360,8 +361,8 @@ export default function RoutingTab() {
                 )}
               </div>
               <div>
-                <p className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider mb-3 flex items-center gap-2"><Tag size={12} /> Categorías ({form.categoryIds.length})</p>
-                {categories.length === 0 ? <p className="text-zinc-600 text-sm italic">Crea categorías en /admin/menu.</p> : (
+                <p className="text-[12px] font-semibold text-tx-sec mb-3 flex items-center gap-2"><Tag size={12} /> Categorías ({form.categoryIds.length})</p>
+                {categories.length === 0 ? <p className="text-tx-sec text-sm italic">Crea categorías en /admin/menu.</p> : (
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                     {categories.map((c) => {
                       const active = form.categoryIds.includes(c.id);
@@ -379,8 +380,8 @@ export default function RoutingTab() {
               </div>
             </div>
             <div className="p-6 border-t border-white/10 flex gap-3 bg-[var(--bg)]">
-              <button type="button" onClick={() => setIsFormOpen(false)} disabled={saving} className="flex-1 h-12 rounded-2xl bg-zinc-900 text-zinc-400 font-bold uppercase text-xs tracking-widest hover:text-white disabled:opacity-40">Cancelar</button>
-              <button type="submit" disabled={saving} className="flex-[2] h-12 rounded-2xl bg-iris-500 text-iris-fg font-black uppercase tracking-widest text-xs active:scale-95 disabled:opacity-60">
+              <button type="button" onClick={() => setIsFormOpen(false)} disabled={saving} className="flex-1 h-12 rounded-2xl bg-zinc-900 text-tx-sec font-bold text-xs hover:text-white disabled:opacity-40">Cancelar</button>
+              <button type="submit" disabled={saving} className="flex-[2] h-12 rounded-2xl bg-iris-500 text-iris-fg font-black text-xs active:scale-95 disabled:opacity-60">
                 {saving ? "Guardando…" : editingId ? "Guardar cambios" : "Crear grupo"}
               </button>
             </div>

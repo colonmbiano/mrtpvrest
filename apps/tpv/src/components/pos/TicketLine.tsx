@@ -1,6 +1,7 @@
 "use client";
 import React, { useState, useRef } from "react";
 import { X, Plus, Minus, MessageSquare, Check, Pencil, Trash2 } from "lucide-react";
+import { money } from "@/lib/format";
 
 interface TicketLineProps {
   id?: string;
@@ -26,7 +27,6 @@ interface TicketLineProps {
   // Reabre el configurador (variantes/modificadores/complementos) para
   // editar este item. Solo se pasa cuando el producto tiene opciones.
   onEdit?: () => void;
-  currency?: string;
   // Solo lectura (pedido del marketplace): sin stepper de cantidad; se muestra la cantidad fija.
   readOnly?: boolean;
 }
@@ -46,7 +46,6 @@ const TicketLine: React.FC<TicketLineProps> = ({
   onRemoveModifier,
   onUpdateNotes,
   onEdit,
-  currency = "$",
   readOnly = false,
 }) => {
   const inc = () => (onIncrease ? onIncrease() : onUpdateQty?.(quantity + 1));
@@ -134,10 +133,10 @@ const TicketLine: React.FC<TicketLineProps> = ({
   };
 
   return (
-    <div className="relative overflow-hidden border-b border-white/5 last:border-0">
+    <div className="relative overflow-hidden border-b border-bd last:border-0">
       {/* Acciones reveladas al deslizar a la izquierda. */}
       {revealWidth > 0 && (
-        <div className="absolute inset-y-0 right-0 flex" aria-hidden={dragX === 0}>
+        <div className={`absolute inset-y-0 right-0 flex ${dragX === 0 ? "invisible" : ""}`}>
           {hasEdit && (
             <button
               type="button"
@@ -147,7 +146,7 @@ const TicketLine: React.FC<TicketLineProps> = ({
               aria-label="Editar producto"
             >
               <Pencil size={16} strokeWidth={2.5} />
-              <span className="text-[9px] font-bold uppercase tracking-wider">Editar</span>
+              <span className="text-[13px] font-semibold">Editar</span>
             </button>
           )}
           {hasDelete && (
@@ -155,11 +154,11 @@ const TicketLine: React.FC<TicketLineProps> = ({
               type="button"
               onClick={() => { onRemove?.(); closeSwipe(); }}
               style={{ width: ACTION_W }}
-              className="flex flex-col items-center justify-center gap-0.5 bg-red-600 text-white active:opacity-80"
+              className="flex flex-col items-center justify-center gap-0.5 bg-danger-soft text-tx-pri active:opacity-80"
               aria-label="Eliminar producto"
             >
               <Trash2 size={16} strokeWidth={2.5} />
-              <span className="text-[9px] font-bold uppercase tracking-wider">Borrar</span>
+              <span className="text-[13px] font-semibold">Borrar</span>
             </button>
           )}
         </div>
@@ -175,118 +174,48 @@ const TicketLine: React.FC<TicketLineProps> = ({
           // movimiento horizontal nos lo cede a nosotros (sin jank ni scroll-x).
           touchAction: "pan-y",
         }}
-        className="group relative flex items-center gap-3 bg-[var(--bg)] py-2.5"
+        className="relative flex flex-col gap-1.5 bg-surf-0 py-2.5"
       >
-      {/* Línea por peso: badge de kg (sin stepper). Por unidad: stepper. */}
-      {isWeight ? (
-        <div className="flex w-12 flex-col items-center self-center rounded-lg border border-white/5 bg-[var(--surface-1)] px-1 py-1.5 shrink-0">
-          <span className="text-[13px] font-semibold text-white mono tnum leading-none">
-            {(weightKg as number).toFixed(3).replace(/\.?0+$/, "")}
-          </span>
-          <span className="mt-0.5 text-[8px] font-bold uppercase tracking-widest text-zinc-500">
-            kg
-          </span>
-        </div>
-      ) : readOnly ? (
-        <div className="flex w-9 self-center items-center justify-center rounded-lg border border-white/5 bg-[var(--surface-1)] py-2 shrink-0">
-          <span className="text-[13px] font-semibold text-white mono tnum leading-none">{quantity}</span>
-        </div>
-      ) : (
-        /* STEPPER VERTICAL - TOUCH OPTIMIZED (compacto) */
-        <div className="flex flex-col items-center w-9 self-center bg-[var(--surface-1)] rounded-lg border border-white/5 overflow-hidden shrink-0">
-          <button
-            onClick={inc}
-            className="w-full h-8 flex items-center justify-center text-zinc-500 active:text-[var(--brand)] active:bg-white/5 transition-all active:scale-90"
-          >
-            <Plus size={15} strokeWidth={3} />
-          </button>
-          <span className="text-[13px] font-semibold text-white mono tnum leading-none py-0.5">
-            {quantity}
-          </span>
-          <button
-            onClick={dec}
-            className="w-full h-8 flex items-center justify-center text-zinc-500 active:text-red-500 active:bg-white/5 transition-all active:scale-90"
-          >
-            <Minus size={15} strokeWidth={3} />
-          </button>
-        </div>
-      )}
-
-      {/* INFO PRODUCTO */}
-      <div className="flex-1 min-w-0 flex flex-col gap-0.5">
-        {/* Fila principal: nombre + total alineado a la derecha (estilo recibo) */}
-        <div className="flex justify-between items-start gap-2">
+        <div className="flex items-baseline justify-between gap-3 text-[15px] font-semibold leading-snug text-tx-pri">
           {onEdit ? (
-            <button
-              type="button"
-              onClick={onEdit}
-              className="group/edit flex min-w-0 flex-1 items-start gap-1.5 text-left active:scale-[0.99] transition-transform"
-            >
-              <span className="text-sm font-semibold text-white leading-snug tracking-tight line-clamp-2">
-                {name}
-              </span>
-              <Pencil
-                size={12}
-                className="mt-1 shrink-0 text-zinc-600 group-active/edit:text-[var(--brand)] transition-colors"
-              />
+            <button type="button" onClick={onEdit} aria-label={`Editar ${name}`} className="ticket-line-name flex min-w-0 flex-1 items-center gap-2 text-left active:text-[var(--brand)]">
+              <span className="line-clamp-2">{name}</span>
+              <Pencil size={14} className="shrink-0 text-tx-sec" aria-hidden />
             </button>
           ) : (
-            <span className="min-w-0 flex-1 text-sm font-semibold text-white leading-snug tracking-tight line-clamp-2">
-              {name}
-            </span>
+            <span className="line-clamp-2 min-w-0 flex-1">{name}</span>
           )}
-          <div className="flex shrink-0 items-center gap-1">
-            <span className="text-sm font-semibold text-[var(--brand)] mono tabular-nums">
-              {currency}{lineTotal.toFixed(2)}
-            </span>
-            {onRemove && (
-              <button
-                onClick={onRemove}
-                aria-label="Quitar producto"
-                className="-mr-1 text-zinc-700 active:text-red-500 transition-all p-1 active:scale-90"
-              >
-                <X size={16} />
-              </button>
-            )}
-          </div>
+          <span className="shrink-0 tabular-nums">{money(lineTotal)}</span>
         </div>
 
-        {/* Precio unitario discreto bajo el nombre */}
-        <span className="text-[10px] text-zinc-600 font-bold mono tabular-nums">
-          {currency}{price.toFixed(2)} {perUnitLabel}
-        </span>
-
         {modifiers && modifiers.length > 0 && (
-          <div className="flex flex-wrap gap-1 mt-0.5">
+          <ul className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-tx-sec">
             {modifiers.map((m, i) => (
-              <span
-                key={m.id ?? i}
-                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-[var(--surface-1)] border border-white/5 text-[9px] text-zinc-400 font-semibold uppercase tracking-wider"
-              >
-                {m.name}
-                {m.priceAdd > 0 && (
-                  <span className="text-[var(--brand)] mono">+{currency}{m.priceAdd.toFixed(2)}</span>
-                )}
-                {onRemoveModifier && m.id && (
+              <li key={m.id ?? i}>
+                {onRemoveModifier && m.id ? (
                   <button
                     type="button"
                     onClick={() => onRemoveModifier(m.id as string)}
                     aria-label={`Quitar ${m.name}`}
-                    className="-mr-0.5 ml-0.5 text-zinc-600 active:text-red-500 transition-all active:scale-90"
+                    className="flex h-[44px] items-center gap-1.5 rounded-md border border-bd-strong px-2.5 active:bg-surf-hover"
                   >
-                    <X size={11} strokeWidth={3} />
+                    {m.name}{m.priceAdd > 0 && ` +${money(m.priceAdd)}`}
+                    <X size={14} aria-hidden />
                   </button>
+                ) : (
+                  <>{m.name}{m.priceAdd > 0 && ` +${money(m.priceAdd)}`}</>
                 )}
-              </span>
+              </li>
             ))}
-          </div>
+          </ul>
         )}
 
         {editing && onUpdateNotes ? (
-          <div className="flex items-center gap-2 mt-1">
+          <div className="flex items-center gap-2">
             <input
               autoFocus
               value={draft}
+              aria-label={`Nota de ${name}`}
               onChange={(e) => setDraft(e.target.value.slice(0, 200))}
               onKeyDown={(e) => {
                 if (e.key === "Enter") commitEdit();
@@ -296,44 +225,68 @@ const TicketLine: React.FC<TicketLineProps> = ({
                 }
               }}
               onBlur={commitEdit}
-              placeholder="Nota para cocina..."
-              className="flex-1 min-w-0 h-8 min-h-[32px] bg-[var(--bg)] border border-[var(--brand)] rounded-lg px-2 text-[11px] text-zinc-200 placeholder:text-zinc-600 outline-none focus:border-[var(--brand)]"
+              placeholder="Nota para cocina"
+              className="h-[48px] min-w-0 flex-1 rounded-md border border-[var(--brand)] bg-surf-2 px-3 text-[15px] text-tx-pri outline-none placeholder:text-tx-sec"
             />
             <button
+              type="button"
               onClick={commitEdit}
               aria-label="Guardar nota"
-              className="w-8 h-8 min-h-[32px] rounded-lg bg-[var(--brand)] text-[var(--brand-fg)] flex items-center justify-center active:scale-90 transition-transform"
+              className="flex h-[48px] w-[48px] shrink-0 items-center justify-center rounded-md border border-bd-strong bg-surf-2 text-tx-pri active:bg-surf-hover"
             >
-              <Check size={14} strokeWidth={3} />
+              <Check size={20} aria-hidden />
             </button>
           </div>
-        ) : notes ? (
-          <button
-            type="button"
-            onClick={onUpdateNotes ? startEdit : undefined}
-            className="flex items-center gap-1.5 text-left mt-0.5 active:scale-[0.99] transition-transform"
-          >
-            <MessageSquare size={10} className="text-[var(--brand)] shrink-0" />
-            <p className="text-[10px] text-zinc-400 font-bold italic line-clamp-1 flex-1 min-w-0">
-              {notes}
-            </p>
-          </button>
-        ) : onUpdateNotes ? (
-          <button
-            type="button"
-            onClick={startEdit}
-            className="flex items-center gap-1 mt-0.5 text-zinc-700 active:text-[var(--brand)] transition-colors w-fit"
-          >
-            <MessageSquare size={10} />
-            <span className="text-[9px] font-semibold uppercase tracking-widest">
-              Agregar nota
-            </span>
-          </button>
-        ) : null}
-      </div>
+        ) : (
+          <div className="flex items-center gap-2">
+            {isWeight || readOnly ? (
+              <span className="flex h-[44px] items-center gap-2 text-[15px] font-semibold tabular-nums text-tx-pri">
+                {isWeight ? `${(weightKg as number).toFixed(3).replace(/\.?0+$/, "")} kg` : `${quantity}×`}
+                {isWeight && !readOnly && onRemove && (
+                  <button type="button" onClick={onRemove} aria-label={`Quitar ${name}`} className={STEP}>
+                    <Trash2 size={18} aria-hidden />
+                  </button>
+                )}
+              </span>
+            ) : (
+              <div className="flex shrink-0 items-center rounded-md border border-bd-strong bg-surf-2">
+                {/* Con una sola pieza, restar es quitar: el botón lo dice con el bote. */}
+                <button
+                  type="button"
+                  onClick={quantity <= 1 && onRemove ? onRemove : dec}
+                  aria-label={quantity <= 1 ? `Quitar ${name}` : `Quitar uno de ${name}`}
+                  className={STEP}
+                >
+                  {quantity <= 1 ? <Trash2 size={18} aria-hidden /> : <Minus size={20} aria-hidden />}
+                </button>
+                <span className="min-w-[28px] text-center text-[16px] font-bold tabular-nums text-tx-pri">{quantity}</span>
+                <button type="button" onClick={inc} aria-label={`Agregar uno de ${name}`} className={STEP}>
+                  <Plus size={20} aria-hidden />
+                </button>
+              </div>
+            )}
+            {(notes || onUpdateNotes) && (
+              <button
+                type="button"
+                onClick={startEdit}
+                disabled={!onUpdateNotes}
+                aria-label={notes ? `Cambiar nota de ${name}: ${notes}` : `Agregar nota a ${name}`}
+                className="flex h-[44px] min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 text-left text-[14px] text-tx-sec active:bg-surf-hover"
+              >
+                <MessageSquare size={16} className="shrink-0" aria-hidden />
+                <span className={notes ? "line-clamp-2 leading-tight text-tx-pri" : ""}>{notes || "Nota"}</span>
+              </button>
+            )}
+            {(isWeight || quantity > 1) && (
+              <span className="ml-auto shrink-0 text-[13px] tabular-nums text-tx-sec">{money(price)} {perUnitLabel}</span>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
 };
+
+const STEP = "flex h-[44px] w-[48px] touch-manipulation items-center justify-center rounded-md text-tx-pri active:bg-surf-hover";
 
 export default TicketLine;

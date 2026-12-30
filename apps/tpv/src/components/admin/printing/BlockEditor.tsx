@@ -72,7 +72,7 @@ export default function BlockEditor({ layoutJson, onChange, defaultLayout = DEFA
     <div className="flex gap-4 items-start">
       {/* Canvas */}
       <div className="flex-1 rounded-2xl bg-zinc-300/10 border border-white/5 p-4 min-h-[400px]">
-        <h3 className="text-[11px] font-semibold text-iris-500 uppercase tracking-[0.14em] mb-4">Lienzo de Comanda</h3>
+        <h3 className="text-[12px] font-semibold text-iris-500 mb-4">Lienzo de Comanda</h3>
         <Reorder.Group axis="y" values={blocks} onReorder={onReorder} className="space-y-2">
           {blocks.map((block) => (
             <Reorder.Item key={block.id} value={block} className="relative">
@@ -82,10 +82,10 @@ export default function BlockEditor({ layoutJson, onChange, defaultLayout = DEFA
                   ${editingId === block.id ? "bg-iris-500/20 border-iris-500" : "bg-[var(--surface-1)] border-white/5 hover:border-white/20"}
                 `}
               >
-                <div className="cursor-grab text-zinc-500 hover:text-white"><GripVertical size={16} /></div>
+                <div className="cursor-grab text-tx-sec hover:text-white"><GripVertical size={16} /></div>
                 <div className="flex-1 flex flex-col">
                   <span className="text-[13px] font-bold text-white">{BLOCK_LABELS[block.type]}</span>
-                  <span className="text-[11px] text-zinc-400">
+                  <span className="text-[12px] text-tx-sec">
                     {block.type === "DIVIDER" ? `Carácter: ${block.char}` :
                      block.type === "TEXT" ? `"${block.text}"` :
                      "Clic para configurar"}
@@ -94,7 +94,7 @@ export default function BlockEditor({ layoutJson, onChange, defaultLayout = DEFA
                 <button
                   type="button"
                   onClick={(e) => { e.stopPropagation(); removeBlock(block.id); }}
-                  className="p-2 text-zinc-500 hover:text-red-400 transition-colors rounded-lg hover:bg-white/5"
+                  className="p-2 text-tx-sec hover:text-danger transition-colors rounded-lg hover:bg-white/5"
                 >
                   <Trash2 size={14} />
                 </button>
@@ -109,7 +109,7 @@ export default function BlockEditor({ layoutJson, onChange, defaultLayout = DEFA
               type="button"
               key={type}
               onClick={() => addBlock(type)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--surface-1)] border border-white/5 hover:border-iris-glow text-[11px] font-semibold text-zinc-300 transition-colors"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--surface-1)] border border-white/5 hover:border-iris-glow text-[12px] font-semibold text-zinc-300 transition-colors"
             >
               <Plus size={12} /> {BLOCK_LABELS[type]}
             </button>
@@ -127,7 +127,7 @@ export default function BlockEditor({ layoutJson, onChange, defaultLayout = DEFA
           >
             <X size={16} />
           </button>
-          <h3 className="text-[11px] font-semibold text-iris-500 uppercase tracking-[0.14em] mb-4">
+          <h3 className="text-[12px] font-semibold text-iris-500 mb-4">
             Editando: {BLOCK_LABELS[editingBlock.type]}
           </h3>
 
@@ -138,7 +138,7 @@ export default function BlockEditor({ layoutJson, onChange, defaultLayout = DEFA
                 <Toggle label="Mostrar Cliente" checked={!!editingBlock.showCustomer} onChange={v => updateBlock(editingBlock.id, { showCustomer: v })} />
                 <Toggle label="Mostrar Estación" checked={!!editingBlock.showStation} onChange={v => updateBlock(editingBlock.id, { showStation: v })} />
                 <div>
-                  <label className="text-[11px] text-zinc-400 mb-1 block">Tamaño de Mesa/Cliente</label>
+                  <label className="text-[12px] text-tx-sec mb-1 block">Tamaño de Mesa/Cliente</label>
                   <select
                     value={editingBlock.size || "large"}
                     onChange={e => updateBlock(editingBlock.id, { size: e.target.value as TicketBlock["size"] })}
@@ -166,7 +166,7 @@ export default function BlockEditor({ layoutJson, onChange, defaultLayout = DEFA
                 <Toggle label="Mostrar Notas" checked={!!editingBlock.showNotes} onChange={v => updateBlock(editingBlock.id, { showNotes: v })} />
                 <Toggle label="Agrupar por Comensal" checked={!!editingBlock.groupBySeat} onChange={v => updateBlock(editingBlock.id, { groupBySeat: v })} />
                 <div>
-                  <label className="text-[11px] text-zinc-400 mb-1 block">Tamaño Platillos</label>
+                  <label className="text-[12px] text-tx-sec mb-1 block">Tamaño Platillos</label>
                   <select
                     value={editingBlock.size || "normal"}
                     onChange={e => updateBlock(editingBlock.id, { size: e.target.value as TicketBlock["size"] })}
@@ -182,7 +182,7 @@ export default function BlockEditor({ layoutJson, onChange, defaultLayout = DEFA
 
             {editingBlock.type === "DIVIDER" && (
               <div>
-                <label className="text-[11px] text-zinc-400 mb-1 block">Carácter (Ej: - o =)</label>
+                <label className="text-[12px] text-tx-sec mb-1 block">Carácter (Ej: - o =)</label>
                 <input
                   type="text"
                   maxLength={1}
@@ -195,7 +195,7 @@ export default function BlockEditor({ layoutJson, onChange, defaultLayout = DEFA
 
             {editingBlock.type === "TEXT" && (
               <div>
-                <label className="text-[11px] text-zinc-400 mb-1 block">Texto</label>
+                <label className="text-[12px] text-tx-sec mb-1 block">Texto</label>
                 <input
                   type="text"
                   value={editingBlock.text || ""}
@@ -206,7 +206,7 @@ export default function BlockEditor({ layoutJson, onChange, defaultLayout = DEFA
             )}
 
             {editingBlock.type === "FOOTER" && (
-              <p className="text-[11px] text-zinc-400">Imprime el texto configurado en “Pie de comanda” de los ajustes generales.</p>
+              <p className="text-[12px] text-tx-sec">Imprime el texto configurado en “Pie de comanda” de los ajustes generales.</p>
             )}
           </div>
         </div>
@@ -218,7 +218,7 @@ export default function BlockEditor({ layoutJson, onChange, defaultLayout = DEFA
 function Toggle({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
   return (
     <button type="button" onClick={() => onChange(!checked)} className="flex w-full items-center justify-between gap-3 p-3 rounded-xl bg-[var(--surface-1)] border border-white/5 hover:border-iris-glow transition-all">
-      <span className="text-[11px] font-bold text-zinc-300 text-left leading-tight">{label}</span>
+      <span className="text-[12px] font-bold text-zinc-300 text-left leading-tight">{label}</span>
       <div className={`shrink-0 w-8 h-4 rounded-full relative transition-colors ${checked ? "bg-iris-500" : "bg-zinc-700"}`}>
         <div className={`absolute top-0.5 w-3 h-3 rounded-full bg-white transition-all ${checked ? "right-0.5" : "left-0.5"}`} />
       </div>

@@ -1,7 +1,10 @@
 "use client";
 
+import { money } from "@/lib/format";
 import React, { useMemo, useState } from "react";
-import { Check, Minus, Plus, SplitSquareHorizontal, X } from "lucide-react";
+import { Minus, Plus } from "lucide-react";
+import BaseModal from "@/components/ui/BaseModal";
+import { TouchButton } from "@/components/ui/TouchButton";
 
 interface SplitItem {
   id: string;
@@ -45,8 +48,6 @@ export default function SplitOrderModal({
     [items, selected],
   );
 
-  if (!isOpen) return null;
-
   const changeQuantity = (item: SplitItem, quantity: number) => {
     setSelected((current) => ({
       ...current,
@@ -71,102 +72,44 @@ export default function SplitOrderModal({
   };
 
   return (
-    <div className="fixed inset-0 z-[150] flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black/75 backdrop-blur-md" onClick={onClose} />
-      <div className="relative flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-3xl border border-white/10 bg-[var(--bg)] shadow-2xl">
-        <header className="flex items-center gap-3 border-b border-white/10 p-5">
-          <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-[var(--brand)] bg-[var(--brand-soft)] text-[var(--brand)]">
-            <SplitSquareHorizontal size={20} />
+    <BaseModal
+      open={isOpen}
+      busy={submitting}
+      onClose={onClose}
+      title={`Dividir ticket #${orderNumber}`}
+      description="Elige lo que pasa al ticket nuevo."
+      footer={
+        <>
+          <div className="flex min-w-0 flex-1 flex-col justify-center px-2">
+            <span className="text-[14px] text-tx-sec">Ticket nuevo · {selectedCount} de {totalCount}</span>
+            <span className="text-[20px] font-bold tabular-nums">{money(selectedTotal)}</span>
           </div>
-          <div className="min-w-0 flex-1">
-            <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-white/40">
-              Dividir ticket
-            </p>
-            <h3 className="truncate text-lg font-black text-white">#{orderNumber}</h3>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex h-12 w-12 items-center justify-center rounded-2xl border border-white/10 bg-white/5 text-white/70"
-            aria-label="Cerrar"
-          >
-            <X size={18} />
-          </button>
-        </header>
-
-        <div className="flex-1 space-y-2 overflow-y-auto p-5">
-          <p className="pb-2 text-xs font-bold text-white/50">
-            Elige cuántas unidades pasarán al nuevo ticket.
-          </p>
-          {items.map((item) => {
-            const count = selected[item.id] || 0;
-            const active = count > 0;
-            return (
-              <div
-                key={item.id}
-                className={`flex w-full items-center gap-3 rounded-2xl border p-4 text-left ${
-                  active
-                    ? "border-[var(--brand)] bg-[var(--brand-soft)]"
-                    : "border-white/10 bg-white/[0.03]"
-                }`}
-              >
-                <span
-                  className={`flex h-7 w-7 items-center justify-center rounded-lg border ${
-                    active
-                      ? "border-[var(--brand)] bg-[var(--brand)] text-[var(--brand-fg)]"
-                      : "border-white/20 text-transparent"
-                  }`}
-                >
-                  <Check size={15} />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-semibold text-white">
-                    {item.quantity}x {item.name}
-                  </span>
-                  {item.seatNumber ? (
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-white/40">
-                      Comensal {item.seatNumber}
-                    </span>
-                  ) : null}
-                </span>
-                <div className="flex shrink-0 flex-col items-end gap-2">
-                  <span className="text-sm font-semibold tabular-nums text-white">
-                    ${item.subtotal.toFixed(2)}
-                  </span>
-                  <div className="flex items-center gap-2" aria-label={`Unidades de ${item.name} para el nuevo ticket`}>
-                    <button type="button" onClick={() => changeQuantity(item, count - 1)} disabled={count === 0 || submitting} aria-label={`Quitar una unidad de ${item.name}`} className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/20 text-white disabled:opacity-30">
-                      <Minus size={16} />
-                    </button>
-                    <span className="w-6 text-center text-sm font-bold tabular-nums text-white">{count}</span>
-                    <button type="button" onClick={() => changeQuantity(item, count + 1)} disabled={count === item.quantity || submitting} aria-label={`Agregar una unidad de ${item.name}`} className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/20 text-white disabled:opacity-30">
-                      <Plus size={16} />
-                    </button>
-                  </div>
-                </div>
+          <TouchButton size="lg" tone="primary" disabled={invalid || submitting} onClick={confirmSplit} className="px-6">
+            {submitting ? "Dividiendo…" : "Crear ticket"}
+          </TouchButton>
+        </>
+      }
+    >
+      <ul className="divide-y divide-bd">
+        {items.map((item) => {
+          const count = selected[item.id] || 0;
+          return (
+            <li key={item.id} className="flex items-center gap-3 py-2">
+              <div className="min-w-0 flex-1">
+                <p className="break-words text-[15px] font-semibold leading-snug">{item.quantity} × {item.name}</p>
+                <p className="text-[14px] tabular-nums text-tx-sec">
+                  {money(item.subtotal)}{item.seatNumber ? ` · Asiento ${item.seatNumber}` : ""}
+                </p>
               </div>
-            );
-          })}
-        </div>
-
-        <footer className="flex items-center gap-3 border-t border-white/10 p-5">
-          <div className="min-w-0 flex-1">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-white/40">
-              Nuevo ticket · {selectedCount} unidades
-            </p>
-            <p className="text-xl font-black tabular-nums text-white">
-              ${selectedTotal.toFixed(2)}
-            </p>
-          </div>
-          <button
-            type="button"
-            disabled={invalid || submitting}
-            onClick={confirmSplit}
-            className="h-14 rounded-2xl bg-[var(--brand)] px-6 text-xs font-black uppercase tracking-wider text-[var(--brand-fg)] disabled:opacity-30"
-          >
-            {submitting ? "Dividiendo..." : "Crear ticket"}
-          </button>
-        </footer>
-      </div>
-    </div>
+              <div role="group" aria-label={`Unidades de ${item.name} para el nuevo ticket`} className="flex shrink-0 items-center gap-2">
+                <TouchButton onClick={() => changeQuantity(item, count - 1)} disabled={count === 0 || submitting} aria-label={`Quitar una unidad de ${item.name}`} className="flex w-[48px] items-center justify-center"><Minus size={18} aria-hidden /></TouchButton>
+                <span aria-live="polite" className="w-7 text-center text-[17px] font-bold tabular-nums">{count}</span>
+                <TouchButton onClick={() => changeQuantity(item, count + 1)} disabled={count === item.quantity || submitting} aria-label={`Agregar una unidad de ${item.name}`} className="flex w-[48px] items-center justify-center"><Plus size={18} aria-hidden /></TouchButton>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </BaseModal>
   );
 }

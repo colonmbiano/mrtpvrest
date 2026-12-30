@@ -37,7 +37,7 @@ export default function LoginStep({ onSubmit, loading, error }: LoginStepProps) 
 
       <div className="flex flex-col gap-5 sm:gap-6">
         <div className="flex flex-col gap-3">
-          <label htmlFor="email" className="text-[11px] font-black uppercase tracking-[0.15em] ml-1" style={{ color: 'var(--foreground-secondary)' }}>
+          <label htmlFor="email" className="text-[12px] font-black ml-1" style={{ color: 'var(--foreground-secondary)' }}>
             Correo Electrónico
           </label>
           <input
@@ -57,7 +57,7 @@ export default function LoginStep({ onSubmit, loading, error }: LoginStepProps) 
         </div>
 
         <div className="flex flex-col gap-3">
-          <label htmlFor="password" className="text-[11px] font-black uppercase tracking-[0.15em] ml-1" style={{ color: 'var(--foreground-secondary)' }}>
+          <label htmlFor="password" className="text-[12px] font-black ml-1" style={{ color: 'var(--foreground-secondary)' }}>
             Contraseña
           </label>
           <input
@@ -89,7 +89,7 @@ export default function LoginStep({ onSubmit, loading, error }: LoginStepProps) 
       <button
         type="submit"
         disabled={loading}
-        className="w-full py-4 sm:py-5 rounded-xl font-black uppercase tracking-[0.2em] text-xs transition-all active:scale-[0.98] landscape:col-start-2"
+        className="w-full py-4 sm:py-5 rounded-xl font-black text-xs transition-all active:scale-[0.98] landscape:col-start-2"
         style={{
           background: 'var(--primary)',
           color: '#000',
@@ -117,7 +117,7 @@ export default function LoginStep({ onSubmit, loading, error }: LoginStepProps) 
           href="https://admin.mrtpvrest.com/register"
           target="_system"
           rel="noopener noreferrer"
-          className="text-sm font-bold uppercase tracking-[0.15em] underline underline-offset-4"
+          className="text-sm font-bold underline underline-offset-4"
           style={{ color: 'var(--primary)' }}
         >
           Registrar mi negocio

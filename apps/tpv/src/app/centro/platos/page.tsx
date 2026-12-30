@@ -1,5 +1,6 @@
 "use client";
 
+import { bill } from "@/lib/format";
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, ChefHat, Loader2, ArrowUpDown } from "lucide-react";
 import api from "@/lib/api";
@@ -35,10 +36,6 @@ const RANGES = [
   { key: "30d", label: "30 días", days: 30 },
 ] as const;
 
-const fmtMoney = (n: number) =>
-  Number.isFinite(n)
-    ? n.toLocaleString("es-MX", { style: "currency", currency: "MXN", minimumFractionDigits: 0 })
-    : "—";
 const fmtPct = (n: number) => (Number.isFinite(n) ? `${n.toFixed(1)}%` : "—");
 
 type SortKey = "name" | "foodCostPct" | "marginPct" | "unitsSold" | "totalMargin";
@@ -109,7 +106,7 @@ export default function CentroPlatosPage() {
 
   if (error) {
     return (
-      <div className="max-w-2xl mx-auto mt-12 p-6 rounded-2xl bg-red-500/10 border border-red-500/30 text-red-200 text-center">
+      <div className="max-w-2xl mx-auto mt-12 p-6 rounded-2xl bg-danger-soft border border-danger text-danger text-center">
         <AlertTriangle className="mx-auto mb-3" size={22} />
         <p className="text-sm font-semibold">{error}</p>
       </div>
@@ -117,9 +114,9 @@ export default function CentroPlatosPage() {
   }
   if (!data) {
     return (
-      <div className="flex flex-col items-center justify-center py-20 text-white/40">
+      <div className="flex flex-col items-center justify-center py-20 text-tx-sec">
         <Loader2 className="animate-spin mb-3" size={26} />
-        <span className="text-[10px] font-semibold uppercase tracking-[0.3em]">Calculando food cost…</span>
+        <span className="text-[12px] font-semibold">Calculando food cost…</span>
       </div>
     );
   }
@@ -142,7 +139,7 @@ export default function CentroPlatosPage() {
             <button
               key={r.key}
               onClick={() => setRange(r.key)}
-              className={`px-3 py-1.5 rounded-full text-[11px] font-semibold transition-all ${
+              className={`px-3 py-1.5 rounded-full text-[12px] font-semibold transition-all ${
                 range === r.key
                   ? "text-[var(--brand-fg)] bg-[var(--brand)]"
                   : "text-white/70 bg-white/5 border border-white/10 hover:bg-white/10"
@@ -159,7 +156,7 @@ export default function CentroPlatosPage() {
         <div className="flex flex-wrap gap-1.5">
           <button
             onClick={() => setCategoryFilter("")}
-            className={`px-3 py-1.5 rounded-full text-[11px] font-bold transition-all ${
+            className={`px-3 py-1.5 rounded-full text-[12px] font-bold transition-all ${
               categoryFilter === ""
                 ? "text-[var(--bg)] bg-white"
                 : "text-white/60 bg-white/5 border border-white/10 hover:bg-white/10"
@@ -171,7 +168,7 @@ export default function CentroPlatosPage() {
             <button
               key={c.id}
               onClick={() => setCategoryFilter(c.id)}
-              className={`px-3 py-1.5 rounded-full text-[11px] font-bold transition-all ${
+              className={`px-3 py-1.5 rounded-full text-[12px] font-bold transition-all ${
                 categoryFilter === c.id
                   ? "text-[var(--bg)] bg-white"
                   : "text-white/60 bg-white/5 border border-white/10 hover:bg-white/10"
@@ -188,7 +185,7 @@ export default function CentroPlatosPage() {
         <div className="overflow-x-auto">
           <table className="w-full text-left">
             <thead className="border-b border-white/10 bg-white/5">
-              <tr className="text-[10px] font-semibold tracking-[0.14em] uppercase text-white/40">
+              <tr className="text-[12px] font-semibold text-tx-sec">
                 <SortableTh label="Plato"     active={sortKey === "name"}         desc={sortDesc} onClick={() => toggleSort("name")} />
                 <th className="px-3 py-3">Precio</th>
                 <th className="px-3 py-3">Food cost</th>
@@ -204,37 +201,37 @@ export default function CentroPlatosPage() {
                 <tr key={d.id} className="hover:bg-white/[0.03]">
                   <td className="px-3 py-3">
                     <div className="flex items-center gap-2">
-                      <ChefHat size={13} className="text-white/30" />
+                      <ChefHat size={13} className="text-tx-sec" />
                       <span className="text-sm font-bold text-white">{d.name}</span>
                       {!d.hasRecipe && (
                         <span
                           title="Sin receta — food cost no calculable"
-                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[var(--warning-soft)] border border-[var(--warning)] text-[var(--warning)] text-[9px] font-semibold uppercase tracking-widest"
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[var(--warning-soft)] border border-[var(--warning)] text-[var(--warning)] text-[12px] font-semibold"
                         >
                           <AlertTriangle size={9} /> Sin receta
                         </span>
                       )}
                     </div>
                     {d.categoryName && (
-                      <div className="text-[10px] text-white/30 mt-0.5">{d.categoryName}</div>
+                      <div className="text-[12px] text-tx-sec mt-0.5">{d.categoryName}</div>
                     )}
                   </td>
-                  <td className="px-3 py-3 text-sm font-semibold text-white tabular-nums">{fmtMoney(d.price)}</td>
-                  <td className="px-3 py-3 text-sm font-semibold text-white/70 tabular-nums">{fmtMoney(d.foodCost)}</td>
+                  <td className="px-3 py-3 text-sm font-semibold text-white tabular-nums">{bill(d.price)}</td>
+                  <td className="px-3 py-3 text-sm font-semibold text-white/70 tabular-nums">{bill(d.foodCost)}</td>
                   <td className={`px-3 py-3 text-sm font-semibold tabular-nums ${fcColor(d.foodCostPct, d.hasRecipe)}`}>
                     {d.hasRecipe ? fmtPct(d.foodCostPct) : "—"}
                   </td>
-                  <td className="px-3 py-3 text-sm font-semibold text-white tabular-nums">{fmtMoney(d.margin)}</td>
+                  <td className="px-3 py-3 text-sm font-semibold text-white tabular-nums">{bill(d.margin)}</td>
                   <td className="px-3 py-3 text-sm font-bold text-white/80 tabular-nums">{d.hasRecipe ? fmtPct(d.marginPct) : "—"}</td>
                   <td className="px-3 py-3 text-sm font-bold text-white tabular-nums">{d.unitsSold}</td>
-                  <td className="px-3 py-3 text-sm font-semibold text-emerald-300 tabular-nums">{fmtMoney(d.totalMargin)}</td>
+                  <td className="px-3 py-3 text-sm font-semibold text-success tabular-nums">{bill(d.totalMargin)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
         {filtered.length === 0 && (
-          <div className="text-center text-white/40 py-12 text-sm">Sin platos en este filtro.</div>
+          <div className="text-center text-tx-sec py-12 text-sm">Sin platos en este filtro.</div>
         )}
       </div>
     </div>
@@ -243,18 +240,18 @@ export default function CentroPlatosPage() {
 
 // FC % thresholds: <25% verde, 25-35% amarillo, >35% rojo
 function fcColor(pct: number, hasRecipe: boolean) {
-  if (!hasRecipe) return "text-white/40";
-  if (!Number.isFinite(pct)) return "text-white/40";
-  if (pct > 35) return "text-rose-300";
-  if (pct >= 25) return "text-amber-300";
-  return "text-emerald-300";
+  if (!hasRecipe) return "text-tx-sec";
+  if (!Number.isFinite(pct)) return "text-tx-sec";
+  if (pct > 35) return "text-danger";
+  if (pct >= 25) return "text-warning";
+  return "text-success";
 }
 
 function MiniStat({ label, value, tone }: { label: string; value: string; tone: "rose" | "emerald" | "amber" }) {
-  const t = tone === "rose" ? "text-rose-300" : tone === "emerald" ? "text-emerald-300" : "text-amber-300";
+  const t = tone === "rose" ? "text-danger" : tone === "emerald" ? "text-success" : "text-warning";
   return (
     <div className="flex flex-col gap-0.5">
-      <span className="text-[9px] font-semibold tracking-[0.14em] uppercase text-white/40">{label}</span>
+      <span className="text-[12px] font-semibold text-tx-sec">{label}</span>
       <span className={`text-base font-semibold ${t} tabular-nums`}>{value}</span>
     </div>
   );
@@ -265,7 +262,7 @@ function SortableTh({ label, active, desc, onClick }: { label: string; active: b
     <th className="px-3 py-3">
       <button
         onClick={onClick}
-        className={`inline-flex items-center gap-1 ${active ? "text-[var(--brand)]" : "text-white/40"}`}
+        className={`inline-flex items-center gap-1 ${active ? "text-[var(--brand)]" : "text-tx-sec"}`}
       >
         {label}
         <ArrowUpDown size={10} className={active ? (desc ? "rotate-0" : "rotate-180") : "opacity-40"} />

@@ -1,9 +1,13 @@
 "use client";
+import { bill, money } from "@/lib/format";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { X, Wallet, ShoppingBag, Plus, Trash2, Camera, Loader2, AlertTriangle, CheckCircle2, Sparkles, FileWarning, History, RefreshCw, HandCoins, ChevronLeft, Users, Vault, Banknote, CreditCard } from "lucide-react";
+import { Plus, Trash2, Camera, Loader2, AlertTriangle, Sparkles, FileWarning, History, RefreshCw, HandCoins, ChevronLeft, Users, Vault, Banknote, CreditCard } from "lucide-react";
 import ManagerOverrideModal from "@/components/ManagerOverrideModal";
 import api from "@/lib/api";
 import { toast } from "sonner";
+import { roleLabel } from "@/lib/roles";
+import BaseModal from "@/components/ui/BaseModal";
+import { TouchButton } from "@/components/ui/TouchButton";
 
 // Normaliza un string para fuzzy match: lowercase, sin acentos, sin caracteres
 // no alfanuméricos. "Pan Brioche" → "pan brioche", "Habañero" → "habanero".
@@ -97,10 +101,10 @@ const PAYMENT_SHORT: Record<PaymentMethod, string> = {
 };
 
 const PAYMENT_TEXT_COLOR: Record<PaymentMethod, string> = {
-  CASH_DRAWER: "text-amber-400",
-  CASH_VAULT: "text-emerald-400",
-  CORPORATE_CARD: "text-violet-400",
-  TRANSFER: "text-cyan-400",
+  CASH_DRAWER: "text-warning",
+  CASH_VAULT: "text-success",
+  CORPORATE_CARD: "text-info",
+  TRANSFER: "text-info",
 };
 
 // El método se elige en dos pasos: primero de qué tipo de dinero salió
@@ -497,7 +501,7 @@ export default function PurchasesExpensesModal({ isOpen, onClose }: Props) {
         payrollDays: Number.isFinite(days) && days > 0 ? days : null,
         payrollRate: selectedEmp.dailyRate ?? null,
       });
-      toast.success(`Pagado a ${selectedEmp.name.trim()}: $${amt.toFixed(2)}`);
+      toast.success(`Pagado a ${selectedEmp.name.trim()}: ${money(amt)}`);
       setSelectedEmp(null);
       setSalaryDays("1");
       setSalaryAmount("");
@@ -580,8 +584,8 @@ export default function PurchasesExpensesModal({ isOpen, onClose }: Props) {
       });
       toast.success(
         settlement === "PENDING"
-          ? `Compra a crédito registrada · $${purchaseTotal.toFixed(2)}`
-          : `Compra registrada · $${purchaseTotal.toFixed(2)}`,
+          ? `Compra a crédito registrada · ${money(purchaseTotal)}`
+          : `Compra registrada · ${money(purchaseTotal)}`,
       );
       onClose();
     } catch (err: any) {
@@ -598,71 +602,32 @@ export default function PurchasesExpensesModal({ isOpen, onClose }: Props) {
     }
   }
 
-  if (!isOpen) return null;
-
   return (
     <>
       <ManagerOverrideModal isOpen={overrideAction !== null} onClose={() => setOverrideAction(null)} permission="manage_driver_cash" onSuccess={() => { const action = overrideAction; setOverrideAction(null); if (action === "salary") void submitSalary(); else void submitExpense(); }} />
-    <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
-      onClick={onClose}
+    <BaseModal
+      open={isOpen}
+      onClose={onClose}
+      busy={submitting}
+      size="lg"
+      zIndex={100}
+      title="Gastos y compras"
+      footer={(tab === "expense" || tab === "purchase") && (
+        <TouchButton tone="primary" size="lg" disabled={submitting} onClick={tab === "expense" ? submitExpense : submitPurchase} className="flex-1 text-[16px]">
+          {submitting ? "Guardando…" : tab === "expense" ? "Registrar gasto" : `Registrar compra · ${money(purchaseTotal)}`}
+        </TouchButton>
+      )}
     >
-      <div
-        className="w-full max-w-3xl max-h-[90vh] overflow-hidden flex flex-col rounded-3xl bg-[var(--surface-1)] border border-white/10 shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-white/5">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-[var(--brand-soft)] border border-[var(--brand)] flex items-center justify-center">
-              <Wallet size={18} className="text-[var(--brand)]" />
-            </div>
-            <div>
-              <h2 className="text-lg font-black text-white tracking-tight">Compras y gastos</h2>
-              <p className="text-[10px] font-bold text-white/40 uppercase tracking-[0.2em]">Captura desde caja</p>
-            </div>
+          <div role="group" aria-label="Qué registrar" className="mb-4 grid grid-cols-4 gap-2">
+            {([
+              ["expense", "Gasto"],
+              ["purchase", "Compra"],
+              ["salary", "Sueldos"],
+              ["history", "Hoy"],
+            ] as const).map(([id, label]) => (
+              <TouchButton key={id} selected={tab === id} onClick={() => setTab(id)}>{label}</TouchButton>
+            ))}
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-10 h-10 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center text-white/60 active:scale-95"
-          >
-            <X size={16} />
-          </button>
-        </div>
-
-        {/* Tabs */}
-        <div className="flex items-center gap-2 px-6 pt-4 overflow-x-auto scrollbar-hide">
-          {(
-            [
-              { id: "expense", label: "Gasto", icon: Wallet },
-              { id: "purchase", label: "Compra", icon: ShoppingBag },
-              { id: "salary", label: "Sueldos", icon: HandCoins },
-              { id: "history", label: "Hoy", icon: History },
-            ] as const
-          ).map((t) => {
-            const Icon = t.icon;
-            const isActive = tab === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setTab(t.id)}
-                className={`flex items-center gap-2 px-4 h-11 rounded-2xl text-[12px] font-semibold uppercase tracking-[0.15em] transition-all ${
-                  isActive
-                    ? "bg-[var(--brand)] text-[var(--brand-fg)] shadow-[0_4px_16px_var(--brand-glow)]"
-                    : "bg-white/5 border border-white/10 text-white/60"
-                }`}
-              >
-                <Icon size={14} />
-                {t.label}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Body */}
-        <div className="flex-1 overflow-y-auto px-6 py-5 scrollbar-hide">
           {tab === "expense" && (
             <ExpenseTab
               categories={categories}
@@ -740,7 +705,7 @@ export default function PurchasesExpensesModal({ isOpen, onClose }: Props) {
           {/* Estado de pago — Pagado ahora vs Pendiente (cuenta por pagar) */}
           {(tab === "expense" || tab === "purchase") && (
           <div className="mt-6">
-            <p className="text-[10px] font-semibold uppercase tracking-[0.25em] text-white/40 mb-2">Estado de pago</p>
+            <p className="mb-1.5 text-[14px] text-tx-sec">¿Ya se pagó?</p>
             <div className="grid grid-cols-2 gap-2">
               {([
                 { id: "PAID", label: "Pagado" },
@@ -748,31 +713,20 @@ export default function PurchasesExpensesModal({ isOpen, onClose }: Props) {
               ] as const).map((s) => {
                 const isActive = settlement === s.id;
                 return (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => setSettlement(s.id)}
-                    className={`h-12 rounded-2xl border text-[11px] font-semibold uppercase tracking-[0.1em] transition-all ${
-                      isActive
-                        ? "bg-[var(--brand-soft)] border-[var(--brand)] text-[var(--brand)]"
-                        : "bg-white/5 border-white/10 text-white/60"
-                    }`}
-                  >
-                    {s.label}
-                  </button>
+                  <TouchButton key={s.id} selected={isActive} onClick={() => setSettlement(s.id)}>{s.label}</TouchButton>
                 );
               })}
             </div>
 
             {settlement === "PENDING" && (
               <div className="mt-3 space-y-3 rounded-2xl bg-white/5 border border-white/10 p-3">
-                <p className="text-[10px] text-white/50 flex items-center gap-1.5">
+                <p className="text-[12px] text-tx-sec flex items-center gap-1.5">
                   <AlertTriangle size={12} className="text-[var(--warning)]" />
                   Se guarda como cuenta por pagar. No afecta la caja hasta liquidarla.
                 </p>
                 {tab === "expense" && (
                   <div>
-                    <label className="text-[9px] font-semibold uppercase tracking-[0.2em] text-white/40 block mb-1.5">Proveedor (opcional)</label>
+                    <label className="text-[12px] font-semibold text-tx-sec block mb-1.5">Proveedor (opcional)</label>
                     <select
                       value={expenseSupplierId}
                       onChange={(e) => setExpenseSupplierId(e.target.value)}
@@ -786,7 +740,7 @@ export default function PurchasesExpensesModal({ isOpen, onClose }: Props) {
                   </div>
                 )}
                 <div>
-                  <label className="text-[9px] font-semibold uppercase tracking-[0.2em] text-white/40 block mb-1.5">Vence (opcional)</label>
+                  <label className="text-[12px] font-semibold text-tx-sec block mb-1.5">Vence (opcional)</label>
                   <input
                     type="date"
                     value={dueDate}
@@ -808,40 +762,7 @@ export default function PurchasesExpensesModal({ isOpen, onClose }: Props) {
               vault={vault}
             />
           )}
-        </div>
-
-        {/* Footer */}
-        <div className="px-6 py-4 border-t border-white/5 flex items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={onClose}
-            className="h-11 px-5 rounded-2xl bg-white/5 border border-white/10 text-white/60 text-[11px] font-semibold uppercase tracking-[0.15em] active:scale-95"
-          >
-            Cerrar
-          </button>
-          {(tab === "expense" || tab === "purchase") && (
-            <button
-              type="button"
-              onClick={tab === "expense" ? submitExpense : submitPurchase}
-              disabled={submitting}
-              className="flex-1 sm:flex-none h-11 px-6 rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] text-[12px] font-black uppercase tracking-[0.15em] flex items-center justify-center gap-2 shadow-[0_4px_20px_var(--brand-glow)] active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {submitting ? (
-                <>
-                  <Loader2 size={14} className="animate-spin" />
-                  Guardando…
-                </>
-              ) : (
-                <>
-                  <CheckCircle2 size={14} />
-                  {tab === "expense" ? "Registrar gasto" : `Registrar compra · $${purchaseTotal.toFixed(2)}`}
-                </>
-              )}
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
+    </BaseModal>
     </>
   );
 }
@@ -860,76 +781,62 @@ function ExpenseTab(props: {
   setNotes: (v: string) => void;
 }) {
   return (
-    <div className="space-y-5">
-      <div>
-        <label className="text-[10px] font-semibold uppercase tracking-[0.25em] text-white/40 block mb-2">
-          Categoría
-        </label>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          {props.categories.map((c) => {
-            const isActive = props.categoryId === c.id;
-            return (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => props.setCategoryId(isActive ? "" : c.id)}
-                className={`h-16 rounded-2xl border flex flex-col items-center justify-center gap-1 transition-all ${
-                  isActive
-                    ? "bg-[var(--brand-soft)] border-[var(--brand)]"
-                    : "bg-white/5 border-white/10"
-                }`}
-              >
-                <span className="text-xl">{c.icon || "📝"}</span>
-                <span
-                  className={`text-[9px] font-semibold uppercase tracking-wider ${
-                    isActive ? "text-[var(--brand)]" : "text-white/60"
-                  }`}
-                >
-                  {c.name.replace(/_/g, " ")}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <Field label="Concepto">
+    <div className="flex flex-col gap-4">
+      <label className="block text-[14px] text-tx-sec">
+        Monto
+        <input
+          type="number"
+          inputMode="decimal"
+          autoFocus
+          value={props.amount}
+          onChange={(e) => props.setAmount(e.target.value)}
+          placeholder="0.00"
+          step="0.01"
+          min="0"
+          className="mt-1 h-[60px] w-full rounded-md border border-bd-strong bg-surf-2 px-4 text-[26px] font-bold tabular-nums text-tx-pri outline-none placeholder:text-tx-sec focus:border-[var(--brand)]"
+        />
+      </label>
+      <label className="block text-[14px] text-tx-sec">
+        En qué se gastó
         <input
           type="text"
           value={props.concept}
           onChange={(e) => props.setConcept(e.target.value)}
-          placeholder="Ej. Pago CFE bimestre de mayo"
-          className="w-full h-12 bg-white/5 border border-white/10 rounded-xl px-4 text-sm text-white outline-none focus:border-[var(--brand)]"
+          placeholder="Ej. Recibo de luz de mayo"
+          className="mt-1 h-[52px] w-full rounded-md border border-bd-strong bg-surf-2 px-3 text-[16px] text-tx-pri outline-none placeholder:text-tx-sec focus:border-[var(--brand)]"
         />
-      </Field>
-
-      <Field label="Monto">
-        <div className="relative">
-          <span className="absolute left-4 top-1/2 -translate-y-1/2 text-[var(--brand)] font-semibold">$</span>
-          <input
-            type="number"
-            inputMode="decimal"
-            value={props.amount}
-            onChange={(e) => props.setAmount(e.target.value)}
-            placeholder="0.00"
-            step="0.01"
-            min="0"
-            className="w-full h-12 bg-white/5 border border-white/10 rounded-xl pl-9 pr-4 text-sm text-white outline-none focus:border-[var(--brand)] tabular-nums"
-          />
-        </div>
-      </Field>
-
-      <Field label="Notas (opcional)">
-        <textarea
+      </label>
+      <div role="group" aria-label="Categoría">
+        <p className="mb-1.5 text-[14px] text-tx-sec">Categoría (opcional)</p>
+        {props.categories.length === 0 ? (
+          <p className="rounded-md bg-surf-3 px-3 py-2.5 text-[15px]">No hay categorías en este negocio. El gasto se guarda igual, en Otros.</p>
+        ) : (
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {props.categories.map((c) => (
+              <TouchButton key={c.id} selected={props.categoryId === c.id} onClick={() => props.setCategoryId(props.categoryId === c.id ? "" : c.id)}>
+                {sentence(c.name)}
+              </TouchButton>
+            ))}
+          </div>
+        )}
+      </div>
+      <label className="block text-[14px] text-tx-sec">
+        Notas (opcional)
+        <input
           value={props.notes}
           onChange={(e) => props.setNotes(e.target.value)}
-          placeholder="Folio del recibo, nombre del proveedor, etc."
-          rows={2}
-          className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm text-white outline-none focus:border-[var(--brand)] resize-none"
+          placeholder="Folio del recibo o proveedor"
+          className="mt-1 h-[52px] w-full rounded-md border border-bd-strong bg-surf-2 px-3 text-[16px] text-tx-pri outline-none placeholder:text-tx-sec focus:border-[var(--brand)]"
         />
-      </Field>
+      </label>
     </div>
   );
+}
+
+/** RENTA_LOCAL → Renta local. */
+function sentence(name: string): string {
+  const text = name.replace(/_/g, " ").toLowerCase();
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 function PurchaseTab(props: {
@@ -967,7 +874,7 @@ function PurchaseTab(props: {
 
       <div>
         <div className="flex items-center justify-between mb-2">
-          <label className="text-[10px] font-semibold uppercase tracking-[0.25em] text-white/40">
+          <label className="text-[12px] font-semibold text-tx-sec">
             Productos comprados
           </label>
           <div className="flex items-center gap-2">
@@ -975,7 +882,7 @@ function PurchaseTab(props: {
               type="button"
               onClick={props.onScanReceipt}
               disabled={props.scanning}
-              className="h-8 px-3 rounded-xl bg-violet-500/15 border border-violet-500/30 text-violet-300 text-[10px] font-semibold uppercase tracking-[0.1em] flex items-center gap-1 active:scale-95 disabled:opacity-50"
+              className="h-[44px] px-3 rounded-md border border-bd-strong bg-surf-2 text-tx-pri text-[14px] font-semibold flex items-center gap-1 active:scale-95 disabled:opacity-50"
             >
               {props.scanning ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
               {props.scanning ? "Escaneando…" : "Escanear ticket"}
@@ -983,7 +890,7 @@ function PurchaseTab(props: {
             <button
               type="button"
               onClick={props.addLine}
-              className="h-8 px-3 rounded-xl bg-[var(--brand-soft)] border border-[var(--brand)] text-[var(--brand)] text-[10px] font-semibold uppercase tracking-[0.1em] flex items-center gap-1 active:scale-95"
+              className="h-[44px] px-3 rounded-md border border-bd-strong bg-surf-2 text-tx-pri text-[14px] font-semibold flex items-center gap-1 active:scale-95"
             >
               <Plus size={12} /> Agregar
             </button>
@@ -992,9 +899,9 @@ function PurchaseTab(props: {
 
         {props.lines.length === 0 ? (
           <div className="rounded-2xl bg-white/5 border border-dashed border-white/10 p-6 text-center space-y-2">
-            <Camera size={28} className="text-white/30 mx-auto" />
-            <p className="text-[12px] text-white/40">
-              Toca <strong className="text-violet-300">&quot;Escanear ticket&quot;</strong> para llenar la lista con IA,
+            <Camera size={28} className="text-tx-sec mx-auto" />
+            <p className="text-[12px] text-tx-sec">
+              Toca <strong className="text-tx-pri">&quot;Escanear ticket&quot;</strong> para llenar la lista con IA,
               o <strong className="text-[var(--brand)]">&quot;Agregar&quot;</strong> para meterlos a mano.
             </p>
           </div>
@@ -1012,7 +919,7 @@ function PurchaseTab(props: {
                 }`}
               >
                 {needsMatch && (
-                  <div className="col-span-12 flex items-center gap-2 text-[10px] font-bold text-[var(--warning)] pb-1 pl-1">
+                  <div className="col-span-12 flex items-center gap-2 text-[12px] font-bold text-[var(--warning)] pb-1 pl-1">
                     <FileWarning size={12} />
                     <span>IA detectó &quot;{line.scannedName}&quot; — elige el ingrediente correcto:</span>
                   </div>
@@ -1034,18 +941,18 @@ function PurchaseTab(props: {
                 <input
                   type="number"
                   inputMode="decimal"
-                  placeholder="Qty"
+                  placeholder="Cantidad"
                   value={line.qty}
                   onChange={(e) => props.updateLine(idx, { qty: e.target.value })}
                   className="col-span-4 sm:col-span-2 h-10 bg-white/5 border border-white/10 rounded-lg px-3 text-xs text-white outline-none tabular-nums"
                 />
-                <span className="col-span-2 sm:col-span-1 text-[10px] text-white/40 text-center">
+                <span className="col-span-2 sm:col-span-1 text-[12px] text-tx-sec text-center">
                   {line.baseUnit.toLowerCase()}
                 </span>
                 <input
                   type="number"
                   inputMode="decimal"
-                  placeholder="Precio/u"
+                  placeholder="Precio c/u"
                   value={line.unitPrice}
                   onChange={(e) => props.updateLine(idx, { unitPrice: e.target.value })}
                   className="col-span-4 sm:col-span-3 h-10 bg-white/5 border border-white/10 rounded-lg px-3 text-xs text-white outline-none tabular-nums"
@@ -1053,7 +960,7 @@ function PurchaseTab(props: {
                 <button
                   type="button"
                   onClick={() => props.removeLine(idx)}
-                  className="col-span-2 sm:col-span-1 h-10 rounded-lg bg-red-500/10 border border-red-500/30 text-red-400 flex items-center justify-center active:scale-95"
+                  className="col-span-2 sm:col-span-1 h-10 rounded-lg bg-danger-soft border border-danger text-danger flex items-center justify-center active:scale-95"
                 >
                   <Trash2 size={14} />
                 </button>
@@ -1065,8 +972,8 @@ function PurchaseTab(props: {
       </div>
 
       <div className="flex items-center justify-between pt-3 border-t border-white/5">
-        <span className="text-[10px] font-semibold uppercase tracking-[0.25em] text-white/40">Total</span>
-        <span className="text-2xl font-black tabular-nums text-[var(--brand)]">${props.purchaseTotal.toFixed(2)}</span>
+        <span className="text-[12px] font-semibold text-tx-sec">Total</span>
+        <span className="text-2xl font-black tabular-nums text-[var(--brand)]">{money(props.purchaseTotal)}</span>
       </div>
 
       <Field label="Notas (opcional)">
@@ -1085,7 +992,7 @@ function PurchaseTab(props: {
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div>
-      <label className="text-[10px] font-semibold uppercase tracking-[0.25em] text-white/40 block mb-2">
+      <label className="text-[12px] font-semibold text-tx-sec block mb-2">
         {label}
       </label>
       {children}
@@ -1130,23 +1037,23 @@ function HistoryTab({
     <div className="space-y-4">
       {/* Resumen */}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-        <SummaryCard label="Total" amount={totals.totalAll} color="white" />
-        <SummaryCard label="Efectivo" amount={totals.byMethod.CASH_DRAWER} color="amber" />
-        <SummaryCard label="Acumulado" amount={totals.byMethod.CASH_VAULT} color="emerald" />
-        <SummaryCard label="Tarjeta" amount={totals.byMethod.CORPORATE_CARD} color="violet" />
-        <SummaryCard label="Transfer" amount={totals.byMethod.TRANSFER} color="cyan" />
+        <SummaryCard label="Total" amount={totals.totalAll} />
+        <SummaryCard label="Efectivo" amount={totals.byMethod.CASH_DRAWER} />
+        <SummaryCard label="Acumulado" amount={totals.byMethod.CASH_VAULT} />
+        <SummaryCard label="Tarjeta" amount={totals.byMethod.CORPORATE_CARD} />
+        <SummaryCard label="Transfer" amount={totals.byMethod.TRANSFER} />
       </div>
 
       {/* Lista */}
       <div className="flex items-center justify-between pt-2">
-        <span className="text-[10px] font-semibold uppercase tracking-[0.25em] text-white/40">
+        <span className="text-[12px] font-semibold text-tx-sec">
           Movimientos de hoy ({items.length})
         </span>
         <button
           type="button"
           onClick={onRefresh}
           disabled={loading}
-          className="h-8 px-3 rounded-xl bg-white/5 border border-white/10 text-white/60 text-[10px] font-semibold uppercase tracking-[0.1em] flex items-center gap-1 active:scale-95 disabled:opacity-50"
+          className="h-8 px-3 rounded-xl bg-white/5 border border-white/10 text-white/60 text-[12px] font-semibold flex items-center gap-1 active:scale-95 disabled:opacity-50"
         >
           <RefreshCw size={12} className={loading ? "animate-spin" : ""} />
           Refrescar
@@ -1161,8 +1068,8 @@ function HistoryTab({
         </div>
       ) : items.length === 0 ? (
         <div className="rounded-2xl bg-white/5 border border-dashed border-white/10 p-8 text-center space-y-2">
-          <History size={28} className="text-white/30 mx-auto" />
-          <p className="text-[12px] text-white/40">Sin movimientos registrados hoy.</p>
+          <History size={28} className="text-tx-sec mx-auto" />
+          <p className="text-[12px] text-tx-sec">Sin movimientos registrados hoy.</p>
         </div>
       ) : (
         <div className="space-y-2">
@@ -1174,15 +1081,15 @@ function HistoryTab({
               <div
                 className={`w-10 h-10 rounded-xl flex items-center justify-center text-xl shrink-0 ${
                   item.kind === "purchase"
-                    ? "bg-violet-500/10 border border-violet-500/20"
-                    : "bg-amber-500/10 border border-amber-500/20"
+                    ? "bg-info-soft border border-info"
+                    : "bg-warning-soft border border-warning"
                 }`}
               >
                 {item.icon}
               </div>
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-bold text-white truncate">{item.title}</p>
-                <p className="text-[10px] text-white/40 truncate">
+                <p className="text-[12px] text-tx-sec truncate">
                   {item.subtitle}
                   {item.createdBy && <> · por {item.createdBy}</>}
                   <> · {fmtTime(item.occurredAt)}</>
@@ -1190,9 +1097,9 @@ function HistoryTab({
               </div>
               <div className="text-right shrink-0">
                 <p className="text-base font-black tabular-nums text-white">
-                  ${item.amount.toFixed(2)}
+                  {money(item.amount)}
                 </p>
-                <p className={`text-[9px] font-semibold uppercase tracking-wider ${PAYMENT_TEXT_COLOR[item.paymentMethod]}`}>
+                <p className={`text-[12px] font-semibold ${PAYMENT_TEXT_COLOR[item.paymentMethod]}`}>
                   {PAYMENT_SHORT[item.paymentMethod]}
                 </p>
               </div>
@@ -1234,7 +1141,7 @@ function PaymentMethodPicker({
 
   return (
     <div className={className}>
-      <p className="text-[10px] font-semibold uppercase tracking-[0.25em] text-white/40 mb-2">¿Con qué se pagó?</p>
+      <p className="text-[12px] font-semibold text-tx-sec mb-2">¿Con qué se pagó?</p>
 
       {/* Paso 1 · efectivo o dinero digital */}
       <div className="grid grid-cols-2 gap-2">
@@ -1248,12 +1155,12 @@ function PaymentMethodPicker({
               onClick={() => pickChannel(c)}
               className={`h-14 rounded-2xl border flex flex-col items-center justify-center gap-1 transition-all ${
                 active
-                  ? "bg-[var(--brand-soft)] border-[var(--brand)] text-[var(--brand)]"
-                  : "bg-white/5 border-white/10 text-white/60"
+                  ? "border-tx-pri bg-tx-pri text-surf-0"
+                  : "border-bd-strong bg-surf-2 text-tx-pri"
               }`}
             >
               <Icon size={16} />
-              <span className="text-[11px] font-semibold uppercase tracking-[0.1em]">
+              <span className="text-[12px] font-semibold">
                 {c === "CASH" ? "Efectivo" : "Digital"}
               </span>
             </button>
@@ -1270,10 +1177,10 @@ function PaymentMethodPicker({
               key={pm}
               type="button"
               onClick={() => onChange(pm)}
-              className={`h-11 rounded-xl border text-[10.5px] font-semibold uppercase tracking-[0.08em] transition-all ${
+              className={`h-11 rounded-xl border text-[12px] font-semibold transition-all ${
                 active
-                  ? "bg-white/10 border-white/30 text-white"
-                  : "bg-transparent border-white/10 text-white/45"
+                  ? "border-tx-pri bg-tx-pri text-surf-0"
+                  : "border-bd-strong bg-surf-2 text-tx-pri"
               }`}
             >
               {PAYMENT_LABELS[pm]}
@@ -1284,18 +1191,18 @@ function PaymentMethodPicker({
 
       {/* Qué le pasa a la caja */}
       {value === "CASH_DRAWER" ? (
-        <p className="mt-2 text-[10px] text-[var(--warning)] flex items-center gap-1.5">
+        <p className="mt-2 text-[12px] text-[var(--warning)] flex items-center gap-1.5">
           <AlertTriangle size={12} />
           Se descontará del turno de caja abierto. Requiere turno activo.
         </p>
       ) : (
-        <p className="mt-2 text-[10px] text-emerald-400 flex items-center gap-1.5 flex-wrap">
+        <p className="mt-2 text-[12px] text-success flex items-center gap-1.5 flex-wrap">
           <Vault size={12} />
           {value === "CASH_VAULT" ? "Sale del efectivo acumulado." : "Sale del saldo digital (banco)."}
           {" "}No afecta el corte de caja.
           {vault && (
-            <span className="text-white/50">
-              · Saldo ${(value === "CASH_VAULT" ? vault.cash : vault.digital).toFixed(2)}
+            <span className="text-tx-sec">
+              · Saldo {money(value === "CASH_VAULT" ? vault.cash : vault.digital)}
             </span>
           )}
         </p>
@@ -1304,35 +1211,16 @@ function PaymentMethodPicker({
   );
 }
 
-function SummaryCard({
-  label,
-  amount,
-  color,
-}: {
-  label: string;
-  amount: number;
-  color: "white" | "amber" | "emerald" | "violet" | "cyan";
-}) {
-  const tone = {
-    white: "border-white/10 text-white",
-    amber: "border-amber-500/30 text-amber-400 bg-amber-500/5",
-    emerald: "border-emerald-500/30 text-emerald-400 bg-emerald-500/5",
-    violet: "border-violet-500/30 text-violet-400 bg-violet-500/5",
-    cyan: "border-cyan-500/30 text-cyan-400 bg-cyan-500/5",
-  }[color];
+function SummaryCard({ label, amount }: { label: string; amount: number }) {
   return (
-    <div className={`p-3 rounded-xl border ${tone}`}>
-      <p className="text-[9px] font-semibold uppercase tracking-[0.14em] opacity-70">{label}</p>
-      <p className="text-lg font-black tabular-nums mt-0.5">${amount.toFixed(2)}</p>
+    <div className="rounded-md border border-bd bg-surf-2 p-3">
+      <p className="text-[14px] text-tx-sec">{label}</p>
+      <p className="text-[17px] font-bold tabular-nums">{money(amount)}</p>
     </div>
   );
 }
 
 // ── SalaryTab · pago de sueldo asignado a un trabajador ──────────────────
-const SALARY_ROLE_LABEL: Record<string, string> = {
-  ADMIN: "Admin", OWNER: "Dueño", MANAGER: "Gerente", CASHIER: "Cajero",
-  WAITER: "Mesero", DELIVERY: "Repartidor", COOK: "Cocina", KITCHEN: "Cocina",
-};
 
 function SalaryTab(props: {
   employees: PayrollEmployee[];
@@ -1380,21 +1268,21 @@ function SalaryTab(props: {
     return (
       <div className="space-y-4">
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2 text-white/50">
+          <div className="flex items-center gap-2 text-tx-sec">
             <Users size={14} />
-            <p className="text-[11px] font-semibold uppercase tracking-[0.15em]">Elige un trabajador</p>
+            <p className="text-[12px] font-semibold">Elige un trabajador</p>
           </div>
           <button
             type="button"
             onClick={props.onOpenReport}
-            className="h-8 px-3 rounded-xl bg-white/5 border border-white/10 text-white/60 text-[10px] font-semibold uppercase tracking-[0.1em] flex items-center gap-1 active:scale-95"
+            className="h-8 px-3 rounded-xl bg-white/5 border border-white/10 text-white/60 text-[12px] font-semibold flex items-center gap-1 active:scale-95"
           >
             <History size={12} /> Histórico
           </button>
         </div>
         {props.employees.length === 0 ? (
           <div className="rounded-2xl bg-white/5 border border-dashed border-white/10 p-8 text-center">
-            <p className="text-[12px] text-white/40">No hay trabajadores activos.</p>
+            <p className="text-[12px] text-tx-sec">No hay trabajadores activos.</p>
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -1407,10 +1295,10 @@ function SalaryTab(props: {
               >
                 <div className="min-w-0">
                   <p className="text-sm font-bold text-white truncate">{e.name.trim()}</p>
-                  <p className="text-[10px] text-white/40 uppercase tracking-wider">{SALARY_ROLE_LABEL[e.role] || e.role}</p>
+                  <p className="text-[12px] text-tx-sec">{roleLabel(e.role)}</p>
                 </div>
-                <span className={`text-[11px] font-bold tabular-nums shrink-0 ${e.dailyRate != null ? "text-[var(--brand)]" : "text-white/30"}`}>
-                  {e.dailyRate != null ? `$${e.dailyRate.toFixed(0)}/día` : "sin tarifa"}
+                <span className={`text-[12px] font-bold tabular-nums shrink-0 ${e.dailyRate != null ? "text-[var(--brand)]" : "text-tx-sec"}`}>
+                  {e.dailyRate != null ? `${bill(e.dailyRate)}/día` : "sin tarifa"}
                 </span>
               </button>
             ))}
@@ -1427,16 +1315,16 @@ function SalaryTab(props: {
       <button
         type="button"
         onClick={props.onBack}
-        className="flex items-center gap-1.5 text-[11px] font-semibold text-white/50 uppercase tracking-[0.15em] active:scale-95"
+        className="flex items-center gap-1.5 text-[12px] font-semibold text-tx-sec active:scale-95"
       >
         <ChevronLeft size={14} /> Elegir otro
       </button>
 
       <div className="rounded-2xl bg-[var(--brand-soft)] border border-[var(--brand)] p-4">
         <p className="text-lg font-black text-white">{emp.name.trim()}</p>
-        <p className="text-[10px] text-white/50 uppercase tracking-wider">
-          {SALARY_ROLE_LABEL[emp.role] || emp.role}
-          {emp.dailyRate != null ? ` · tarifa $${emp.dailyRate.toFixed(2)}/día` : " · sin tarifa configurada"}
+        <p className="text-[12px] text-tx-sec">
+          {roleLabel(emp.role)}
+          {emp.dailyRate != null ? ` · tarifa ${money(emp.dailyRate)}/día` : " · sin tarifa configurada"}
         </p>
       </div>
 
@@ -1469,8 +1357,8 @@ function SalaryTab(props: {
         </Field>
       </div>
       {emp.dailyRate != null && (
-        <p className="-mt-3 text-[10px] text-white/40">
-          Sugerido: ${emp.dailyRate.toFixed(2)} × {props.salaryDays || 0} día(s). Puedes editar el monto libremente.
+        <p className="-mt-3 text-[12px] text-tx-sec">
+          Sugerido: {money(emp.dailyRate)} × {props.salaryDays || 0} día(s). Puedes editar el monto libremente.
         </p>
       )}
 
@@ -1486,12 +1374,12 @@ function SalaryTab(props: {
         type="button"
         onClick={props.onPay}
         disabled={props.submitting}
-        className="w-full h-12 rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] text-[12px] font-black uppercase tracking-[0.15em] flex items-center justify-center gap-2 shadow-[0_4px_20px_var(--brand-glow)] active:scale-95 disabled:opacity-50"
+        className="w-full h-12 rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] text-[12px] font-black flex items-center justify-center gap-2 active:scale-95 disabled:opacity-50"
       >
         {props.submitting ? (
           <><Loader2 size={14} className="animate-spin" /> Pagando…</>
         ) : (
-          <><HandCoins size={14} /> Pagar sueldo{props.salaryAmount ? ` · $${(parseFloat(props.salaryAmount) || 0).toFixed(2)}` : ""}</>
+          <><HandCoins size={14} /> Pagar sueldo{props.salaryAmount ? ` · ${money(parseFloat(props.salaryAmount) || 0)}` : ""}</>
         )}
       </button>
 
@@ -1514,21 +1402,21 @@ function PaidTodayList({
   return (
     <div className="pt-3 border-t border-white/5 space-y-2">
       <div className="flex items-center justify-between">
-        <span className="text-[10px] font-semibold uppercase tracking-[0.2em] text-white/40">
-          Pagados hoy ({items.length}) · ${total.toFixed(2)}
+        <span className="text-[12px] font-semibold text-tx-sec">
+          Pagados hoy ({items.length}) · {money(total)}
         </span>
-        <button type="button" onClick={onRefresh} className="text-white/40 active:scale-95">
+        <button type="button" onClick={onRefresh} aria-label="Actualizar" className="flex h-[44px] w-[44px] items-center justify-center text-tx-sec">
           <RefreshCw size={12} />
         </button>
       </div>
       {items.length === 0 ? (
-        <p className="text-[11px] text-white/30">Aún no has pagado sueldos hoy.</p>
+        <p className="text-[12px] text-tx-sec">Aún no has pagado sueldos hoy.</p>
       ) : (
         <div className="space-y-1.5">
           {items.map((p) => (
             <div key={p.id} className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white/5 border border-white/10">
               <span className="text-[12px] text-white/80 truncate">{nameById.get(p.employeeId) || p.concept}</span>
-              <span className="text-[12px] font-bold tabular-nums text-white shrink-0">${Number(p.amount || 0).toFixed(2)}</span>
+              <span className="text-[12px] font-bold tabular-nums text-white shrink-0">{money(Number(p.amount || 0))}</span>
             </div>
           ))}
         </div>
@@ -1557,7 +1445,7 @@ function SalaryReport({
       <button
         type="button"
         onClick={onBack}
-        className="flex items-center gap-1.5 text-[11px] font-semibold text-white/50 uppercase tracking-[0.15em] active:scale-95"
+        className="flex items-center gap-1.5 text-[12px] font-semibold text-tx-sec active:scale-95"
       >
         <ChevronLeft size={14} /> Volver
       </button>
@@ -1568,7 +1456,7 @@ function SalaryReport({
             key={r}
             type="button"
             onClick={() => onChangeRange(r)}
-            className={`h-9 px-4 rounded-xl border text-[11px] font-semibold uppercase tracking-[0.1em] ${
+            className={`h-9 px-4 rounded-xl border text-[12px] font-semibold ${
               range === r ? "bg-[var(--brand-soft)] border-[var(--brand)] text-[var(--brand)]" : "bg-white/5 border-white/10 text-white/60"
             }`}
           >
@@ -1585,25 +1473,25 @@ function SalaryReport({
         </div>
       ) : rows.length === 0 ? (
         <div className="rounded-2xl bg-white/5 border border-dashed border-white/10 p-8 text-center">
-          <p className="text-[12px] text-white/40">Sin pagos de sueldo en el periodo.</p>
+          <p className="text-[12px] text-tx-sec">Sin pagos de sueldo en el periodo.</p>
         </div>
       ) : (
         <>
           <div className="flex items-center justify-between px-1">
-            <span className="text-[10px] font-semibold uppercase tracking-[0.2em] text-white/40">Total pagado</span>
-            <span className="text-lg font-black tabular-nums text-[var(--brand)]">${Number(report?.totalPaid || 0).toFixed(2)}</span>
+            <span className="text-[12px] font-semibold text-tx-sec">Total pagado</span>
+            <span className="text-lg font-black tabular-nums text-[var(--brand)]">{money(Number(report?.totalPaid || 0))}</span>
           </div>
           <div className="space-y-2">
             {rows.map((r) => (
               <div key={r.employeeId} className="flex items-center justify-between gap-3 p-3 rounded-xl bg-white/5 border border-white/10">
                 <div className="min-w-0">
                   <p className="text-sm font-bold text-white truncate">{r.name}</p>
-                  <p className="text-[10px] text-white/40">
+                  <p className="text-[12px] text-tx-sec">
                     {r.payments} pago{r.payments === 1 ? "" : "s"}
                     {r.totalDays ? ` · ${r.totalDays} día${r.totalDays === 1 ? "" : "s"}` : ""}
                   </p>
                 </div>
-                <span className="text-sm font-black tabular-nums text-white shrink-0">${Number(r.totalPaid || 0).toFixed(2)}</span>
+                <span className="text-sm font-black tabular-nums text-white shrink-0">{money(Number(r.totalPaid || 0))}</span>
               </div>
             ))}
           </div>

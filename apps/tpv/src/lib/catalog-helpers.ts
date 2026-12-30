@@ -3,34 +3,46 @@ import type { Product } from "@/store/ticketStore";
 export const CATALOG_REFRESH_EVENT = "tpv:catalog:refresh";
 
 export function itemsLabel(n: number): string {
-  return `${n} ${n === 1 ? "item" : "items"}`;
+  return `${n} ${n === 1 ? "producto" : "productos"}`;
 }
 
-export function fuzzyFilter(products: Product[], query: string): Product[] {
-  const normalizedQuery = normalize(query);
+// "Coca-Cola" y "coca cola" son lo mismo para quien busca.
+const words = (value: unknown) => normalize(value).split(/[^a-z0-9ñ]+/).filter(Boolean);
+
+/** Qué tan bien coincide un nombre: 0 = no coincide. Todas las palabras escritas
+ *  deben estar; antes bastaba con que las letras aparecieran en orden y "coca"
+ *  devolvía Baileys Chocolate. */
+function matchScore(name: string, query: string[]): number {
+  const own = words(name);
+  const joined = own.join("");
+  if (query.every((q) => own.some((w) => w.startsWith(q)))) return own[0]?.startsWith(query[0]!) ? 4 : 3;
+  if (joined.includes(query.join(""))) return 2;
+  return query.every((q) => q.length >= 3 && joined.includes(q)) ? 1 : 0;
+}
+
+export interface ProductMatch {
+  product: Product;
+  /** La marca o tamaño que coincidió, cuando el nombre por sí solo no lo dice. */
+  variant?: string;
+}
+
+/** Busca por nombre y por variante (la marca de un refresco vive en la variante). */
+export function searchProducts(products: Product[], text: string): ProductMatch[] {
+  const query = words(text);
+  if (query.length === 0) return products.map((product) => ({ product }));
   return products
-    .map((product) => ({
-      product,
-      score: fuzzyScore(normalize(product.name), normalizedQuery),
-    }))
-    .filter((item) => item.score > 0)
+    .flatMap((product): (ProductMatch & { score: number })[] => {
+      const byName = matchScore(product.name, query);
+      if (byName > 0) return [{ product, score: byName * 10 }];
+      const best = (product.variants ?? [])
+        .filter((v) => v.isAvailable !== false)
+        // "coca 600": una palabra en el producto y otra en la variante también vale.
+        .map((v) => ({ name: v.name, score: Math.max(matchScore(v.name, query), matchScore(`${product.name} ${v.name}`, query)) }))
+        .sort((a, b) => b.score - a.score)[0];
+      return best && best.score > 0 ? [{ product, score: best.score, variant: best.name }] : [];
+    })
     .sort((a, b) => b.score - a.score || a.product.name.localeCompare(b.product.name))
-    .map((item) => item.product);
-}
-
-export function fuzzyScore(value: string, query: string): number {
-  if (!query) return 1;
-  if (value.includes(query)) return 100 - value.indexOf(query);
-
-  let score = 0;
-  let queryIndex = 0;
-  for (let i = 0; i < value.length && queryIndex < query.length; i += 1) {
-    if (value[i] === query[queryIndex]) {
-      score += 3;
-      queryIndex += 1;
-    }
-  }
-  return queryIndex === query.length ? score : 0;
+    .map(({ product, variant }) => ({ product, variant }));
 }
 
 export function getCategoryIdOrName(category: unknown): string {

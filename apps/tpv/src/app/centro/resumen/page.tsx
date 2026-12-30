@@ -1,5 +1,6 @@
 "use client";
 
+import { bill } from "@/lib/format";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
@@ -25,10 +26,6 @@ interface SummaryResponse {
   alerts: Array<{ severity: "info" | "warn" | "err"; message: string; cta?: { label: string; href: string } }>;
 }
 
-const fmtMoney = (n: number) =>
-  Number.isFinite(n)
-    ? n.toLocaleString("es-MX", { style: "currency", currency: "MXN", minimumFractionDigits: 0 })
-    : "—";
 
 const fmtPct = (n: number) => (Number.isFinite(n) ? `${n.toFixed(1)}%` : "—");
 
@@ -51,7 +48,7 @@ export default function CentroResumenPage() {
 
   if (error) {
     return (
-      <div className="max-w-2xl mx-auto mt-12 p-6 rounded-2xl bg-red-500/10 border border-red-500/30 text-red-200 text-center">
+      <div className="max-w-2xl mx-auto mt-12 p-6 rounded-2xl bg-danger-soft border border-danger text-danger text-center">
         <AlertTriangle className="mx-auto mb-3" size={22} />
         <p className="text-sm font-semibold">{error}</p>
       </div>
@@ -60,9 +57,9 @@ export default function CentroResumenPage() {
 
   if (!data) {
     return (
-      <div className="flex flex-col items-center justify-center py-20 text-white/40">
+      <div className="flex flex-col items-center justify-center py-20 text-tx-sec">
         <Loader2 className="animate-spin mb-3" size={26} />
-        <span className="text-[10px] font-semibold uppercase tracking-[0.3em]">Cargando KPIs…</span>
+        <span className="text-[12px] font-semibold">Cargando KPIs…</span>
       </div>
     );
   }
@@ -91,15 +88,15 @@ export default function CentroResumenPage() {
         />
         <KpiCard
           label="Ventas · hoy"
-          value={fmtMoney(data.today.revenue)}
-          sub={`${data.today.ordersCount} órdenes · ${fmtMoney(data.today.avgTicket)} prom.`}
+          value={bill(data.today.revenue)}
+          sub={`${data.today.ordersCount} órdenes · ${bill(data.today.avgTicket)} prom.`}
           Icon={DollarSign}
           accent="amber"
         />
         <KpiCard
           label="CMV · hoy"
-          value={fmtMoney(data.today.foodCost)}
-          sub={`Margen $: ${fmtMoney(data.today.margin)}`}
+          value={bill(data.today.foodCost)}
+          sub={`Margen $: ${bill(data.today.margin)}`}
           Icon={ShoppingBag}
           accent="violet"
         />
@@ -108,32 +105,32 @@ export default function CentroResumenPage() {
       {/* Panel: Alertas */}
       <section className="rounded-2xl bg-white/5 border border-white/10 p-5">
         <div className="flex items-center justify-between mb-4">
-          <h3 className="text-[11px] font-semibold tracking-[0.25em] text-white/50 uppercase">
+          <h3 className="text-[12px] font-semibold text-tx-sec">
             Alertas
           </h3>
-          <span className="text-[10px] font-semibold tracking-widest text-white/30">
+          <span className="text-[12px] font-semibold text-tx-sec">
             {data.alerts.length} {data.alerts.length === 1 ? "evento" : "eventos"}
           </span>
         </div>
         {data.alerts.length === 0 ? (
-          <p className="text-sm text-white/40 py-4 text-center">
+          <p className="text-sm text-tx-sec py-4 text-center">
             Sin alertas. Todo dentro de rango.
           </p>
         ) : (
           <ul className="flex flex-col gap-2">
             {data.alerts.map((a, i) => {
               const tone = a.severity === "err"
-                ? "bg-red-500/10 border-red-500/30 text-red-200"
+                ? "bg-danger-soft border-danger text-danger"
                 : a.severity === "warn"
                 ? "bg-[var(--warning-soft)] border-[var(--warning)] text-[var(--warning)]"
-                : "bg-sky-500/10 border-sky-500/30 text-sky-200";
+                : "bg-info-soft border-info text-info";
               return (
                 <li key={i} className={`flex items-start justify-between gap-3 p-3.5 rounded-xl border ${tone}`}>
                   <p className="text-[13px] font-semibold leading-snug">{a.message}</p>
                   {a.cta && (
                     <Link
                       href={a.cta.href}
-                      className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold bg-white/10 hover:bg-white/15 transition-colors"
+                      className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] font-semibold bg-white/10 hover:bg-white/15 transition-colors"
                     >
                       {a.cta.label} <ArrowRight size={11} strokeWidth={3} />
                     </Link>
@@ -149,13 +146,13 @@ export default function CentroResumenPage() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
         <Panel title="Costos al alza · 30d" cta={{ label: "Ver histórico", href: "/centro/costos" }}>
           {data.last30d.risingCosts.length === 0 ? (
-            <p className="text-sm text-white/40 py-4 text-center">Sin alzas significativas (&gt;10%).</p>
+            <p className="text-sm text-tx-sec py-4 text-center">Sin alzas significativas (&gt;10%).</p>
           ) : (
             <ul className="flex flex-col divide-y divide-white/5">
               {data.last30d.risingCosts.map((r) => (
                 <li key={r.ingredientId} className="flex items-center justify-between py-2.5">
                   <span className="text-sm font-semibold text-white truncate">{r.name}</span>
-                  <span className="text-sm font-semibold text-rose-300 tabular-nums">
+                  <span className="text-sm font-semibold text-danger tabular-nums">
                     +{r.changePct.toFixed(1)}%
                   </span>
                 </li>
@@ -166,14 +163,14 @@ export default function CentroResumenPage() {
 
         <Panel title="Top variance · 30d" cta={{ label: "Ver variance", href: "/centro/variance" }}>
           {data.last30d.topVarianceIngredients.length === 0 ? (
-            <p className="text-sm text-white/40 py-4 text-center">Sin variance acumulada.</p>
+            <p className="text-sm text-tx-sec py-4 text-center">Sin variance acumulada.</p>
           ) : (
             <ul className="flex flex-col divide-y divide-white/5">
               {data.last30d.topVarianceIngredients.map((v, i) => (
                 <li key={i} className="flex items-center justify-between py-2.5">
                   <span className="text-sm font-semibold text-white truncate">{v.name}</span>
-                  <span className="text-sm font-semibold text-amber-300 tabular-nums">
-                    {fmtMoney(Math.abs(v.costImpact))}
+                  <span className="text-sm font-semibold text-warning tabular-nums">
+                    {bill(Math.abs(v.costImpact))}
                   </span>
                 </li>
               ))}
@@ -184,16 +181,16 @@ export default function CentroResumenPage() {
 
       {/* 30d resumen línea */}
       <section className="rounded-2xl bg-white/5 border border-white/10 p-5">
-        <h3 className="text-[11px] font-semibold tracking-[0.25em] text-white/50 uppercase mb-3">
+        <h3 className="text-[12px] font-semibold text-tx-sec mb-3">
           Últimos 30 días
         </h3>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <Mini label="Ventas" value={fmtMoney(data.last30d.revenue)} />
+          <Mini label="Ventas" value={bill(data.last30d.revenue)} />
           <Mini label="Food cost %" value={fmtPct(data.last30d.foodCostPct)} />
           <Mini label="Margen %" value={fmtPct(data.last30d.marginPct)} />
           <Mini
             label={`Mermas${data.last30d.wasteCount ? ` (${data.last30d.wasteCount})` : ""}`}
-            value={fmtMoney(data.last30d.wasteCost ?? 0)}
+            value={bill(data.last30d.wasteCost ?? 0)}
             tone="rose"
           />
         </div>
@@ -214,10 +211,10 @@ function KpiCard({
   accent: "rose" | "emerald" | "amber" | "violet";
 }) {
   const accentMap = {
-    rose:    { bg: "bg-rose-500/15",    border: "border-rose-500/30",    text: "text-rose-300" },
-    emerald: { bg: "bg-emerald-500/15", border: "border-emerald-500/30", text: "text-emerald-300" },
-    amber:   { bg: "bg-amber-500/15",   border: "border-amber-500/30",   text: "text-amber-300" },
-    violet:  { bg: "bg-violet-500/15",  border: "border-violet-500/30",  text: "text-violet-300" },
+    rose:    { bg: "bg-danger-soft",    border: "border-danger",    text: "text-danger" },
+    emerald: { bg: "bg-success-soft", border: "border-success", text: "text-success" },
+    amber:   { bg: "bg-warning-soft",   border: "border-warning",   text: "text-warning" },
+    violet:  { bg: "bg-info-soft",  border: "border-info",  text: "text-info" },
   }[accent];
 
   const positiveIsGood = !deltaInvert;
@@ -227,7 +224,7 @@ function KpiCard({
   return (
     <div className="rounded-2xl bg-white/5 border border-white/10 p-4 flex flex-col gap-2.5">
       <div className="flex items-center justify-between">
-        <span className="text-[10px] font-semibold tracking-[0.14em] text-white/40 uppercase leading-tight">
+        <span className="text-[12px] font-semibold text-tx-sec leading-tight">
           {label}
         </span>
         <div className={`w-8 h-8 rounded-xl flex items-center justify-center ${accentMap.bg} border ${accentMap.border}`}>
@@ -236,12 +233,12 @@ function KpiCard({
       </div>
       <div className="text-2xl font-black text-white tabular-nums leading-tight">{value}</div>
       {delta != null && Number.isFinite(delta) && Math.abs(delta) > 0.05 && (
-        <div className={`inline-flex items-center gap-1 text-[11px] font-bold ${isBetter ? "text-emerald-300" : "text-rose-300"}`}>
+        <div className={`inline-flex items-center gap-1 text-[12px] font-bold ${isBetter ? "text-success" : "text-danger"}`}>
           {isPositive ? <TrendingUp size={11} /> : <TrendingDown size={11} />}
           {delta > 0 ? "+" : ""}{delta.toFixed(1)} pts vs ayer
         </div>
       )}
-      {sub && <div className="text-[11px] font-semibold text-white/50 truncate">{sub}</div>}
+      {sub && <div className="text-[12px] font-semibold text-tx-sec truncate">{sub}</div>}
     </div>
   );
 }
@@ -250,13 +247,13 @@ function Panel({ title, cta, children }: { title: string; cta?: { label: string;
   return (
     <section className="rounded-2xl bg-white/5 border border-white/10 p-5">
       <div className="flex items-center justify-between mb-3">
-        <h3 className="text-[11px] font-semibold tracking-[0.25em] text-white/50 uppercase">
+        <h3 className="text-[12px] font-semibold text-tx-sec">
           {title}
         </h3>
         {cta && (
           <Link
             href={cta.href}
-            className="inline-flex items-center gap-1.5 text-[10px] font-semibold tracking-widest text-[var(--brand)] hover:text-[var(--brand)]"
+            className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--brand)] hover:text-[var(--brand)]"
           >
             {cta.label} <ArrowRight size={11} strokeWidth={3} />
           </Link>
@@ -268,10 +265,10 @@ function Panel({ title, cta, children }: { title: string; cta?: { label: string;
 }
 
 function Mini({ label, value, tone }: { label: string; value: string; tone?: "rose" | "emerald" }) {
-  const valueTone = tone === "rose" ? "text-rose-300" : tone === "emerald" ? "text-emerald-300" : "text-white";
+  const valueTone = tone === "rose" ? "text-danger" : tone === "emerald" ? "text-success" : "text-white";
   return (
     <div className="rounded-xl bg-white/5 border border-white/10 p-3 flex flex-col gap-1">
-      <span className="text-[9px] font-semibold tracking-[0.14em] text-white/40 uppercase">{label}</span>
+      <span className="text-[12px] font-semibold text-tx-sec">{label}</span>
       <span className={`text-base font-black ${valueTone} tabular-nums`}>{value}</span>
     </div>
   );

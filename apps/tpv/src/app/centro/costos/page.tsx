@@ -126,7 +126,7 @@ export default function CentroCostosPage() {
 
   if (error) {
     return (
-      <div className="max-w-2xl mx-auto mt-12 p-6 rounded-2xl bg-red-500/10 border border-red-500/30 text-red-200 text-center">
+      <div className="max-w-2xl mx-auto mt-12 p-6 rounded-2xl bg-danger-soft border border-danger text-danger text-center">
         <AlertTriangle className="mx-auto mb-3" size={22} />
         <p className="text-sm font-semibold">{error}</p>
       </div>
@@ -134,9 +134,9 @@ export default function CentroCostosPage() {
   }
   if (!list) {
     return (
-      <div className="flex flex-col items-center justify-center py-20 text-white/40">
+      <div className="flex flex-col items-center justify-center py-20 text-tx-sec">
         <Loader2 className="animate-spin mb-3" size={26} />
-        <span className="text-[10px] font-semibold uppercase tracking-[0.3em]">Cargando histórico…</span>
+        <span className="text-[12px] font-semibold">Cargando histórico…</span>
       </div>
     );
   }
@@ -146,10 +146,10 @@ export default function CentroCostosPage() {
       {/* Lista */}
       <section className="rounded-2xl bg-white/5 border border-white/10 overflow-hidden">
         <header className="px-4 py-3 border-b border-white/10 flex items-center justify-between">
-          <h3 className="text-[11px] font-semibold tracking-[0.25em] text-white/50 uppercase">
+          <h3 className="text-[12px] font-semibold text-tx-sec">
             Ingredientes
           </h3>
-          <span className="text-[10px] font-semibold text-white/30">{list.length}</span>
+          <span className="text-[12px] font-semibold text-tx-sec">{list.length}</span>
         </header>
         <ul className="divide-y divide-white/5 max-h-[70vh] overflow-auto">
           {list.map((row) => {
@@ -164,18 +164,18 @@ export default function CentroCostosPage() {
                 >
                   <div className="min-w-0">
                     <div className="text-sm font-bold text-white truncate">{row.ingredient.name}</div>
-                    <div className="text-[11px] text-white/40 tabular-nums">{fmtMoney(row.ingredient.cost)} / {row.ingredient.unit}</div>
+                    <div className="text-[12px] text-tx-sec tabular-nums">{fmtMoney(row.ingredient.cost)} / {row.ingredient.unit}</div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     {isFlat ? (
-                      <span className="text-[11px] font-bold text-white/40">—</span>
+                      <span className="text-[12px] font-bold text-tx-sec">—</span>
                     ) : (
-                      <span className={`inline-flex items-center gap-0.5 text-[11px] font-semibold tabular-nums ${isUp ? "text-rose-300" : "text-emerald-300"}`}>
+                      <span className={`inline-flex items-center gap-0.5 text-[12px] font-semibold tabular-nums ${isUp ? "text-danger" : "text-success"}`}>
                         {isUp ? <TrendingUp size={11} /> : <TrendingDown size={11} />}
                         {isUp ? "+" : ""}{row.changePct30d.toFixed(1)}%
                       </span>
                     )}
-                    <ChevronRight size={13} className="text-white/30" />
+                    <ChevronRight size={13} className="text-tx-sec" />
                   </div>
                 </button>
               </li>
@@ -187,14 +187,14 @@ export default function CentroCostosPage() {
       {/* Detalle */}
       <section className="rounded-2xl bg-white/5 border border-white/10 overflow-hidden flex flex-col">
         {!selectedId ? (
-          <div className="flex-1 flex items-center justify-center text-center p-10 text-white/40">
+          <div className="flex-1 flex items-center justify-center text-center p-10 text-tx-sec">
             <p className="text-sm max-w-sm">
               Selecciona un ingrediente para ver su evolución de costo y los platos afectados.
             </p>
           </div>
         ) : loadingDetail || !detail ? (
           <div className="flex-1 flex items-center justify-center">
-            <Loader2 className="animate-spin text-white/40" size={22} />
+            <Loader2 className="animate-spin text-tx-sec" size={22} />
           </div>
         ) : (
           <CostDetail data={detail} />
@@ -218,8 +218,8 @@ function CostDetail({ data }: { data: CostHistoryResponse }) {
           <span className="text-2xl font-black text-white tabular-nums">
             {data.currentCost.toLocaleString("es-MX", { style: "currency", currency: "MXN", minimumFractionDigits: 2, maximumFractionDigits: 4 })}
           </span>
-          <span className="text-[11px] text-white/40">/ {data.unit}</span>
-          <span className={`ml-auto text-[12px] font-semibold tabular-nums ${data.changePct30d > 0 ? "text-rose-300" : data.changePct30d < 0 ? "text-emerald-300" : "text-white/40"}`}>
+          <span className="text-[12px] text-tx-sec">/ {data.unit}</span>
+          <span className={`ml-auto text-[12px] font-semibold tabular-nums ${data.changePct30d > 0 ? "text-danger" : data.changePct30d < 0 ? "text-success" : "text-tx-sec"}`}>
             {data.changePct30d > 0 ? "+" : ""}{data.changePct30d.toFixed(1)}% · 30d
           </span>
         </div>
@@ -241,7 +241,7 @@ function CostDetail({ data }: { data: CostHistoryResponse }) {
               points={sparkline.fill}
             />
           </svg>
-          <div className="flex justify-between text-[9px] text-white/40 mt-1 tabular-nums">
+          <div className="flex justify-between text-[12px] text-tx-sec mt-1 tabular-nums">
             <span>{fmtDate(data.history[0]!.createdAt)}</span>
             <span>{fmtDate(data.history[data.history.length - 1]!.createdAt)}</span>
           </div>
@@ -250,23 +250,23 @@ function CostDetail({ data }: { data: CostHistoryResponse }) {
 
       {/* Cambios recientes */}
       <section className="px-5 py-4">
-        <h3 className="text-[10px] font-semibold tracking-[0.25em] text-white/50 uppercase mb-2">
+        <h3 className="text-[12px] font-semibold text-tx-sec mb-2">
           Últimos cambios
         </h3>
         {data.history.length === 0 ? (
-          <p className="text-sm text-white/40">Sin historial registrado.</p>
+          <p className="text-sm text-tx-sec">Sin historial registrado.</p>
         ) : (
           <ul className="flex flex-col divide-y divide-white/5">
             {data.history.slice(-10).reverse().map((h, i) => (
               <li key={i} className="flex items-center justify-between py-2">
                 <div>
                   <div className="text-[12px] text-white tabular-nums">{fmtDate(h.createdAt)}</div>
-                  <div className="text-[10px] text-white/40">{h.reason || "manual_update"}</div>
+                  <div className="text-[12px] text-tx-sec">{h.reason || "manual_update"}</div>
                 </div>
                 <div className="text-right">
                   <div className="text-sm font-semibold text-white tabular-nums">{fmtMoney(h.cost)}</div>
                   {h.purchaseCost != null && (
-                    <div className="text-[10px] text-white/40 tabular-nums">paquete {fmtMoney(h.purchaseCost)}</div>
+                    <div className="text-[12px] text-tx-sec tabular-nums">paquete {fmtMoney(h.purchaseCost)}</div>
                   )}
                 </div>
               </li>
@@ -278,14 +278,14 @@ function CostDetail({ data }: { data: CostHistoryResponse }) {
       {/* Platos afectados */}
       {data.affectedDishes.length > 0 && (
         <section className="px-5 py-4 border-t border-white/10">
-          <h3 className="text-[10px] font-semibold tracking-[0.25em] text-white/50 uppercase mb-2">
+          <h3 className="text-[12px] font-semibold text-tx-sec mb-2">
             Platos afectados
           </h3>
           <ul className="flex flex-col divide-y divide-white/5">
             {data.affectedDishes.slice(0, 10).map((d) => (
               <li key={d.menuItemId} className="flex items-center justify-between py-2">
                 <span className="text-sm font-semibold text-white truncate">{d.name}</span>
-                <span className={`text-[12px] font-semibold tabular-nums ${d.marginImpactPct < 0 ? "text-rose-300" : "text-emerald-300"}`}>
+                <span className={`text-[12px] font-semibold tabular-nums ${d.marginImpactPct < 0 ? "text-danger" : "text-success"}`}>
                   {d.marginImpactPct > 0 ? "+" : ""}{d.marginImpactPct.toFixed(2)} pts
                 </span>
               </li>

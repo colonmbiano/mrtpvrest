@@ -3,9 +3,9 @@
 export const PAY_FILTERS: { key: string; label: string; methods: string[] | null }[] = [
   { key: "Todos", label: "Todos", methods: null },
   { key: "CASH", label: "Efectivo", methods: ["CASH", "CASH_ON_DELIVERY"] },
-  { key: "TRANSFER", label: "Transfer.", methods: ["TRANSFER", "SPEI", "OXXO"] },
+  { key: "TRANSFER", label: "Transferencia", methods: ["TRANSFER", "SPEI", "OXXO"] },
   { key: "CARD", label: "Tarjeta", methods: ["CARD", "CARD_PRESENT"] },
-  { key: "OTHER", label: "Otros", methods: ["ONLINE", "MIXED", "COURTESY", "OTHER"] },
+  { key: "OTHER", label: "Otros", methods: ["ONLINE", "MIXED", "COURTESY", "EMPLOYEE_ACCOUNT", "OTHER"] },
 ];
 
 export function matchesPayFilter(
