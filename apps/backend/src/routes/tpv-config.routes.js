@@ -1,5 +1,7 @@
 const express = require('express');
 const { prisma } = require('@mrtpvrest/database');
+const { authenticate, requireRole, requireTenantAccess } = require('../middleware/auth.middleware');
+const { parsePaymentSettings } = require('../lib/tpv-payment-settings');
 
 const router = express.Router();
 
@@ -69,6 +71,40 @@ router.get('/', async (req, res) => {
       return res.json({ ...DEFAULTS, updatedAt: null });
     }
     res.status(500).json({ error: e.message });
+  }
+});
+
+// PUT /api/tpv/config/payments — métodos de pago, propinas y ticket de la
+// sucursal desde la que se pide. Los mismos roles que entran a Ajustes del TPV.
+router.put('/payments', authenticate, requireTenantAccess, requireRole('OWNER', 'ADMIN', 'MANAGER', 'SUPER_ADMIN'), async (req, res) => {
+  const { data, error } = parsePaymentSettings(req.body);
+  if (error) return res.status(400).json({ error });
+  if (!req.locationId) return res.status(400).json({ error: 'Sucursal no identificada' });
+  try {
+    // Location no pasa por el guard de tenancy: se acota aquí al negocio del usuario.
+    const location = await prisma.location.findFirst({
+      where: {
+        id: req.locationId,
+        ...(req.user.role === 'SUPER_ADMIN' ? {} : { restaurant: { tenantId: req.user.tenantId } }),
+      },
+      select: { id: true },
+    });
+    if (!location) return res.status(404).json({ error: 'Sucursal no encontrada' });
+
+    const current = await prisma.tpvRemoteConfig.findUnique({
+      where: { locationId: location.id },
+      select: { extra: true },
+    });
+    const extra = { ...(current?.extra || {}), ...data };
+    const saved = await prisma.tpvRemoteConfig.upsert({
+      where: { locationId: location.id },
+      update: { extra },
+      create: { locationId: location.id, extra },
+    });
+    res.json({ extra: saved.extra });
+  } catch (e) {
+    console.error('PUT /tpv/config/payments:', e);
+    res.status(500).json({ error: 'No se pudo guardar. Intenta de nuevo.' });
   }
 });
 
