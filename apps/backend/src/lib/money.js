@@ -297,6 +297,35 @@ function normalizeTenders(payments, orderTotal, { tip = 0, tolerance = 1 } = {})
   return { tenders, primaryMethod, isMixed, cashCollected, sum };
 }
 
+// Métodos que sí mueven dinero y por tanto pueden llevar propina. COURTESY queda
+// fuera a propósito: una cortesía no cobra nada, así que tampoco cobra propina.
+const TIPPABLE_METHODS = new Set(Object.keys(PAYMENT_METHOD_MAP).filter((m) => m !== 'COURTESY'));
+
+/**
+ * Renglón de un cobro de MÉTODO ÚNICO con propina: total de la orden + propina.
+ *
+ * Sin renglón, el corte (summarizePayments) usa `order.total`, que no incluye la
+ * propina: el cajero la recibe pero el efectivo esperado no la cuenta. Con el
+ * renglón, la propina entra a caja igual que en el cobro mixto. No se suma
+ * `order.tip` en el corte porque los pedidos de tienda ya la traen en `total`.
+ *
+ * @returns {null | {method:string, amount:number, tip:number}} null si no aplica
+ *          (sin propina o método que no cobra) → el caller sigue sin renglón.
+ */
+function singleMethodTipTender(method, orderTotal, tip) {
+  const tipAmount = round2(Number(tip) || 0);
+  const m = String(method || '').toUpperCase().trim();
+  if (!(tipAmount > 0) || !TIPPABLE_METHODS.has(m)) return null;
+  return { method: m, amount: round2((Number(orderTotal) || 0) + tipAmount), tip: tipAmount };
+}
+
+/** ¿El cobro (método único o algún renglón) se registra como cortesía? */
+function isCourtesyCharge(paymentMethod, payments) {
+  const isCourtesy = (m) => String(m || '').toUpperCase().trim() === 'COURTESY';
+  if (Array.isArray(payments) && payments.length > 0) return payments.some((p) => isCourtesy(p?.method));
+  return isCourtesy(paymentMethod);
+}
+
 /**
  * Corte de caja: efectivo esperado y varianza.
  *   expectedCash = openingFloat + totalCash + totalCashIn − totalExpenses
@@ -329,6 +358,8 @@ module.exports = {
   computeEmployeeDiscount,
   summarizePayments,
   normalizeTenders,
+  singleMethodTipTender,
+  isCourtesyCharge,
   cashCutSummary,
   PAYMENT_METHOD_MAP,
 };
