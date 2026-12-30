@@ -25,6 +25,7 @@
 // y MARKETPLACE_MP_NOTIFICATION_URL (https, el webhook v1); sin ellos ONLINE se rechaza (409).
 
 const { computeOpenState } = require('../utils/storeHours');
+const { itemPromoActive } = require('./promo-window');
 const { activePromoPrice, APPROVED_MERCHANT } = require('./marketplace-catalog');
 const { createQuoteService } = require('./marketplace-quote');
 const { createMarketplaceOrderOrchestrator, MarketplaceOrderOrchestratorError } = require('./marketplace-order-orchestrator');
@@ -146,7 +147,7 @@ function createMarketplaceV1Adapters({ prisma, commissionBps = null, deliveryEna
         const unit = activePromoPrice(row, promoConfig || null, at) ?? row.price;
         const unitPriceCents = cents(unit);
         return { merchantId: row.restaurantId, menuItemId: row.id, name: row.name,
-          published: sellable(row, merchantId) && unitPriceCents > 0,
+          published: sellable(row, merchantId) && (!row.isPromo || itemPromoActive(row, promoConfig, at)) && unitPriceCents > 0,
           available: row.isAvailable === true, unitPriceCents, ...optionsOf(row) };
       });
     },
@@ -157,7 +158,7 @@ function createMarketplaceV1Adapters({ prisma, commissionBps = null, deliveryEna
     return Promise.all([
       prisma.menuItem.findMany({ where: { restaurantId: merchantId, ...where },
         select: { id: true, restaurantId: true, categoryId: true, name: true, description: true, price: true, isPromo: true,
-          promoPrice: true, promoStartTime: true, promoEndTime: true, isAvailable: true, availableOnline: true,
+          promoPrice: true, promoStartTime: true, promoEndTime: true, activeDays: true, isAvailable: true, availableOnline: true,
           soldByWeight: true, isCombo: true, category: { select: { isActive: true, restaurantId: true } },
           variants: { select: { id: true, name: true, price: true, isAvailable: true, sortOrder: true },
             orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }] },
@@ -240,7 +241,7 @@ function createMarketplaceV1Adapters({ prisma, commissionBps = null, deliveryEna
       const at = now();
       return {
         categories: categories.map(category => ({ id: category.id, name: category.name, isActive: category.isActive, position: category.sortOrder })),
-        items: items.filter(row => sellable(row, merchantId)).map(row => {
+        items: items.filter(row => sellable(row, merchantId) && (!row.isPromo || itemPromoActive(row, promoConfig, at))).map(row => {
           const promo = activePromoPrice(row, promoConfig || null, at);
           return { id: row.id, categoryId: row.categoryId, name: row.name, description: row.description,
             unitPriceCents: cents(row.price), promoActive: promo != null, promoPriceCents: promo == null ? null : cents(promo),
