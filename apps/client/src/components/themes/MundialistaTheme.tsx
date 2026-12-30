@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   Search, ShoppingBag, Plus, Minus, Trash2, X, MessageCircle, MapPin, Phone,
@@ -170,26 +170,20 @@ export function MundialistaTheme({ data }: MundialistaThemeProps) {
   const primaryLocation = locations[0] || null;
   const cityLabel = (primaryLocation?.address || primaryLocation?.name || 'Entrega a domicilio').toString();
 
-  const allItems = useMemo(() => categories.flatMap((c: any) => c.items || []), [categories]);
-  const comboCat = useMemo(() => categories.find((c: any) => isComboCat(c.name)) || null, [categories]);
-  const gridCats = useMemo(() => categories.filter((c: any) => c.id !== PROMOS_ID && !isComboCat(c.name)), [categories]);
+  const allItems = categories.flatMap((c: any) => c.items || []);
+  const comboCat = categories.find((c: any) => isComboCat(c.name)) || null;
+  const gridCats = categories.filter((c: any) => c.id !== PROMOS_ID && !isComboCat(c.name));
   const normalItems = master ? allItems.filter((p: any) => !p.isPromo) : allItems;
   const popular = normalItems.filter((i: any) => i.isPopular);
-  const promos = useMemo(() => allItems.filter((i: any) => i.isPromo), [allItems]);
+  const promos = allItems.filter((i: any) => i.isPromo);
 
-  const featured = useMemo(() => {
-    const base = featTab === 'pop' ? (popular.length ? popular : normalItems)
+  const featured = (featTab === 'pop' ? (popular.length ? popular : normalItems)
       : featTab === 'promo' ? promos
-      : normalItems;
-    return base.slice(0, 8);
-  }, [featTab, popular, promos, normalItems]);
+      : normalItems).slice(0, 8);
 
   const q = query.trim().toLowerCase();
-  const results = useMemo(() => {
-    if (!q) return [];
-    return allItems.filter((i: any) =>
-      i.name?.toLowerCase().includes(q) || i.description?.toLowerCase().includes(q));
-  }, [q, allItems]);
+  const results = q ? allItems.filter((i: any) =>
+    i.name?.toLowerCase().includes(q) || i.description?.toLowerCase().includes(q)) : [];
 
   const pick = (p: any) => {
     if (needsModal(p)) { setModalProduct(p); return; }
