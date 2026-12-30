@@ -5,7 +5,7 @@
 // /api/store/menu, so the catalog shows the same open state and promo windows.
 const { publicStoreLogoUrl } = require('./public-store-logo');
 const { computeOpenState } = require('../utils/storeHours');
-const { itemPromoWindowOpen } = require('./promo-window');
+const { itemPromoActive } = require('./promo-window');
 const SLUG = /^[a-z0-9-]{1,100}$/;
 // Same list the client offers as filters (apps/client/src/lib/marketplace.ts).
 const BUSINESS_TYPES = new Set(['RESTAURANT', 'RETAIL', 'GROCERY', 'HARDWARE', 'AUTOPARTS']);
@@ -117,7 +117,7 @@ function storeTerms(config, now) {
 function activePromoPrice(row, promoConfig, now) {
   const promo = finiteOrNull(row.promoPrice);
   if (!row.isPromo || promo === null || promo >= row.price) return null;
-  return itemPromoWindowOpen(row, promoConfig, now) ? promo : null;
+  return itemPromoActive(row, promoConfig, now) ? promo : null;
 }
 
 function createPrismaCatalogAdapter(prisma, { now = () => new Date() } = {}) {
@@ -148,18 +148,25 @@ function createPrismaCatalogAdapter(prisma, { now = () => new Date() } = {}) {
         price: { gte: 0, lte: MAX_PUBLIC_PRICE },
         ...nameFilter(q),
       };
-      const [total, rows, configs] = await Promise.all([
-        prisma.menuItem.count({ where }),
-        prisma.menuItem.findMany({ where, select: { id: true, name: true, imageUrl: true, price: true,
-          isPromo: true, promoPrice: true, promoStartTime: true, promoEndTime: true,
-          restaurantId: true, category: { select: { name: true } }, _count: { select: { reactions: true } } },
-        orderBy: ORDER, skip: (page - 1) * pageSize, take: pageSize }),
+      // Exclude expired promo-only products before pagination, not only their price.
+      const at = now();
+      const [configs, promoItems] = await Promise.all([
         prisma.restaurantConfig.findMany({ where: { restaurantId: { in: ids } },
           select: { restaurantId: true, currency: true, promoStartTime: true, promoEndTime: true, timezone: true }, take: 100 }),
+        prisma.menuItem.findMany({ where: { ...where, isPromo: true },
+          select: { id: true, restaurantId: true, activeDays: true, promoStartTime: true, promoEndTime: true } }),
       ]);
-      const at = now();
-      const byId = new Map(stores.map(store => [store.id, store]));
       const configsById = new Map(configs.map(config => [config.restaurantId, config]));
+      const inactiveIds = promoItems.filter(item => !itemPromoActive(item, configsById.get(item.restaurantId), at)).map(item => item.id);
+      if (inactiveIds.length) where.id = { notIn: inactiveIds };
+      const [total, rows] = await Promise.all([
+        prisma.menuItem.count({ where }),
+        prisma.menuItem.findMany({ where, select: { id: true, name: true, imageUrl: true, price: true,
+          isPromo: true, promoPrice: true, promoStartTime: true, promoEndTime: true, activeDays: true,
+          restaurantId: true, category: { select: { name: true } }, _count: { select: { reactions: true } } },
+        orderBy: ORDER, skip: (page - 1) * pageSize, take: pageSize }),
+      ]);
+      const byId = new Map(stores.map(store => [store.id, store]));
       return { total, rows: rows.map(row => {
         const store = byId.get(row.restaurantId);
         const config = configsById.get(row.restaurantId);

@@ -1,6 +1,7 @@
 'use strict';
 
 const crypto = require('node:crypto');
+const { itemPromoActive } = require('./promo-window');
 const { parseStoreSlugs, storeTerms, activePromoPrice } = require('./marketplace-catalog');
 const { computeDeliveryFee } = require('./delivery-fee');
 const { nextOrderNumber } = require('./order-number');
@@ -210,6 +211,7 @@ function createMarketplaceOrdersService({ storeSlugs = process.env.MARKETPLACE_S
       let subtotalCents = 0;
       const lines = normalized.items.map(item => {
         const product = products.find(row => row.id === item.menuItemId);
+        check(!product.isPromo || itemPromoActive(product, config, date), 'PROMO_EXPIRED', 'La promoción ya no está activa. Actualiza el carrito.', 409);
         check(!product.hasVariants && !product.soldByWeight && !product.modifierGroups.some(group => group.required || group.minSelection > 0),
           'ITEM_OPTIONS_REQUIRED', 'El articulo requiere opciones o peso', 409);
         let price;

@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   Search, ShoppingBag, Plus, Minus, Trash2, X, MessageCircle, MapPin, Phone,
   Trophy, ChevronRight, ChevronDown, Star, Banknote, CreditCard, Building2,
@@ -93,6 +94,9 @@ function categoryIcon(name?: string | null): string {
 }
 const isComboCat = (name?: string | null) => !!name && /combo|paquete|partido|mundial/i.test(name);
 const isShippingCat = (name?: string | null) => !!name && /env[ií]o/i.test(name);
+const isMaster = (slug: string) => slug === 'master-burguer-s';
+const PROMOS_ID = '__promos_hoy__';
+const yearEndActive = () => Date.now() < Date.parse('2027-01-01T06:00:00Z');
 
 type Info = {
   id: string; name: string; slug: string; logo: string | null; hasWebStore: boolean;
@@ -116,8 +120,17 @@ export function MundialistaTheme({ data }: MundialistaThemeProps) {
   const fmt = useMoney();
   const { t } = useLang();
   // Ocultamos "Envíos" del grilla (es un recargo, no un platillo) y categorías vacías.
-  const categories: any[] = (menu.categories || [])
+  const master = isMaster(info.slug);
+  const router = useRouter();
+  const sourceCategories: any[] = (menu.categories || [])
     .filter((c: any) => (c.items || []).length > 0 && !isShippingCat(c.name));
+  const todayPromos = sourceCategories.flatMap(c => c.items.filter((p: any) => p.isPromo));
+  const normalCategories = master
+    ? sourceCategories.map(c => ({ ...c, items: c.items.filter((p: any) => !p.isPromo) })).filter(c => c.items.length)
+    : sourceCategories;
+  const promoCategory = master && todayPromos.length
+    ? { id: PROMOS_ID, name: 'Promociones de hoy', items: todayPromos } : null;
+  const categories = promoCategory ? [promoCategory, ...normalCategories] : normalCategories;
 
   const lines = useCart(s => s.lines);
   const add = useCart(s => s.add);
@@ -139,8 +152,16 @@ export function MundialistaTheme({ data }: MundialistaThemeProps) {
   const [myOrdersOpen, setMyOrdersOpen] = useState(false);
 
   useEffect(() => { setAuthState(getAuth(slug)); }, [slug]);
+  // Refresca la agenda también cuando el cliente deja la pestaña abierta.
+  useEffect(() => {
+    if (!master) return;
+    const refresh = () => { if (document.visibilityState === 'visible') router.refresh(); };
+    const timer = window.setInterval(refresh, 60_000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
+  }, [master, router]);
 
-  const banners = collectBanners(locations);
+  const banners = collectBanners(locations).filter((b: any) => !master || (b.linkType === 'ITEM' && categories.some(c => c.items.some((p: any) => p.id === b.linkValue))));
   const waNumber = (info.whatsappNumber || '').replace(/\D/g, '');
   // Pedido en mesa (QR): el mínimo no aplica — existe para que valga la pena
   // preparar y mandar un pedido fuera del local, no para impedir que el
@@ -149,25 +170,20 @@ export function MundialistaTheme({ data }: MundialistaThemeProps) {
   const primaryLocation = locations[0] || null;
   const cityLabel = (primaryLocation?.address || primaryLocation?.name || 'Entrega a domicilio').toString();
 
-  const allItems = useMemo(() => categories.flatMap((c: any) => c.items || []), [categories]);
-  const comboCat = useMemo(() => categories.find((c: any) => isComboCat(c.name)) || null, [categories]);
-  const gridCats = useMemo(() => categories.filter((c: any) => !isComboCat(c.name)), [categories]);
-  const popular = useMemo(() => allItems.filter((i: any) => i.isPopular), [allItems]);
-  const promos = useMemo(() => allItems.filter((i: any) => i.isPromo), [allItems]);
+  const allItems = categories.flatMap((c: any) => c.items || []);
+  const comboCat = categories.find((c: any) => isComboCat(c.name)) || null;
+  const gridCats = categories.filter((c: any) => c.id !== PROMOS_ID && !isComboCat(c.name));
+  const normalItems = master ? allItems.filter((p: any) => !p.isPromo) : allItems;
+  const popular = normalItems.filter((i: any) => i.isPopular);
+  const promos = allItems.filter((i: any) => i.isPromo);
 
-  const featured = useMemo(() => {
-    const base = featTab === 'pop' ? (popular.length ? popular : allItems)
+  const featured = (featTab === 'pop' ? (popular.length ? popular : normalItems)
       : featTab === 'promo' ? promos
-      : allItems;
-    return base.slice(0, 8);
-  }, [featTab, popular, promos, allItems]);
+      : normalItems).slice(0, 8);
 
   const q = query.trim().toLowerCase();
-  const results = useMemo(() => {
-    if (!q) return [];
-    return allItems.filter((i: any) =>
-      i.name?.toLowerCase().includes(q) || i.description?.toLowerCase().includes(q));
-  }, [q, allItems]);
+  const results = q ? allItems.filter((i: any) =>
+    i.name?.toLowerCase().includes(q) || i.description?.toLowerCase().includes(q)) : [];
 
   const pick = (p: any) => {
     if (needsModal(p)) { setModalProduct(p); return; }
@@ -177,6 +193,7 @@ export function MundialistaTheme({ data }: MundialistaThemeProps) {
   const scrollTo = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   const scrollToCat = (id: string) => { setActiveCat(id); scrollTo(`mb-cat-${id}`); };
   const scrollToCombos = () => scrollTo(comboCat ? `mb-cat-${comboCat.id}` : 'mb-menu');
+  const scrollToPromos = () => scrollTo(promoCategory ? `mb-cat-${PROMOS_ID}` : 'mb-menu');
 
   // Scroll-spy de la barra de categorías.
   useEffect(() => {
@@ -199,18 +216,23 @@ export function MundialistaTheme({ data }: MundialistaThemeProps) {
 
   const buildWaMessage = () => {
     const items = lines.map(l => `• ${l.quantity}× ${l.name} — ${fmt(l.price * l.quantity)}`).join('\n');
-    return `¡Hola ${info.name.trim()}! ⚽ Quiero este pedido del *Menú Mundialista*:\n\n${items}\n\n*Total:* ${fmt(total)}\n\n¿Me confirman disponibilidad?`;
+    return `¡Hola ${info.name.trim()}! Quiero este pedido del *${master ? 'menú en línea' : 'Menú Mundialista'}*:\n\n${items}\n\n*Total:* ${fmt(total)}\n\n¿Me confirman disponibilidad?`;
   };
+  const staleCart = master && lines.some(line => !allItems.some(p => p.id === line.menuItemId));
   const orderByWhatsApp = () => {
     if (!waNumber) return;
+    if (staleCart) { window.alert('Una promoción o producto de tu carrito ya no está disponible. Retíralo y vuelve a intentarlo.'); return; }
     window.open(`https://wa.me/${waNumber}?text=${encodeURIComponent(buildWaMessage())}`, '_blank', 'noopener');
   };
   const subscribeWhatsApp = () => {
     if (!waNumber) return;
-    window.open(`https://wa.me/${waNumber}?text=${encodeURIComponent('¡Hola! Quiero recibir las promos del partido por WhatsApp ⚽')}`, '_blank', 'noopener');
+    window.open(`https://wa.me/${waNumber}?text=${encodeURIComponent(master ? '¡Hola! Quiero recibir las promociones de Master Burguer’s por WhatsApp' : '¡Hola! Quiero recibir las promos del partido por WhatsApp ⚽')}`, '_blank', 'noopener');
   };
 
-  const goCheckout = () => { setCartOpen(false); setCheckoutOpen(true); };
+  const goCheckout = () => {
+    if (staleCart) { window.alert('Una promoción o producto de tu carrito ya no está disponible. Retíralo y vuelve a intentarlo.'); return; }
+    setCartOpen(false); setCheckoutOpen(true);
+  };
 
   return (
     <StoreLocaleProvider currency={info.currency} locale={info.currencyLocale}>
@@ -232,12 +254,19 @@ export function MundialistaTheme({ data }: MundialistaThemeProps) {
           <main className="max-w-7xl mx-auto px-4 py-8">
             <SectionHead title={results.length > 0 ? `Resultados (${results.length})` : `Sin resultados para “${query}”`} />
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 md:gap-4">
-              {results.map((p: any) => <ProductCard key={p.id} p={p} slug={slug} onOpen={() => pick(p)} />)}
+              {results.filter(p => !master || !p.isPromo).map((p: any) => <ProductCard key={p.id} p={p} slug={slug} onOpen={() => pick(p)} />)}
             </div>
+            {master && results.some(p => p.isPromo) && <section className="mt-8">
+              <SectionHead title="Promociones de hoy" />
+              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 md:gap-4">
+                {results.filter(p => p.isPromo).map(p => <ProductCard key={p.id} p={p} slug={slug} onOpen={() => pick(p)} />)}
+              </div>
+            </section>}
           </main>
         ) : (
           <>
-            <Hero info={info} onOrder={() => scrollTo('mb-menu')} onCombos={scrollToCombos} />
+            <Hero info={info} onOrder={() => scrollTo('mb-menu')} onCombos={scrollToCombos} onPromos={promoCategory ? scrollToPromos : undefined} />
+            {master && yearEndActive() && waNumber && <YearEndReservations number={waNumber} />}
 
             {banners.length > 0 && (
               <section className="max-w-7xl mx-auto px-4 mt-6">
@@ -250,12 +279,21 @@ export function MundialistaTheme({ data }: MundialistaThemeProps) {
             {/* Layout principal: contenido + carrito fijo (desktop) */}
             <div className="max-w-7xl mx-auto px-4 mt-8 lg:grid lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-7 lg:items-start">
               <div className="min-w-0">
+                {promoCategory && (
+                  <section id={`mb-cat-${PROMOS_ID}`} data-cat={PROMOS_ID} className="mb-10 scroll-mt-[228px] md:scroll-mt-[160px]">
+                    <div className="mb-4"><SectionHead title="Promociones de hoy" star />
+                      <p className="text-sm mt-1" style={{ color: MUTED }}>Solo las ofertas disponibles en este momento.</p></div>
+                    <div className="grid grid-cols-2 md:grid-cols-3 gap-3 md:gap-4">
+                      {promoCategory.items.map(p => <ProductCard key={p.id} p={p} slug={slug} onOpen={() => pick(p)} />)}
+                    </div>
+                  </section>
+                )}
                 {/* DESTACADOS con pestañas */}
                 <section className="mb-12">
                   <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
                     <SectionHead title="Lo más pedido" star inline />
                     <div className="flex gap-2 p-1 rounded-full" style={{ background: SURF2 }}>
-                      {([['all', 'Ver todo'], ['pop', 'Más vendido'], ['promo', 'Promos del partido']] as [typeof featTab, string][]).map(([k, label]) => (
+                      {([['all', 'Ver todo'], ['pop', 'Más vendido'], ...(!master ? [['promo', 'Promos del partido']] : [])] as [typeof featTab, string][]).map(([k, label]) => (
                         <button key={k} onClick={() => setFeatTab(k)} className="px-3.5 py-1.5 rounded-full text-[12px] font-bold transition-all"
                           style={featTab === k ? { background: GOLD, color: '#1A1206' } : { color: MUTED }}>{label}</button>
                       ))}
@@ -280,7 +318,7 @@ export function MundialistaTheme({ data }: MundialistaThemeProps) {
                   {gridCats.map((category: any) => (
                     <section key={category.id} id={`mb-cat-${category.id}`} data-cat={category.id} className="mb-12 scroll-mt-[228px] md:scroll-mt-[160px]">
                       <div className="flex items-center justify-between mb-5">
-                        <SectionHead title={`Nuestras ${category.name}`} icon={categoryIcon(category.name)} inline />
+                        <SectionHead title={master ? category.name : `Nuestras ${category.name}`} icon={categoryIcon(category.name)} inline />
                         <button onClick={() => scrollToCat(category.id)} className="text-[12px] font-bold" style={{ color: GOLD }}>Ver todas</button>
                       </div>
                       <div className="grid grid-cols-2 md:grid-cols-3 gap-3 md:gap-4">
@@ -296,12 +334,12 @@ export function MundialistaTheme({ data }: MundialistaThemeProps) {
 
               {/* CARRITO FIJO (solo desktop) */}
               <aside className="hidden lg:block sticky top-[150px]">
-                <DesktopCart accent={GOLD} minOrder={minOrder} allItems={allItems} onCheckout={goCheckout} onBrowse={() => scrollTo('mb-menu')} onWhatsApp={orderByWhatsApp} waNumber={waNumber} suggestions={popular.length ? popular : allItems} onAddSuggestion={pick} />
+                <DesktopCart accent={GOLD} minOrder={minOrder} allItems={allItems} onCheckout={goCheckout} onBrowse={() => scrollTo('mb-menu')} onWhatsApp={orderByWhatsApp} waNumber={waNumber} suggestions={popular.length ? popular : normalItems} onAddSuggestion={pick} />
               </aside>
             </div>
 
             {/* NEWSLETTER */}
-            {waNumber && <Newsletter onSubscribe={subscribeWhatsApp} />}
+            {waNumber && <Newsletter onSubscribe={subscribeWhatsApp} master={master} />}
           </>
         )}
 
@@ -335,7 +373,7 @@ export function MundialistaTheme({ data }: MundialistaThemeProps) {
           onClose={() => setLoginOpen(false)} onAuthed={() => { setAuthState(getAuth(slug)); setLoginOpen(false); }} />
       )}
 
-      {modalProduct && <ProductModal product={modalProduct} accent={GOLD} variant="dark" onClose={() => setModalProduct(null)} />}
+      {modalProduct && (!master || allItems.some(p => p.id === modalProduct.id)) && <ProductModal product={modalProduct} accent={GOLD} variant="dark" onClose={() => setModalProduct(null)} />}
 
       <StoreCheckout open={checkoutOpen} onClose={() => setCheckoutOpen(false)} slug={slug} primary={GOLD}
         locations={locations} delivery={info.delivery} minOrderAmount={info.minOrderAmount}
@@ -472,7 +510,8 @@ function DeliveryToggle({ orderMode, setOrderMode, className = '' }: { orderMode
 // ══════════════════════════════════════════════════════════════════════════════
 //  HERO
 // ══════════════════════════════════════════════════════════════════════════════
-function Hero({ info, onOrder, onCombos }: { info: Info; onOrder: () => void; onCombos: () => void }) {
+function Hero({ info, onOrder, onCombos, onPromos }: { info: Info; onOrder: () => void; onCombos: () => void; onPromos?: () => void }) {
+  if (isMaster(info.slug)) return <MasterHero info={info} onOrder={onOrder} onPromos={onPromos} />;
   const heroImg = info.heroImageUrl?.trim();
   // Imagen de portada configurable (admin /tienda). Si existe, la mostramos a
   // todo lo ancho sin recortar (ya trae el texto/arte). Las CTAs van debajo.
@@ -537,6 +576,52 @@ function Hero({ info, onOrder, onCombos }: { info: Info; onOrder: () => void; on
       </div>
     </section>
   );
+}
+
+
+function MasterHero({ info, onOrder, onPromos }: { info: Info; onOrder: () => void; onPromos?: () => void }) {
+  const seasonal = yearEndActive();
+  const photo = seasonal
+    ? 'https://res.cloudinary.com/dqvgidive/image/upload/v1797654251/master-burgers/global/mhmk5x1yvrhfq70oejna.jpg'
+    : 'https://res.cloudinary.com/dqvgidive/image/upload/v1781934676/master-burgers/global/avfa5fzk9jcbyzird7la.jpg';
+  return <section className="max-w-7xl mx-auto px-4 pt-5">
+    <div className="relative grid overflow-hidden rounded-[24px] md:grid-cols-[1.1fr_1fr]" style={{ border: `1px solid ${GOLD_BD}`, background: 'linear-gradient(135deg,#21150b,#08080f)' }}>
+      <div className="px-6 py-10 sm:px-12 sm:py-14 flex flex-col justify-center">
+        {seasonal && <p className="text-sm font-bold mb-3" style={{ color: GOLD }}>31 de diciembre · Reserva tu cena</p>}
+        <h2 className="leading-none" style={{ fontFamily: DISP, fontSize: 'clamp(44px,7vw,84px)', color: GOLD_LT }}>{seasonal ? 'Recibe el Año Nuevo con sabor Master' : info.name.trim()}</h2>
+        <p className="text-base mt-4 max-w-lg" style={{ color: TEXT2 }}>{seasonal ? 'Cenas familiares, chamorros adobados, parrilladas, costillas y charolas para compartir.' : 'Hamburguesas, alitas, tacos y mucho más. Pide a domicilio o recoge en el local.'}</p>
+        <div className="mt-6 flex flex-wrap gap-3">
+          {seasonal && <a href="#mb-fin-de-ano" className="px-6 py-3 rounded-xl font-extrabold" style={{ background: GOLD, color: BG }}>Reservar cena</a>}
+          <button onClick={onOrder} className="px-6 py-3 rounded-xl font-extrabold" style={{ background: seasonal ? SURF2 : GOLD, color: seasonal ? TEXT : BG }}>Ordenar menú</button>
+          {onPromos && <button onClick={onPromos} className="px-6 py-3 rounded-xl font-extrabold" style={{ border: `1px solid ${GOLD_BD}`, color: GOLD }}>Ver ofertas de hoy</button>}
+        </div>
+      </div>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={heroSrc(photo)} alt={seasonal ? 'Costillas para la cena de Año Nuevo' : 'Hamburguesa Master Burguer’s'} className="w-full h-full max-h-[480px] object-cover" loading="eager" />
+    </div>
+  </section>;
+}
+
+function YearEndReservations({ number }: { number: string }) {
+  const options = [
+    { name: 'Chamorros adobados', subtitle: 'Con espagueti verde, chiles curados y pan.' },
+    { name: 'Parrilladas familiares', subtitle: 'Con pasta a elegir y ensalada.' },
+    { name: 'Costillas', subtitle: 'Combo con macarrones y ensalada, o solas.' },
+    { name: 'Pechugas rellenas', subtitle: 'A la crema, para compartir.' },
+    { name: 'Arma tu charola', subtitle: 'Alitas, boneless, papas y botanas.' },
+  ];
+  return <section id="mb-fin-de-ano" className="max-w-7xl mx-auto px-4 pt-7 scroll-mt-[160px]">
+    <div className="rounded-[20px] p-5 sm:p-7" style={{ background: SURF, border: `1px solid ${GOLD_BD}` }}>
+      <SectionHead title="Cenas de Año Nuevo" star />
+      <p className="text-sm mt-2 mb-5" style={{ color: TEXT2 }}>Reserva por WhatsApp. Confirma tu horario de recogida, disponibilidad y anticipo con el restaurante.</p>
+      <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+        {options.map(option => <a key={option.name} href={`https://wa.me/${number}?text=${encodeURIComponent('Hola, quiero reservar ' + option.name + ' para el 31 de diciembre. ¿Me pueden confirmar precio y horario disponible?')}`} target="_blank" rel="noopener noreferrer" className="rounded-xl p-4 flex flex-col gap-2" style={{ background: BG, border: `1px solid ${BORDER}` }}>
+          <span className="font-bold text-base">{option.name}</span><span className="text-sm" style={{ color: MUTED }}>{option.subtitle}</span>
+          <span className="flex items-center gap-2 text-sm font-bold mt-auto" style={{ color: GOLD }}><MessageCircle size={16}/> Consultar y reservar</span>
+        </a>)}
+      </div>
+    </div>
+  </section>;
 }
 
 function HeroChip({ icon, title, sub }: { icon: React.ReactNode; title: string; sub: string }) {
@@ -606,10 +691,10 @@ function SectionHead({ title, icon, star, inline }: { title: string; icon?: stri
 // ══════════════════════════════════════════════════════════════════════════════
 //  TARJETA DE PRODUCTO
 // ══════════════════════════════════════════════════════════════════════════════
-function Badge({ kind }: { kind: 'pop' | 'promo' | 'new' }) {
+function Badge({ kind, master = false }: { kind: 'pop' | 'promo' | 'new'; master?: boolean }) {
   const map = {
     pop: { t: 'MÁS VENDIDO', bg: GOLD, fg: '#1A1206' },
-    promo: { t: 'PROMO DEL PARTIDO', bg: GREEN, fg: '#FFFFFF' },
+    promo: { t: master ? 'PROMO DE HOY' : 'PROMO DEL PARTIDO', bg: GREEN, fg: '#FFFFFF' },
     new: { t: 'NUEVO', bg: BLUE, fg: '#FFFFFF' },
   }[kind];
   return <span className="text-[8.5px] font-extrabold px-2 py-1 rounded-[6px] tracking-wide" style={{ background: map.bg, color: map.fg }}>{map.t}</span>;
@@ -629,7 +714,7 @@ function ProductCard({ p, onOpen, slug }: { p: any; onOpen: () => void; slug: st
       <button onClick={onOpen} className="relative w-full aspect-square rounded-[12px] overflow-hidden mb-2.5 block" style={{ background: '#FFFFFF06' }}>
         <div className="absolute top-2 left-2 z-10 flex flex-col gap-1 items-start">
           {p.isPopular && <Badge kind="pop" />}
-          {p.isPromo && <Badge kind="promo" />}
+          {p.isPromo && <Badge kind="promo" master={isMaster(slug)} />}
           {p.isNew && <Badge kind="new" />}
         </div>
         {p.imageUrl ? (
@@ -651,7 +736,7 @@ function ProductCard({ p, onOpen, slug }: { p: any; onOpen: () => void; slug: st
         <div className="flex flex-col leading-none min-w-0">
           {pf.from
             ? <span className="text-[9px] font-bold uppercase tracking-wide leading-none mb-0.5" style={{ color: MUTED }}>Desde</span>
-            : (p.isPromo && <span className="text-[10px] line-through" style={{ color: '#FFFFFF40' }}>{fmt(p.price)}</span>)}
+            : (p.isPromo && p.promoPrice < p.price && <span className="text-[10px] line-through" style={{ color: '#FFFFFF40' }}>{fmt(p.price)}</span>)}
           <span className="font-extrabold text-[17px]" style={{ color: GOLD }}>{fmt(pf.value)}</span>
         </div>
         {line && !needsModal(p) ? (
@@ -811,7 +896,7 @@ function DesktopCart({ accent, minOrder, allItems, onCheckout, onBrowse, onWhats
         <div className="px-4 py-12 text-center" style={{ color: MUTED }}>
           <ShoppingBag className="w-12 h-12 mx-auto mb-3 opacity-25" />
           <p className="font-bold text-sm mb-1">Tu carrito está vacío</p>
-          <p className="text-[11px] mb-5">¡Agrega algo delicioso! ⚽</p>
+          <p className="text-[11px] mb-5">¡Agrega algo delicioso!</p>
           <button onClick={onBrowse} className="px-5 py-2.5 rounded-full font-bold text-[13px]" style={{ background: accent, color: '#1A1206' }}>Ver menú</button>
         </div>
       ) : (
@@ -871,7 +956,7 @@ function MobileCart({ onClose, onCheckout, onWhatsApp, waNumber, allItems, minOr
             <div className="h-full flex flex-col items-center justify-center text-center" style={{ color: MUTED }}>
               <ShoppingBag className="w-14 h-14 mb-4 opacity-25" />
               <p className="font-bold mb-1">Tu carrito está vacío</p>
-              <p className="text-xs mb-6">Arma tu pedido del Mundial ⚽</p>
+              <p className="text-xs mb-6">Arma tu pedido</p>
               <button onClick={onClose} className="px-6 py-3 rounded-full font-bold" style={{ background: accent, color: '#1A1206' }}>Ver el menú</button>
             </div>
           ) : <CartLines allItems={allItems} accent={accent} />}
@@ -899,14 +984,14 @@ function Row({ label, value, muted }: { label: string; value: string; muted?: bo
 // ══════════════════════════════════════════════════════════════════════════════
 //  NEWSLETTER (suscripción vía WhatsApp — honesto, sin endpoint falso)
 // ══════════════════════════════════════════════════════════════════════════════
-function Newsletter({ onSubscribe }: { onSubscribe: () => void }) {
+function Newsletter({ onSubscribe, master = false }: { onSubscribe: () => void; master?: boolean }) {
   const [email, setEmail] = useState('');
   return (
     <section className="max-w-7xl mx-auto px-4 mt-4 mb-12">
       <div className="rounded-[20px] p-6 sm:p-8 flex flex-col sm:flex-row items-center gap-5 justify-between" style={{ background: `linear-gradient(135deg, ${GOLD}1a, ${GREEN}14), ${SURF}`, border: `1px solid ${GOLD_BD}` }}>
         <div className="text-center sm:text-left">
           <h3 style={{ fontFamily: DISP, fontSize: 'clamp(22px,3.4vw,28px)', letterSpacing: '0.02em' }}>Suscríbete y recibe promos exclusivas</h3>
-          <p className="text-[13px] mt-1" style={{ color: MUTED }}>Las mejores ofertas del partido, directo a tu WhatsApp.</p>
+          <p className="text-[13px] mt-1" style={{ color: MUTED }}>{master ? 'Recibe las promociones directo a tu WhatsApp.' : 'Las mejores ofertas del partido, directo a tu WhatsApp.'}</p>
         </div>
         <form onSubmit={e => { e.preventDefault(); onSubscribe(); }} className="flex gap-2 w-full sm:w-auto">
           <input value={email} onChange={e => setEmail(e.target.value)} placeholder="Tu correo electrónico" inputMode="email" className="flex-1 sm:w-56 px-4 h-11 rounded-full outline-none text-sm" style={{ background: BG, border: `1px solid ${BORDER}`, color: TEXT }} />
@@ -936,7 +1021,7 @@ function Footer({ info, primaryLocation, waNumber, minOrder, onWhatsApp, onNav, 
             ) : <div className="w-11 h-11 rounded-full flex items-center justify-center font-extrabold" style={{ background: `${GOLD}22`, color: GOLD }}>{info.name.trim().charAt(0)}</div>}
             <span style={{ fontFamily: DISP, fontSize: 24, letterSpacing: '0.02em' }}>{info.name.trim()}</span>
           </div>
-          <p className="text-[13px] leading-relaxed" style={{ color: MUTED }}>El sabor que nos une. Hamburguesas, alitas, tacos y más, con el mejor sabor y actitud mundialista. ⚽🏆</p>
+          <p className="text-[13px] leading-relaxed" style={{ color: MUTED }}>{isMaster(info.slug) ? 'El sabor que nos une. Hamburguesas, alitas, tacos y más.' : 'El sabor que nos une. Hamburguesas, alitas, tacos y más, con el mejor sabor y actitud mundialista. ⚽🏆'}</p>
           <div className="flex items-center gap-2 mt-4">
             {waNumber && <a href={`https://wa.me/${waNumber}`} target="_blank" rel="noopener noreferrer" className="w-9 h-9 rounded-full flex items-center justify-center" style={{ background: SURF2 }} aria-label="WhatsApp"><MessageCircle className="w-4 h-4" style={{ color: '#25D366' }} /></a>}
             <span className="w-9 h-9 rounded-full flex items-center justify-center" style={{ background: SURF2, color: MUTED }} aria-hidden><Instagram className="w-4 h-4" /></span>
@@ -950,7 +1035,7 @@ function Footer({ info, primaryLocation, waNumber, minOrder, onWhatsApp, onNav, 
           <p className="text-[11px] font-extrabold uppercase tracking-widest mb-3" style={{ color: GOLD }}>Navegación</p>
           <ul className="space-y-2.5 text-[13px]">
             <Nav label="Menú" onClick={() => onNav('mb-menu')} />
-            <Nav label="Combos del partido" onClick={onCombos} />
+            <Nav label={isMaster(info.slug) ? 'Combos y paquetes' : 'Combos del partido'} onClick={onCombos} />
             <Nav label="Inicio" onClick={() => onNav('mb-menu')} />
           </ul>
         </div>
@@ -974,7 +1059,7 @@ function Footer({ info, primaryLocation, waNumber, minOrder, onWhatsApp, onNav, 
           <p className="text-[11px] mt-4" style={{ color: FAINT }}>Pedido mínimo {minOrder > 0 ? fmt(minOrder) : 'sin mínimo'}.</p>
         </div>
       </div>
-      <div className="text-center text-[11px] py-4" style={{ color: FAINT, borderTop: `1px solid ${BORDER}` }}>© {info.name.trim()} · Menú Mundialista · Powered by MRTPV</div>
+      <div className="text-center text-[11px] py-4" style={{ color: FAINT, borderTop: `1px solid ${BORDER}` }}>© {info.name.trim()} · {isMaster(info.slug) ? 'Menú en línea' : 'Menú Mundialista'} · Powered by MRTPV</div>
     </footer>
   );
 }
