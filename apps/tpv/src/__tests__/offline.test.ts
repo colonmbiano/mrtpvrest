@@ -1030,3 +1030,41 @@ describe("syncOfflineQueue — replay rechazado con 4xx definitivo", () => {
     expect(useOfflineStore.getState().getFailedTransactions()).toHaveLength(0);
   });
 });
+
+describe("apiOrQueue · operación autorizada con PIN", () => {
+  const pay = (overrideToken?: string | null) =>
+    apiOrQueue("payment", "PUT", "/api/orders/o1/payment", { paymentMethod: "COURTESY" }, { overrideToken });
+  const audit = { id: "override-1", type: "override" as const, data: { permission: "apply_discount" }, timestamp: 1, synced: false };
+
+  it("manda el permiso con ESA petición aunque haya ventas en cola", async () => {
+    useOfflineStore.getState().addToQueue({ ...audit, id: "x", type: "order", data: {} });
+    const res = await pay("tok");
+    expect(res.ok).toBe(true);
+    expect(res.queued).toBe(false);
+    expect(mockApi.put.mock.calls[0]![2]).toMatchObject({ headers: { "x-override-token": "tok" } });
+  });
+
+  it("sin conexión devuelve error y NO la deja en cola (el permiso caduca)", async () => {
+    setOnline(false);
+    for (const token of ["tok", null]) {
+      const res = await pay(token);
+      expect(res).toMatchObject({ ok: false, queued: false });
+      expect(res.error).toMatch(/necesita conexión/);
+    }
+    expect(useOfflineStore.getState().queue).toHaveLength(0);
+  });
+
+  it("si el servidor no responde tampoco se encola", async () => {
+    mockApi.put.mockRejectedValue({ code: "ERR_NETWORK" });
+    const res = await pay("tok");
+    expect(res).toMatchObject({ ok: false, queued: false });
+    expect(useOfflineStore.getState().queue).toHaveLength(0);
+  });
+
+  it("la bitácora del PIN no manda a la cola la siguiente operación", async () => {
+    useOfflineStore.getState().addToQueue(audit);
+    const res = await apiOrQueue("order", "PUT", "/api/orders/o1/discount", { type: "fixed", value: 10 });
+    expect(res.queued).toBe(false);
+    expect(mockApi.put).toHaveBeenCalled();
+  });
+});

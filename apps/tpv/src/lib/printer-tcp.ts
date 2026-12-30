@@ -14,6 +14,7 @@
  * Si ninguno funciona, lanza error con mensaje claro.
  */
 
+import { money as fmtMoney } from "@/lib/format";
 import type { Plugin } from "@capacitor/core";
 import { ORDER_TYPE_ACTION } from "@/lib/orderTypes";
 import { parseKitchenLayout, legacyKitchenLayout } from "@/lib/kitchen-layout";
@@ -767,9 +768,6 @@ export interface ReceiptInput {
   loyaltyUrl?: string | null;         // destino del QR (tienda en línea / registro)
 }
 
-const fmtMoney = (n: number) =>
-  n.toLocaleString("es-MX", { style: "currency", currency: "MXN", minimumFractionDigits: 2 });
-
 // Etiqueta de tipo de orden para el recibo — fuente única en lib/orderTypes.
 const ORDER_TYPE_LABEL = ORDER_TYPE_ACTION;
 
@@ -1369,7 +1367,9 @@ export function buildCustomerReceipt(input: ReceiptInput): string {
   // total completo). Si el envío NO causa IVA, se excluye de la base y se
   // reincorpora al subtotal mostrado.
   const deliveryTaxed = input.deliveryFeeTaxed !== false;
-  const taxableTotal = deliveryTaxed ? input.total : round2(input.total - deliveryFee);
+  // La propina va dentro del total pero no causa IVA.
+  const saleTotal = round2(input.total - Math.max(0, Number(input.tip) || 0));
+  const taxableTotal = deliveryTaxed ? saleTotal : round2(saleTotal - deliveryFee);
   const { subtotal: taxBase, iva } = ivaBreakdown(taxableTotal);
   const subSinIva = deliveryTaxed ? taxBase : round2(taxBase + deliveryFee);
   d += boldOn + row("Subtotal:", fmtMoney(subSinIva), lw) + boldOff;
@@ -1396,7 +1396,7 @@ export function buildCustomerReceipt(input: ReceiptInput): string {
     ?? (input.orderType === "DINE_IN" ? [10] : []);
   if (tipPcts.length > 0) {
     d += (compact ? "" : "\n") + CMD.ALIGN_CENTER + "Propina sugerida\n" + CMD.ALIGN_LEFT;
-    const { subtotal: baseForTip } = ivaBreakdown(input.total);
+    const { subtotal: baseForTip } = ivaBreakdown(saleTotal);
     for (const pct of tipPcts) {
       d += row(`  ${pct}%`, fmtMoney(round2(baseForTip * (pct / 100))), lw);
     }
@@ -1820,6 +1820,28 @@ export async function openCashDrawer(
 }
 
 /**
+ * Abre el cajón solo si el cobro mueve efectivo (todo o una parte). Nunca falla
+ * ni bloquea: sin impresora de caja, el cobro sigue igual.
+ */
+export function openDrawerForCash(
+  printers: PrinterRecord[],
+  method: string,
+  payments?: { method: string }[] | null,
+): void {
+  const isCash = (m: string) => m === "CASH" || m === "CASH_ON_DELIVERY";
+  if (!isCash(method) && !payments?.some((p) => isCash(p.method))) return;
+  void openCashDrawer(printers).catch(() => {});
+}
+
+/** Lo que pagó cada persona, en el orden de los tickets. */
+export interface SplitTicketPayments {
+  amounts?: number[];
+  methods?: string[];
+  /** Asientos que pagan. Sin esto se asume 1..N. */
+  seats?: number[];
+}
+
+/**
  * Imprime comandas en cocina (KITCHEN + BAR).
  *
  * Algoritmo de enrutamiento:
@@ -2137,11 +2159,12 @@ export interface SplitTicket {
 
 export function splitItemsBySeat(
   items: TicketItem[],
-  numberOfGuests: number
+  numberOfGuests: number,
+  seatNumbers?: number[],
 ): SplitTicket[] {
   if (numberOfGuests < 1) return [];
   const seats: SplitTicket[] = Array.from({ length: numberOfGuests }, (_, i) => ({
-    seatNumber: i + 1,
+    seatNumber: seatNumbers?.[i] ?? i + 1,
     items: [],
     subtotal: 0,
   }));
@@ -2152,8 +2175,8 @@ export function splitItemsBySeat(
   // Items asignados a un seat específico.
   for (const it of items) {
     const seat = it.seatNumber;
-    if (typeof seat === "number" && seat >= 1 && seat <= numberOfGuests) {
-      const target = seats[seat - 1]!;
+    const target = seats.find((s) => s.seatNumber === seat);
+    if (target) {
       target.items.push(it);
       target.subtotal += lineTotalOf(it);
     }
@@ -2199,7 +2222,8 @@ export function splitItemsBySeat(
 export async function printSplitReceipts(
   printers: PrinterRecord[],
   input: ReceiptInput,
-  numberOfGuests: number
+  numberOfGuests: number,
+  split?: SplitTicketPayments,
 ): Promise<{ ok: number; failed: Array<{ name: string; error: string }>; tickets: number }> {
   if (numberOfGuests < 2) {
     // No hay split — una sola impresión normal.
@@ -2207,13 +2231,23 @@ export async function printSplitReceipts(
     return { ...res, tickets: 1 };
   }
 
-  const splits = splitItemsBySeat(input.items, numberOfGuests);
+  const splits = splitItemsBySeat(input.items, numberOfGuests, split?.seats);
 
   let okTotal = 0;
   const failedAll: Array<{ name: string; error: string }> = [];
   let printed = 0;
 
-  for (const seat of splits) {
+  // Descuentos y propina son de la cuenta completa: a cada comensal le toca su
+  // parte proporcional (antes se repetían enteros en cada ticket).
+  const splitSum = splits.reduce((acc, s) => acc + s.subtotal, 0);
+  const cents2 = (n: number) => Math.round(n * 100) / 100;
+
+  for (const [i, seat] of splits.entries()) {
+    const share = splitSum > 0 ? seat.subtotal / splitSum : 1 / Math.max(1, splits.length);
+    const discount = cents2((input.discount || 0) * share);
+    const promoDiscount = cents2((input.promoDiscount || 0) * share);
+    const tax = cents2((input.tax || 0) * share);
+    const tip = cents2((input.tip || 0) * share);
     const seatInput: ReceiptInput = {
       ...input,
       items: seat.items,
@@ -2222,15 +2256,17 @@ export async function printSplitReceipts(
       // asiento. Se anula para no imprimir un renglón "Envío" que descuadre el
       // total por asiento (los pedidos a domicilio no se dividen por comensal).
       deliveryFee: 0,
-      total:
-        seat.subtotal -
-        (input.discount || 0) -
-        (input.promoDiscount || 0) +
-        (input.tax || 0) +
-        (input.tip || 0),
+      discount,
+      promoDiscount,
+      tax,
+      tip,
+      total: split?.amounts?.[i] ?? cents2(seat.subtotal - discount - promoDiscount + tax + tip),
+      ...(split?.methods?.[i] ? { paymentMethod: split.methods[i], paymentBreakdown: null } : {}),
       // El campo customerName se sobreescribe para distinguir al
       // imprimir; conserva el original como referencia.
-      customerName: `Comensal ${seat.seatNumber} de ${numberOfGuests}`,
+      customerName: split?.seats
+        ? `Asiento ${seat.seatNumber}`
+        : `Comensal ${seat.seatNumber} de ${numberOfGuests}`,
     };
     const res = await printCustomerReceipt(printers, seatInput);
     okTotal += res.ok;
@@ -2262,7 +2298,8 @@ export async function printSplitReceipts(
 export async function printEqualSplitReceipts(
   printers: PrinterRecord[],
   input: ReceiptInput,
-  parts: number
+  parts: number,
+  split?: SplitTicketPayments,
 ): Promise<{ ok: number; failed: Array<{ name: string; error: string }>; tickets: number }> {
   const safeParts = Math.max(1, Math.floor(parts || 1));
 
@@ -2305,7 +2342,8 @@ export async function printEqualSplitReceipts(
       tax: round2(splitInt(taxCents, i) / 100),
       tip: round2(splitInt(tipCents, i) / 100),
       deliveryFee: round2(splitInt(deliveryFeeCents, i) / 100),
-      total: round2(splitInt(totalCents, i) / 100),
+      total: split?.amounts?.[i] ?? round2(splitInt(totalCents, i) / 100),
+      ...(split?.methods?.[i] ? { paymentMethod: split.methods[i], paymentBreakdown: null } : {}),
       customerName: `Parte ${i + 1} de ${safeParts}`,
     };
     const res = await printCustomerReceipt(printers, partInput);

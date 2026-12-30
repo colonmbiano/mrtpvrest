@@ -1,28 +1,13 @@
 "use client";
-import { useEffect, type ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import { X } from "lucide-react";
+import BodyPortal from "./BodyPortal";
+import { useModal } from "@/hooks/useModal";
 
-export type BaseModalProps = {
-  open: boolean;
-  onClose: () => void;
-  title?: ReactNode;
-  description?: ReactNode;
-  children: ReactNode;
-  footer?: ReactNode;
-  size?: "sm" | "md" | "lg" | "xl";
-  closeOnOverlay?: boolean;
-  closeOnEsc?: boolean;
-  hideCloseButton?: boolean;
-  contentClassName?: string;
-};
+const SIZE = { sm: "max-w-[400px]", md: "max-w-[520px]", lg: "max-w-[720px]", xl: "max-w-[960px]" };
 
-const SIZE: Record<NonNullable<BaseModalProps["size"]>, string> = {
-  sm: "max-w-sm",
-  md: "max-w-lg",
-  lg: "max-w-2xl",
-  xl: "max-w-4xl",
-};
-
+/** Ventana base del TPV: título, contenido con scroll y acciones siempre a la
+ *  vista. Se cierra con la X, tocando fuera, con Escape o con el botón Atrás. */
 export default function BaseModal({
   open,
   onClose,
@@ -31,106 +16,61 @@ export default function BaseModal({
   children,
   footer,
   size = "md",
-  closeOnOverlay = true,
-  closeOnEsc = true,
-  hideCloseButton = false,
-  contentClassName,
-}: BaseModalProps) {
-  useEffect(() => {
-    if (!open || !closeOnEsc) return;
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, [open, closeOnEsc, onClose]);
-
-  useEffect(() => {
-    if (!open) return;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    // Marcar modal abierto para que useHardwareBack delegue el botón
-    // físico Atrás de Android a este modal en lugar de navegar la app.
-    document.body.dataset.modalOpen = "true";
-    return () => {
-      document.body.style.overflow = prev;
-      delete document.body.dataset.modalOpen;
-    };
-  }, [open]);
-
-  // Cierra el modal cuando llega el evento de hardware-back de Capacitor.
-  // useHardwareBack lo dispara cuando data-modal-open es "true".
-  useEffect(() => {
-    if (!open) return;
-    const onBack = () => onClose();
-    window.addEventListener("hardware-back", onBack as EventListener);
-    return () => window.removeEventListener("hardware-back", onBack as EventListener);
-  }, [open, onClose]);
-
+  busy = false,
+  top = false,
+  zIndex = 200,
+}: {
+  open: boolean;
+  onClose: () => void;
+  title: ReactNode;
+  description?: ReactNode;
+  children?: ReactNode;
+  footer?: ReactNode;
+  size?: keyof typeof SIZE;
+  /** Mientras guarda, la ventana no se cierra. */
+  busy?: boolean;
+  /** Pegada arriba, para que el teclado de la tablet no tape el campo. */
+  top?: boolean;
+  zIndex?: number;
+}) {
+  const titleId = useId();
+  const close = () => { if (!busy) onClose(); };
+  useModal(open, close);
   if (!open) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-[200] flex items-center justify-center p-4"
-      style={{ background: "rgba(0,0,0,0.65)", backdropFilter: "blur(6px)" }}
-      onClick={() => closeOnOverlay && onClose()}
-      role="dialog"
-      aria-modal="true"
-    >
+    <BodyPortal>
       <div
-        onClick={(e) => e.stopPropagation()}
-        className={`relative w-full ${SIZE[size]} rounded-2xl flex flex-col max-h-[90vh] ${contentClassName ?? ""}`}
-        style={{
-          background: "var(--surface-1)",
-          border: "1px solid var(--border)",
-          boxShadow: "var(--shadow-lg)",
-          color: "var(--text-primary)",
-        }}
+        style={{ zIndex }}
+        className={`fixed inset-0 flex justify-center bg-black/60 p-3 ${top ? "items-start" : "items-center"}`}
+        onClick={close}
       >
-        {(title || !hideCloseButton) && (
-          <header
-            className="flex items-start justify-between gap-4 px-6 pt-5 pb-4 border-b"
-            style={{ borderColor: "var(--border)" }}
-          >
-            <div className="flex flex-col gap-1 min-w-0">
-              {title && (
-                <h2
-                  className="text-lg font-bold leading-tight"
-                  style={{ color: "var(--text-primary)", fontFamily: "var(--font-display)" }}
-                >
-                  {title}
-                </h2>
-              )}
-              {description && (
-                <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                  {description}
-                </p>
-              )}
+        <section
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
+          onClick={(e) => e.stopPropagation()}
+          className={`flex max-h-full w-full ${SIZE[size]} flex-col overflow-hidden rounded-lg border border-bd-strong bg-surf-1 text-tx-pri shadow-lg`}
+        >
+          <header className="flex items-start gap-3 py-2 pl-5 pr-2">
+            <div className="min-w-0 flex-1 pt-2.5">
+              <h2 id={titleId} className="font-display text-[20px] font-bold leading-tight">{title}</h2>
+              {description && <p className="whitespace-pre-line mt-1 text-[14px] leading-snug text-tx-sec">{description}</p>}
             </div>
-            {!hideCloseButton && (
-              <button
-                onClick={onClose}
-                aria-label="Cerrar"
-                className="w-8 h-8 rounded-lg flex items-center justify-center transition-all shrink-0"
-                style={{ background: "var(--surface-2)", color: "var(--text-secondary)" }}
-              >
-                <X size={16} />
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={close}
+              disabled={busy}
+              aria-label="Cerrar"
+              className="flex h-[48px] w-[48px] shrink-0 items-center justify-center rounded-md text-tx-sec active:bg-surf-hover disabled:text-tx-dis"
+            >
+              <X size={22} aria-hidden />
+            </button>
           </header>
-        )}
-
-        <div className="px-6 py-5 overflow-y-auto scrollbar-hide flex-1">{children}</div>
-
-        {footer && (
-          <footer
-            className="px-6 py-4 border-t flex items-center justify-end gap-2"
-            style={{ borderColor: "var(--border)" }}
-          >
-            {footer}
-          </footer>
-        )}
+          {children && <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-4 pt-1">{children}</div>}
+          {footer && <footer className="flex shrink-0 gap-2 border-t border-bd p-3">{footer}</footer>}
+        </section>
       </div>
-    </div>
+    </BodyPortal>
   );
 }

@@ -1,204 +1,139 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Save, Banknote, CreditCard, Wifi, Gift, Receipt } from "lucide-react";
+import { Banknote, CreditCard, Gift, Landmark, Printer } from "lucide-react";
+import { toast } from "sonner";
 import api from "@/lib/api";
+import { fetchRemoteConfig } from "@/lib/config";
+import { paymentSettings, type PaymentMethodId, type PaymentSettings } from "@/lib/payment-settings";
 import { AdminScreen, AdminHeader } from "@/components/admin/AdminScreen";
+import { TouchButton } from "@/components/ui/TouchButton";
 
-interface PaymentConfig {
-  taxRate: number;
-  defaultTipPct: number;
-  acceptCash: boolean;
-  acceptCard: boolean;
-  acceptTransfer: boolean;
-  acceptVoucher: boolean;
-  acceptCourtesy: boolean;
-  printReceiptDefault: boolean;
-}
-
-const DEFAULT_CONFIG: PaymentConfig = {
-  taxRate: 16,
-  defaultTipPct: 10,
-  acceptCash: true,
-  acceptCard: true,
-  acceptTransfer: true,
-  acceptVoucher: false,
-  acceptCourtesy: false,
-  printReceiptDefault: true,
-};
+const METHODS: { id: PaymentMethodId; label: string; sub: string; icon: React.ElementType }[] = [
+  { id: "CASH", label: "Efectivo", sub: "Calcula el cambio y abre el cajón", icon: Banknote },
+  { id: "CARD", label: "Tarjeta", sub: "Terminal o pago con QR", icon: CreditCard },
+  { id: "TRANSFER", label: "Transferencia", sub: "SPEI a la cuenta del negocio", icon: Landmark },
+  { id: "COURTESY", label: "Cortesía", sub: "Cierra la cuenta sin cobrar; pide permiso o PIN", icon: Gift },
+];
 
 export default function PagosAdmin() {
-  const [config, setConfig] = useState<PaymentConfig>(DEFAULT_CONFIG);
-  const [loading, setLoading] = useState(true);
+  const [form, setForm] = useState<PaymentSettings | null>(null);
+  const [tips, setTips] = useState<string[]>([]);
+  const [failed, setFailed] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
-  useEffect(() => {
-    (async () => {
-      try {
-        const { data } = await api.get("/api/admin/config");
-        setConfig({
-          taxRate: data?.taxRate ?? 16,
-          defaultTipPct: data?.defaultTipPct ?? 10,
-          acceptCash: data?.acceptCash ?? true,
-          acceptCard: data?.acceptCard ?? true,
-          acceptTransfer: data?.acceptTransfer ?? true,
-          acceptVoucher: data?.acceptVoucher ?? false,
-          acceptCourtesy: data?.acceptCourtesy ?? false,
-          printReceiptDefault: data?.printReceiptDefault ?? true,
-        });
-      } catch (e: any) {
-        setMsg({ kind: "err", text: e?.response?.data?.error || "No pudimos cargar la configuración" });
-      } finally {
-        setLoading(false);
-      }
-    })();
-  }, []);
+  // Siempre del servidor, no de la copia guardada: guardar sobre datos viejos
+  // desharía lo que alguien cambió desde otra caja.
+  const load = async () => {
+    setFailed(false);
+    const config = await fetchRemoteConfig(api);
+    if (!config) { setFailed(true); return; }
+    const current = paymentSettings(config.extra);
+    setForm(current);
+    setTips([0, 1, 2].map((i) => String(current.tipSuggestions[i] ?? "")));
+  };
+  useEffect(() => { queueMicrotask(load); }, []);
 
   const save = async () => {
+    if (!form) return;
     setSaving(true);
-    setMsg(null);
     try {
-      await api.put("/api/admin/config", config);
-      setMsg({ kind: "ok", text: "Configuración actualizada" });
-      setTimeout(() => setMsg(null), 2500);
-    } catch (e: any) {
-      setMsg({ kind: "err", text: e?.response?.data?.error || "Error al guardar" });
+      await api.put("/api/tpv/config/payments", {
+        ...form,
+        tipSuggestions: tips.filter((t) => t.trim() !== "").map(Number),
+      });
+      await fetchRemoteConfig(api);
+      toast.success("Guardado. Las demás cajas lo toman en unos minutos.");
+    } catch (e: unknown) {
+      const err = e as { response?: { data?: { error?: string } } };
+      toast.error(err.response?.data?.error || "No se pudo guardar. Revisa tu conexión.");
     } finally {
       setSaving(false);
     }
   };
 
-  const methods: Array<{
-    key: keyof PaymentConfig;
-    label: string;
-    sub: string;
-    icon: React.ReactNode;
-    color: string;
-  }> = [
-    { key: "acceptCash",     label: "Efectivo",          sub: "Cash drawer + corte ciego",   icon: <Banknote size={18} />,   color: "#88D66C" },
-    { key: "acceptCard",     label: "Tarjeta",           sub: "Crédito / débito presencial", icon: <CreditCard size={18} />, color: "#E0A22A" },
-    { key: "acceptTransfer", label: "Transferencia",     sub: "SPEI / OXXO / digital",       icon: <Wifi size={18} />,       color: "#22D3EE" },
-    { key: "acceptVoucher",  label: "Vales de despensa", sub: "Sodexo, Edenred, Si Vale",   icon: <Receipt size={18} />,    color: "#A78BFA" },
-    { key: "acceptCourtesy", label: "Cortesía",          sub: "Comp / on-the-house",         icon: <Gift size={18} />,       color: "#E0A22A" },
-  ];
+  const toggle = (id: PaymentMethodId) => setForm((f) => f && ({
+    ...f,
+    methods: f.methods.includes(id) ? f.methods.filter((m) => m !== id) : [...f.methods, id],
+  }));
 
   return (
-    <AdminScreen>
+    <AdminScreen maxWidth="max-w-3xl">
       <AdminHeader
-        title="Pagos e Impuestos"
-        subtitle="Configura los métodos de pago aceptados, IVA y propina sugerida."
-        action={
-          <button
-            onClick={save}
-            disabled={saving || loading}
-            className="inline-flex items-center gap-2 px-5 py-3 min-h-[48px] rounded-2xl text-sm font-black tracking-tight active:scale-95 transition-transform disabled:opacity-40"
-            style={{ background: "var(--brand)", color: "var(--brand-fg)", boxShadow: "0 15px 40px var(--brand-glow)" }}
-          >
-            <Save size={16} strokeWidth={3} /> {saving ? "Guardando…" : "Guardar cambios"}
-          </button>
-        }
+        title="Pagos"
+        subtitle="Lo que apagues aquí deja de aparecer al cobrar en esta sucursal."
+        action={<TouchButton tone="primary" size="lg" onClick={save} disabled={!form || saving} className="px-6">{saving ? "Guardando…" : "Guardar"}</TouchButton>}
       />
 
-      <div>
-        {msg && (
-          <div
-            className="mb-5 rounded-2xl p-3 text-xs font-semibold"
-            style={{
-              background: msg.kind === "ok" ? "rgba(136,214,108,0.12)" : "rgba(255,92,51,0.10)",
-              border: `1px solid ${msg.kind === "ok" ? "rgba(136,214,108,0.4)" : "rgba(255,92,51,0.30)"}`,
-              color: msg.kind === "ok" ? "#88D66C" : "#FF5C33",
-            }}
-          >
-            {msg.text}
-          </div>
-        )}
-
-        {/* Tax + Tip */}
-        <section className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
-          <div className="rounded-3xl p-6 bg-white/5 backdrop-blur-md border border-white/10">
-            <p className="text-[10px] font-semibold tracking-[0.14em] text-white/40 mb-2">IVA POR DEFECTO (%)</p>
-            <input
-              type="number"
-              min={0}
-              max={50}
-              step={0.01}
-              value={config.taxRate}
-              onChange={(e) => setConfig({ ...config, taxRate: Number(e.target.value) })}
-              className="w-full bg-transparent text-4xl font-black tabular-nums text-white outline-none"
-            />
-            <p className="text-[11px] font-medium mt-2 text-white/55">
-              México: 16%. Frontera: 8%. Cero rated: 0%.
-            </p>
-          </div>
-          <div className="rounded-3xl p-6 bg-white/5 backdrop-blur-md border border-white/10">
-            <p className="text-[10px] font-semibold tracking-[0.14em] text-white/40 mb-2">PROPINA SUGERIDA (%)</p>
-            <input
-              type="number"
-              min={0}
-              max={30}
-              step={1}
-              value={config.defaultTipPct}
-              onChange={(e) => setConfig({ ...config, defaultTipPct: Number(e.target.value) })}
-              className="w-full bg-transparent text-4xl font-black tabular-nums text-white outline-none"
-            />
-            <p className="text-[11px] font-medium mt-2 text-white/55">
-              Aparece preseleccionada en el panel de orden.
-            </p>
-          </div>
-        </section>
-
-        {/* Methods */}
-        <section className="rounded-3xl overflow-hidden mb-6 bg-white/5 backdrop-blur-md border border-white/10">
-          <div className="px-6 py-4 border-b border-white/10">
-            <p className="text-[10px] font-semibold tracking-[0.14em] text-white/40">MÉTODOS DE PAGO</p>
-            <p className="text-sm font-semibold text-white">Habilitar / deshabilitar opciones en el TPV</p>
-          </div>
-          <div className="divide-y divide-white/5">
-            {methods.map((m) => (
-              <label
-                key={String(m.key)}
-                className="flex items-center gap-3 px-6 py-4 cursor-pointer hover:bg-white/5 transition-colors"
-              >
-                <div
-                  className="w-11 h-11 rounded-2xl flex items-center justify-center flex-shrink-0"
-                  style={{ background: `${m.color}1A`, border: `1px solid ${m.color}33`, color: m.color }}
-                >
-                  {m.icon}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-semibold text-white">{m.label}</p>
-                  <p className="text-[11px] font-medium text-white/55">{m.sub}</p>
-                </div>
-                <input
-                  type="checkbox"
-                  className="scale-125 accent-[var(--brand)]"
-                  checked={Boolean((config as any)[m.key])}
-                  onChange={(e) => setConfig({ ...config, [m.key]: e.target.checked })}
-                />
-              </label>
-            ))}
-          </div>
-        </section>
-
-        {/* Receipt setting */}
-        <section className="rounded-3xl p-6 bg-white/5 backdrop-blur-md border border-white/10">
-          <label className="flex items-center gap-4 cursor-pointer">
-            <input
-              type="checkbox"
-              className="scale-125 accent-[var(--brand)]"
-              checked={config.printReceiptDefault}
-              onChange={(e) => setConfig({ ...config, printReceiptDefault: e.target.checked })}
-            />
-            <div>
-              <p className="text-sm font-semibold text-white">Imprimir ticket por defecto</p>
-              <p className="text-[11px] font-medium text-white/55">
-                Cuando se cobra una orden, el ticket se envía a impresora automáticamente.
-              </p>
+      {!form ? (
+        <div role="status" className="flex items-center gap-3 text-[15px] text-tx-sec">
+          {failed ? "No se pudo cargar. Revisa tu conexión." : "Cargando…"}
+          {failed && <TouchButton onClick={load} className="px-4">Reintentar</TouchButton>}
+        </div>
+      ) : (
+        <div className="flex flex-col gap-6">
+          <section aria-labelledby="pay-methods">
+            <h2 id="pay-methods" className="mb-2 text-[16px] font-semibold text-tx-pri">Formas de pago</h2>
+            <div className="divide-y divide-bd rounded-lg border border-bd bg-surf-1">
+              {METHODS.map(({ id, label, sub, icon }) => (
+                <Row key={id} icon={icon} label={label} sub={sub} checked={form.methods.includes(id)} onChange={() => toggle(id)} />
+              ))}
             </div>
-          </label>
-        </section>
-      </div>
+          </section>
+
+          <section aria-labelledby="pay-tips">
+            <h2 id="pay-tips" className="mb-2 text-[16px] font-semibold text-tx-pri">Propinas que se ofrecen al cobrar</h2>
+            <div className="flex flex-wrap gap-3">
+              {tips.map((tip, i) => (
+                <label key={i} className="flex h-[48px] w-[112px] items-center gap-1 rounded-md border border-bd-strong bg-surf-2 px-3 text-tx-pri focus-within:border-[var(--brand)]">
+                  <input
+                    aria-label={`Propina ${i + 1} en porcentaje`}
+                    inputMode="decimal"
+                    value={tip}
+                    onChange={(e) => setTips((all) => all.map((t, n) => (n === i ? e.target.value.replace(/[^\d.]/g, "") : t)))}
+                    className="h-full w-full min-w-0 bg-transparent text-[17px] font-semibold tabular-nums outline-none"
+                  />
+                  %
+                </label>
+              ))}
+            </div>
+          </section>
+
+          <section aria-labelledby="pay-print">
+            <h2 id="pay-print" className="mb-2 text-[16px] font-semibold text-tx-pri">Ticket</h2>
+            <div className="rounded-lg border border-bd bg-surf-1">
+              <Row
+                icon={Printer}
+                label="Imprimir al cobrar"
+                sub="Apagado, el ticket sale solo si el cajero lo pide"
+                checked={form.printReceipt}
+                onChange={() => setForm({ ...form, printReceipt: !form.printReceipt })}
+              />
+            </div>
+          </section>
+        </div>
+      )}
     </AdminScreen>
+  );
+}
+
+function Row({ icon: Icon, label, sub, checked, onChange }: {
+  icon: React.ElementType;
+  label: string;
+  sub: string;
+  checked: boolean;
+  onChange: () => void;
+}) {
+  return (
+    <button type="button" role="switch" aria-checked={checked} onClick={onChange} className="flex h-[68px] w-full items-center gap-3 px-4 text-left active:bg-surf-hover">
+      <Icon size={22} className="shrink-0 text-tx-sec" aria-hidden />
+      <span className="min-w-0 flex-1">
+        <span className="block text-[16px] font-semibold text-tx-pri">{label}</span>
+        <span className="block truncate text-[14px] text-tx-sec">{sub}</span>
+      </span>
+      <span aria-hidden className={`flex h-[28px] w-[48px] shrink-0 items-center rounded-full p-1 ${checked ? "justify-end bg-tx-pri" : "justify-start bg-surf-3 ring-1 ring-inset ring-tx-sec"}`}>
+        <span className={`h-[20px] w-[20px] rounded-full ${checked ? "bg-surf-0" : "bg-tx-sec"}`} />
+      </span>
+    </button>
   );
 }

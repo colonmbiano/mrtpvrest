@@ -7,7 +7,7 @@ import { injectTPVDevice, enterPIN } from '../../../tests/e2e/helpers';
  * This test covers the full lifecycle of a restaurant order:
  * 1. Login with PIN.
  * 2. Starting a Dine-In order.
- * 3. Selecting an available or dirty table.
+ * 3. Selecting a free table.
  * 4. Adding a first round of items and sending to kitchen.
  * 5. Verifying history visibility (previous rounds).
  * 6. Adding a second round.
@@ -71,111 +71,49 @@ test.describe('TPV Operational Flows', () => {
   });
 
   test('Dine-In: Multiple Rounds and Combined Payment', async ({ page }) => {
-    // 1. Select "Comer Aquí" (Dine-In) from Hub
-    await page.getByRole('button', { name: /Comer Aquí/i }).click();
-    await expect(page).toHaveURL(/\/order-type/);
-    
-    // 2. Pick a Table (Free or Occupied)
-    const tableBtn = page
-      .locator('.fixed.inset-0.z-\\[150\\]')
-      .getByRole('button')
-      .filter({ hasText: /Mesa/i })
-      .first();
+    // 1. Inicio → Comer aquí
+    await page.getByRole('button', { name: /Comer aquí/i }).click();
 
-    await expect(tableBtn).toBeVisible();
-    await tableBtn.click();
-    
-    // 3. Handle Guest Count Modal (Step 2 of Dine-In flow, only appears for Free tables)
-    const guestsModalTitle = page.getByRole('heading', { name: /¿Cuántos comensales?/i });
-    try {
-      await guestsModalTitle.waitFor({ state: 'visible', timeout: 2000 });
-      await page.getByRole('button', { name: '2', exact: true }).click();
-      await page.getByRole('button', { name: /Empezar orden/i }).click();
-    } catch (e) {
-      // Guest modal didn't appear (table was occupied/dirty or already has an open order)
-    }
+    // 2. Primera mesa libre
+    const tables = page.getByRole('dialog', { name: /Elige mesa/i });
+    const table = tables.getByRole('button', { name: /^Mesa/i }).first();
+    await expect(table).toBeVisible();
+    const tableName = (await table.innerText()).split('\n')[0]!.trim();
+    await table.click();
 
-    // 4. Verify we are in the Menu/Catalog
+    // 3. La mesa entra directo al catálogo; las personas se cambian en el ticket.
     await expect(page).toHaveURL(/\/menu/);
 
-    // 5. Handle Catalog Navigation (Categories vs Products)
-    const productCards = page.locator('main button').filter({ hasText: '$' });
-
-    // Wait for product cards to load and be visible
-    await expect(productCards.first()).toBeVisible({ timeout: 15000 });
-    
-    if (await productCards.count() === 0) {
-      console.log('No products visible, looking for categories or favorites...');
-      const favoritesTile = page.getByRole('button', { name: /Favoritos/i });
-      const categoryTiles = page.locator('button').filter({ hasText: /items?/i });
-
-      if (await favoritesTile.isVisible()) {
-        await favoritesTile.click();
-      } else {
-        await categoryTiles.first().waitFor({ state: 'visible', timeout: 10000 });
-        await categoryTiles.first().click();
-      }
+    async function addProduct(name: string) {
+      await page.getByLabel('Buscar producto').fill(name);
+      await page.locator('.product-card').filter({ hasText: name }).first().click();
+      const add = page.getByRole('button', { name: 'Agregar', exact: true });
+      // Los productos sin opciones entran directo, sin abrir ventana.
+      if (await add.waitFor({ state: 'visible', timeout: 1500 }).then(() => true, () => false)) await add.click();
     }
 
-    // Helper to safely click a product and handle its modifier modal if it appears
-    async function addProduct(nameRegex: RegExp) {
-      await page.getByRole('button', { name: nameRegex }).first().click();
-      const agregarBtn = page.getByRole('button', { name: 'Agregar', exact: true });
-      try {
-        await agregarBtn.waitFor({ state: 'visible', timeout: 1500 });
-        await agregarBtn.click();
-      } catch (e) {
-        // Modal did not open, which means the product was added directly
-      }
-    }
+    // 4. Ronda 1 → cocina: la caja regresa a inicio
+    await addProduct('Burger de Res Clásica');
+    await addProduct('Taco Pastor');
+    await page.getByRole('button', { name: 'Enviar a cocina' }).click();
+    await expect(page).toHaveURL(/\/order-type/);
 
-    // 6. Add Round 1 (2 products)
-    await expect(productCards.first()).toBeVisible({ timeout: 15000 });
-    console.log(`Selecting products. Count: ${await productCards.count()}`);
+    // 5. Reabrir la cuenta: la ronda 1 aparece como enviada
+    await page.getByRole('button', { name: new RegExp(`^Editar cuenta de ${tableName}`) }).first().click();
+    await expect(page.getByText('Ya enviado a cocina')).toBeVisible();
+    await expect(page.getByText('Por enviar')).not.toBeVisible();
 
-    await addProduct(/Burger de Res Clásica/i);
-    await addProduct(/Taco Pastor/i);
-    
-    // 7. Verify Ticket State
-    const sidebar = page.locator('aside:not(.border-r)');
-    await expect(sidebar).toContainText('ID: 1');
-    await expect(sidebar).not.toContainText('Ticket vacío');
-    
-    // 8. Send Round 1 to Kitchen
-    await page.getByRole('button', { name: /Guardar Orden/i }).click();
-    
-    // Verify success toast and UI state change
-    await expect(page.getByText(/Pedido enviado/i)).toBeVisible();
-    
-    // Current ticket section should be empty, History section should appear
-    await expect(page.getByText(/Rondas anteriores/i)).toBeVisible();
-    await expect(page.getByText(/Nueva ronda/i)).not.toBeVisible();
-    
-    // 9. Add Round 2 (1 product)
-    await addProduct(/Taco Bisteck/i);
-    
-    // Verify "Nueva ronda" separator appears in Sidebar
-    await expect(page.getByText(/Nueva ronda/i)).toBeVisible();
-    
-    // 10. Open Payment Modal
+    // 6. Ronda 2
+    await addProduct('Taco Bisteck');
+    await expect(page.getByText('Por enviar')).toBeVisible();
+
+    // 7. Cobrar todo junto, en efectivo exacto
     await page.getByRole('button', { name: 'Cobrar', exact: true }).click();
-    
-    // Verify Payment Modal structure
-    const paymentModal = page.locator('.fixed.inset-0.z-\\[100\\]'); // PaymentModal z-index
-    await expect(paymentModal).toBeVisible();
-    
-    // 11. Process Payment with Cash
-    await page.getByRole('button', { name: /Efectivo/i }).click();
-    
-    // Confirm payment
-    await page.getByRole('button', { name: /Confirmar Pago|Pagar/i }).click();
-    
-    // 12. Final Validation: Success and Reset
-    await expect(page.getByText(/Cobro procesado/i)).toBeVisible();
-    
-    // Sidebar should return to initial empty state for a new order
-    await expect(page.getByText(/Rondas anteriores/i)).not.toBeVisible();
-    await expect(page.getByText(/Ticket vacío/i)).toBeVisible();
+    const payment = page.getByRole('dialog');
+    await payment.getByRole('button', { name: 'Exacto', exact: true }).click();
+    await payment.getByRole('button', { name: /^Cobrar \$/ }).click();
+    await expect(page).toHaveURL(/\/order-type/);
+    await expect(page.getByRole('button', { name: new RegExp(`^Editar cuenta de ${tableName}`) })).toHaveCount(0);
   });
 
 });

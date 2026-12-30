@@ -33,8 +33,10 @@ beforeEach(() => {
 test('muestra los pendientes y envía el motivo y el efectivo real al cerrar desde /cierre', async () => {
   render(<CierreTurno />);
   expect(await screen.findByText('#6303 · Transferencia · $255.00')).toBeInTheDocument();
-  const close = screen.getByRole('button', { name: 'Confirmar y Cerrar Turno' });
-  fireEvent.change(screen.getByPlaceholderText('0.00'), { target: { value: '500' } });
+  const close = screen.getByRole('button', { name: 'Escribe cuánto contaste' });
+  expect(close).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Efectivo que contaste'), { target: { value: '500' } });
+  expect(close).toHaveTextContent('Resuelve los pendientes');
   expect(close).toBeDisabled();
   fireEvent.change(screen.getByLabelText('Efectivo que recibiste'), { target: { value: '300' } });
   expect(close).toBeDisabled();
@@ -55,7 +57,7 @@ test('impide confirmar si no se pudieron cargar los pendientes', async () => {
   render(<CierreTurno />);
   expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo revisar el cierre');
   fireEvent.change(screen.getByPlaceholderText('0.00'), { target: { value: '500' } });
-  expect(screen.getByRole('button', { name: 'Confirmar y Cerrar Turno' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Resuelve los pendientes' })).toBeDisabled();
   expect(shiftActionQueued).not.toHaveBeenCalled();
 });
 
@@ -66,7 +68,7 @@ test('vuelve a consultar los pendientes si el servidor rechaza el cierre', async
   render(<CierreTurno />);
   await screen.findByText('Repartidores: sin entregas de efectivo pendientes de corte.');
   fireEvent.change(screen.getByPlaceholderText('0.00'), { target: { value: '500' } });
-  const close = screen.getByRole('button', { name: 'Confirmar y Cerrar Turno' });
+  const close = screen.getByRole('button', { name: 'Cerrar turno' });
   await waitFor(() => expect(close).toBeEnabled());
   fireEvent.click(close);
   expect(await screen.findByText('Hay nuevos pendientes en el turno')).toBeInTheDocument();

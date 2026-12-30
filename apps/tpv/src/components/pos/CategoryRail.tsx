@@ -34,16 +34,16 @@ const CategoryRail: React.FC<CategoryRailProps> = ({
               className={`
                 relative h-12 flex items-center justify-center gap-1.5
                 text-[13px] font-medium transition-all
-                ${isActive ? "text-tx-pri" : "text-tx-mut hover:text-tx-pri"}
+                ${isActive ? "text-tx-pri" : "text-tx-sec hover:text-tx-pri"}
               `}
             >
-              <span className="uppercase tracking-wide">{formatDisplayName(cat.name)}</span>
+              <span className="tracking-wide">{formatDisplayName(cat.name)}</span>
               {typeof count === "number" && (
                 <span
-                  className="text-[10px] font-bold tabular-nums px-1.5 py-0.5 rounded-full"
+                  className="text-[12px] font-bold tabular-nums px-1.5 py-0.5 rounded-full"
                   style={{
-                    background: isActive ? "var(--brand-soft)" : "rgba(255,255,255,0.06)",
-                    color: isActive ? "var(--brand)" : "#B8B9B6",
+                    background: isActive ? "var(--brand-soft)" : "var(--surface-3)",
+                    color: isActive ? "var(--brand)" : "var(--text-secondary)",
                     minWidth: 20,
                   }}
                 >

@@ -50,16 +50,15 @@ export default function DeviceStep({ onSubmit, loading, error }: DeviceStepProps
   return (
     <div
       className="flex flex-col gap-6"
-      style={{ fontFamily: "'Outfit', system-ui, sans-serif" }}
     >
       <div className="flex flex-col items-center text-center gap-3">
-        <div className="inline-block px-4 py-1.5 rounded-full text-[10px] font-black uppercase tracking-[0.3em] text-[var(--brand)] bg-[var(--brand-soft)] border border-[var(--brand)]">
+        <div className="inline-block px-4 py-1.5 rounded-full text-[12px] font-black text-[var(--brand)] bg-[var(--brand-soft)] border border-[var(--brand)]">
           Paso 3 · Vinculación
         </div>
         <h1 className="text-3xl font-black text-white tracking-tight">
           ¿Qué será este dispositivo?
         </h1>
-        <p className="text-sm font-medium text-white/55 max-w-md">
+        <p className="text-sm font-medium text-tx-sec max-w-md">
           El rol que elijas aquí es <strong>permanente</strong> hasta que reinstales
           la app. Imposible cambiarlo después sin uninstall.
         </p>
@@ -109,7 +108,7 @@ export default function DeviceStep({ onSubmit, loading, error }: DeviceStepProps
                 <h3 className="text-lg font-black text-white tracking-tight">
                   {opt.title}
                 </h3>
-                <p className="text-xs font-medium text-white/55 leading-relaxed">
+                <p className="text-xs font-medium text-tx-sec leading-relaxed">
                   {opt.desc}
                 </p>
               </div>
@@ -145,7 +144,7 @@ export default function DeviceStep({ onSubmit, loading, error }: DeviceStepProps
         type="button"
         onClick={handleSubmit}
         disabled={loading || !selected}
-        className="inline-flex items-center justify-center gap-2 w-full min-h-[64px] py-4 rounded-2xl text-sm font-black uppercase tracking-[0.2em] active:scale-95 transition-transform disabled:opacity-40 disabled:cursor-not-allowed"
+        className="inline-flex items-center justify-center gap-2 w-full min-h-[64px] py-4 rounded-2xl text-sm font-black active:scale-95 transition-transform disabled:opacity-40 disabled:cursor-not-allowed"
         style={{
           background: selected ? 'var(--brand)' : 'rgba(255,255,255,0.06)',
           color: selected ? 'var(--brand-fg)' : 'rgba(255,255,255,0.50)',

@@ -20,7 +20,7 @@ const { normalizePhone } = require('@mrtpvrest/config/phone');
 const { authenticate, requireAdmin, requireTenantAccess, requireRole, requirePermission, userHasPermission, hasValidOverride } = require('../middleware/auth.middleware');
 const { requireActiveShift } = require('../middleware/shift.middleware');
 const { validateBody } = require('../lib/validate');
-const { resolveVariantSelection, resolveComboSelection, applyFreeModifiers, computeOrderTotals, computeEmployeeDiscount, normalizeTenders, round2 } = require('../lib/money');
+const { resolveVariantSelection, resolveComboSelection, applyFreeModifiers, computeOrderTotals, computeEmployeeDiscount, normalizeTenders, singleMethodTipTender, isCourtesyCharge, round2 } = require('../lib/money');
 const { canTransition } = require('../lib/order-status');
 const { parseVariantsFromItem } = require('../lib/parse-variant');
 const { requireModule, MODULES } = require('../lib/modules');
@@ -857,6 +857,16 @@ router.post('/tpv', authenticate, requireTenantAccess, requireRole('CASHIER', 'W
         throw err;
       }
     }
+    // Cortesía = cerrar la cuenta sin cobrar: mismo permiso que un descuento.
+    if (paidOnCreate && isCourtesyCharge(paymentMethod, payments) && !mayDiscount) {
+      return res.status(403).json(COURTESY_FORBIDDEN);
+    }
+    // Método único con propina: un renglón por total + propina, para que el corte
+    // cuente ese dinero (ver singleMethodTipTender).
+    const createTipTender = paidOnCreate && !createTenders
+      ? singleMethodTipTender(paymentMethod, serverTotal, tip)
+      : null;
+    const createPaymentRows = createTenders ? createTenders.tenders : (createTipTender ? [createTipTender] : null);
 
     // ── Defensa en profundidad anti multi-tap ───────────────────────────────
     // Aunque el TPV ya deshabilita el botón Cobrar desde el primer tap, un
@@ -1030,7 +1040,7 @@ router.post('/tpv', authenticate, requireTenantAccess, requireRole('CASHIER', 'W
           cashCollectedAt: (createTenders ? createTenders.cashCollected : (paidOnCreate && paymentMethod === 'CASH'))
             ? new Date()
             : null,
-          ...(createTenders && Number(tip) > 0 ? { tip: Number(tip) } : {}),
+          ...(createPaymentRows && Number(tip) > 0 ? { tip: round2(tip) } : {}),
           subtotal: serverSubtotal,
           discount: serverDiscount,
           promoDiscount: serverPromoDiscount,
@@ -1042,11 +1052,12 @@ router.post('/tpv', authenticate, requireTenantAccess, requireRole('CASHIER', 'W
         },
       });
 
-      // Desglose del cobro mixto: un payment_transactions por método. Va en la
-      // misma $transaction que la orden (entran o no entran juntos).
-      if (createTenders) {
+      // Desglose del cobro (mixto, o método único con propina): un
+      // payment_transactions por método. Va en la misma $transaction que la
+      // orden (entran o no entran juntos).
+      if (createPaymentRows) {
         await tx.paymentTransaction.createMany({
-          data: createTenders.tenders.map((p) => ({
+          data: createPaymentRows.map((p) => ({
             orderId: created.id,
             method: p.method,
             amount: p.amount,
@@ -2196,6 +2207,12 @@ router.put('/:id/status', authenticate, requireTenantAccess, validateBody(update
   }
 });
 
+const COURTESY_FORBIDDEN = {
+  error: 'No tienes permiso para registrar cortesías. Pide el PIN de un supervisor.',
+  code: 'PERMISSION_REQUIRED',
+  requiredPermission: 'apply_discount',
+};
+
 // Cobrar (marcar PAID) es exclusivo de Cajero o superior — los MESEROS no
 // cobran (el TPV ya los mete en "modo préstamo" por rol, ver isLoanMode). Antes
 // esta ruta solo pedía autenticación + tenant: cualquier token del restaurante
@@ -2242,6 +2259,13 @@ router.put('/:id/payment', authenticate, requireTenantAccess, requireRole('CASHI
 
     if (existingOrder && existingOrder.paymentStatus === 'PAID') {
       return res.json(existingOrder);
+    }
+
+    // Cortesía = cerrar la cuenta sin cobrar: exige el permiso de descuento o el
+    // PIN de un supervisor (override token). Va DESPUÉS del atajo de replay.
+    if (isCourtesyCharge(paymentMethod, payments)
+        && !(userHasPermission(req, 'apply_discount') || hasValidOverride(req, 'apply_discount'))) {
+      return res.status(403).json(COURTESY_FORBIDDEN);
     }
 
     // Datos del cliente plegados en el cobro: el TPV ya no manda un PUT /details
@@ -2336,14 +2360,26 @@ router.put('/:id/payment', authenticate, requireTenantAccess, requireRole('CASHI
           : null);
       let resolvedMethod;
       let cashCollected;
+      // Método único con propina: renglón por total + propina (ver
+      // singleMethodTipTender). Si el repartidor ya liquidó este pedido, su corte
+      // está cerrado y no se le puede sumar dinero: se registra sin propina.
+      const tipTender = !tenderResult && target && !previous
+        ? singleMethodTipTender(paymentMethod, target.total, tip)
+        : null;
+      const paymentRows = tenderResult ? tenderResult.tenders : (tipTender ? [tipTender] : null);
       if (tenderResult) {
         resolvedMethod = tenderResult.primaryMethod; // 'MIXED' si hay >1 método
         cashCollected = tenderResult.cashCollected;   // hay efectivo en la mezcla
+      } else {
+        resolvedMethod = paymentMethod;
+        cashCollected = paymentMethod === 'CASH';
+      }
+      if (paymentRows) {
         // Re-cobro idempotente (corrección / replay del outbox): se reescribe el
         // desglose completo en vez de acumular renglones duplicados.
         await tx.paymentTransaction.deleteMany({ where: { orderId: req.params.id } });
         await tx.paymentTransaction.createMany({
-          data: tenderResult.tenders.map((p) => ({
+          data: paymentRows.map((p) => ({
             orderId: req.params.id,
             method: p.method,
             amount: p.amount,
@@ -2352,15 +2388,13 @@ router.put('/:id/payment', authenticate, requireTenantAccess, requireRole('CASHI
             paidAt: now,
           })),
         });
-      } else {
-        resolvedMethod = paymentMethod;
-        cashCollected = paymentMethod === 'CASH';
       }
       const paid = await tx.order.update({
         where: { id: req.params.id, restaurantId, status: { not: 'CANCELLED' }, paymentStatus: { not: 'PAID' },
           // Compare-and-set: un cambio concurrente de importe o un segundo
           // cobro no puede cerrar silenciosamente otra cuenta.
-          ...(expectedTotal != null ? { total: expectedTotal } : {}),
+          // El renglón con propina se calculó sobre target.total: si cambió, no cierra.
+          ...(expectedTotal != null ? { total: expectedTotal } : (tipTender ? { total: target.total } : {})),
         },
         data: {
           paymentMethod: resolvedMethod,
@@ -2372,9 +2406,8 @@ router.put('/:id/payment', authenticate, requireTenantAccess, requireRole('CASHI
           paidAt,
           cashCollected,
           cashCollectedAt: cashCollected ? paidAt : null,
-          // La propina del cobro mixto sí se persiste (mejora el cuadre del
-          // cajón vs. el método único, que la deja informativa en notas).
-          ...(tenderResult && Number(tip) > 0 ? { tip: Number(tip) } : {}),
+          // La propina se guarda siempre junto con su renglón de cobro.
+          ...(paymentRows && Number(tip) > 0 ? { tip: round2(tip) } : {}),
           ...(cobroShiftId ? { shiftId: cobroShiftId } : {}),
           // Datos del cliente editados sobre la cuenta (ver detailData arriba).
           ...detailData,
@@ -3390,11 +3423,16 @@ router.put('/:id/void-payment', authenticate, requireTenantAccess, requirePermis
       const current = await tx.order.findFirst({ where: { id, restaurantId }, include: { payments: true } });
       await assertOpenPaymentPeriod(tx, current, restaurantId);
       if (current.paymentStatus !== 'PAID') throw controlError('El cobro ya cambió. Actualiza el pedido.', 'PAYMENT_CHANGED');
-      if ((current.payments || []).length || Number(current.refundedAmount || 0) > 0 || current.paymentProviderId) throw controlError('Este cobro tiene un desglose o pago de pasarela. Usa el reembolso y la conciliación.', 'PAYMENT_BREAKDOWN_LOCKED');
+      // Un único renglón manual es un cobro de método único con propina (no un
+      // desglose): se puede anular igual que uno sin propina.
+      const rows = current.payments || [];
+      const tipRow = rows.length === 1 && rows[0].gateway === 'MANUAL' && current.paymentMethod !== 'MIXED' ? rows[0] : null;
+      if ((rows.length && !tipRow) || Number(current.refundedAmount || 0) > 0 || current.paymentProviderId) throw controlError('Este cobro tiene un desglose o pago de pasarela. Usa el reembolso y la conciliación.', 'PAYMENT_BREAKDOWN_LOCKED');
       if (current.deliveryDriverId) {
         const movement = await tx.driverCashMovement.findFirst({ where: { orderId: id, driverId: current.deliveryDriverId, type: 'INCOME', category: 'DELIVERY' } });
         if (movement) throw controlError('Hay efectivo registrado al repartidor. Usa la corrección o el reembolso para conservar su cuadre.', 'DRIVER_CASH_LINKED');
       }
+      if (tipRow) await tx.paymentTransaction.deleteMany({ where: { orderId: id, gateway: 'MANUAL' } });
       // Si se cobró "a cuenta de empleado", anular el cargo PENDIENTE para que el
       // empleado deje de deberlo. No se toca uno ya liquidado en una raya cerrada
       // (status SETTLED): revertirlo corrompería una corrida pagada.
@@ -3413,6 +3451,7 @@ router.put('/:id/void-payment', authenticate, requireTenantAccess, requirePermis
           cashCollectedBy: null,
           paidAt: null,
           paymentMethod: 'PENDING',
+          ...(tipRow ? { tip: 0 } : {}),
           notes,
         },
         include: {
@@ -3487,7 +3526,7 @@ router.put('/:id/correct-payment-method', authenticate, requireTenantAccess, req
     let cashAdjusted = null;
 
     const updated = await cashTransaction(prisma, async (tx) => {
-      const current = await tx.order.findFirst({ where: { id, restaurantId } });
+      const current = await tx.order.findFirst({ where: { id, restaurantId }, include: { payments: true } });
       await assertOpenPaymentPeriod(tx, current, restaurantId);
       if (current.paymentStatus !== 'PAID' || current.paymentMethod !== existing.paymentMethod || Number(current.total) !== Number(existing.total)) throw controlError('El cobro cambió. Actualiza antes de corregirlo.', 'PAYMENT_CHANGED');
       const order = await tx.order.update({
@@ -3532,7 +3571,9 @@ router.put('/:id/correct-payment-method', authenticate, requireTenantAccess, req
                 driverId: existing.deliveryDriverId,
                 type: 'INCOME',
                 category: 'DELIVERY',
-                amount: Number(existing.total) || 0,
+                // Con propina, lo cobrado está en el renglón (total + propina).
+                amount: (current.payments || []).filter((p) => p.status === 'PAID')
+                  .reduce((sum, p) => sum + (Number(p.amount) || 0), 0) || Number(existing.total) || 0,
                 description: `Corrección a efectivo · ${existing.orderNumber || id}`,
                 orderId: id,
               },

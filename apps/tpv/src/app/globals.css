@@ -123,20 +123,20 @@
     --shadow-lg: 0 24px 60px -12px rgba(30, 25, 20, 0.14);
 
     /* acento naranja — claro (más oscuro para texto blanco legible) */
-    --brand: #C4550B;
-    --brand-hover: #A9480A;
-    --brand-active: #8F3D08;
+    --brand: #9E4104;
+    --brand-hover: #8F3A04;
+    --brand-active: #7E3303;
     --brand-soft: rgba(196, 85, 11, 0.12);
     --brand-glow: rgba(196, 85, 11, 0.28);
     --brand-fg: #FFFFFF;
 
-    --success: #1F9D63;
+    --success: #11693F;
     --success-soft: rgba(31, 157, 99, 0.12);
-    --warning: #B9852A;
+    --warning: #8A5D0E;
     --warning-soft: rgba(185, 133, 42, 0.12);
-    --danger: #C93434;
+    --danger: #B82A2A;
     --danger-soft: rgba(201, 52, 52, 0.10);
-    --info: #2E83C9;
+    --info: #1F6BA8;
     --info-soft: rgba(46, 131, 201, 0.10);
   }
 
@@ -152,9 +152,9 @@
     --brand-fg: #160A02;
   }
   [data-mode="light"][data-theme="orange"] {
-    --brand: #C4550B;
-    --brand-hover: #A9480A;
-    --brand-active: #8F3D08;
+    --brand: #9E4104;
+    --brand-hover: #8F3A04;
+    --brand-active: #7E3303;
     --brand-soft: rgba(196, 85, 11, 0.12);
     --brand-glow: rgba(196, 85, 11, 0.28);
     --brand-fg: #FFFFFF;
@@ -411,6 +411,17 @@
 .font-black { font-weight: 700 !important; }
 .font-extrabold { font-weight: 600 !important; }
 .border-2 { border-width: 1px !important; }
+
+/* Flechitas de los campos numéricos: en caja se teclea, y estorban al monto. */
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+input[type="number"] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
 
 /* ────────────────────────────────────────────────────────────────────
    A7 · Touch targets — Material Design 3 / Android Guidelines.

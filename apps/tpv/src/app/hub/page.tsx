@@ -1,5 +1,6 @@
 'use client';
 
+import { bill } from "@/lib/format";
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useSearchParams } from 'next/navigation';
@@ -46,8 +47,6 @@ function buildModaUrl(restaurantId: string, locationId: string): string {
   return `${MODA_URL.replace(/\/+$/, '')}/?${q.toString()}`;
 }
 
-const fmtMoney = (n: number) =>
-  n.toLocaleString('es-MX', { style: 'currency', currency: 'MXN', minimumFractionDigits: 0 });
 
 // Loader compartido: se usa tanto como fallback de Suspense (prerender)
 // como en el estado pre-mounted del cliente.
@@ -55,7 +54,7 @@ function HubLoader({ label = 'Verificando turno...' }: { label?: string }) {
   return (
     <div className="min-h-[100dvh] w-full bg-[var(--bg)] flex flex-col items-center justify-center gap-4">
       <Loader2 className="w-10 h-10 text-[var(--brand)] animate-spin" />
-      <span className="text-[10px] font-black uppercase tracking-[0.3em] text-white/40">
+      <span className="text-[12px] font-black text-tx-sec">
         {label}
       </span>
     </div>
@@ -245,10 +244,10 @@ function HubPageInner() {
       {/* Top nav */}
       <header className="relative z-10 flex items-center justify-between px-6 lg:px-10 py-7">
         <div className="flex items-center gap-2.5">
-          <div className="w-10 h-10 rounded-2xl flex items-center justify-center bg-[var(--brand)] shadow-lg shadow-[var(--brand-glow)]">
+          <div className="w-10 h-10 rounded-2xl flex items-center justify-center bg-[var(--brand)] shadow-lg">
             <UtensilsCrossed size={20} className="text-[var(--brand-fg)]" strokeWidth={2.5} />
           </div>
-          <span className="text-white text-sm font-bold tracking-[0.18em]">MR TPV REST</span>
+          <span className="text-white text-sm font-bold">MR TPV REST</span>
         </div>
 
         <div ref={menuRef} className="relative">
@@ -275,8 +274,8 @@ function HubPageInner() {
               className="absolute right-0 mt-2 w-56 rounded-2xl bg-[var(--surface-1)] backdrop-blur-xl border border-white/10 shadow-[0_30px_60px_rgba(0,0,0,0.5)] p-1.5 z-50"
             >
               <div className="px-3 py-2 border-b border-white/5 mb-1">
-                <p className="text-[11px] font-bold text-white truncate">{employee?.name || 'Empleado'}</p>
-                <p className="text-[10px] font-medium text-white/40 truncate">{employee?.role || ''}</p>
+                <p className="text-[12px] font-bold text-white truncate">{employee?.name || 'Empleado'}</p>
+                <p className="text-[12px] font-medium text-tx-sec truncate">{employee?.role || ''}</p>
               </div>
               <button
                 type="button"
@@ -287,7 +286,7 @@ function HubPageInner() {
                 role="menuitem"
                 className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-[12px] font-bold text-white/80 hover:bg-white/5 active:scale-95 transition-all text-left"
               >
-                <LogOut size={14} className="text-white/55" />
+                <LogOut size={14} className="text-tx-sec" />
                 Cerrar sesión
               </button>
             </div>
@@ -303,7 +302,7 @@ function HubPageInner() {
         >
           {/* Header del card */}
           <div className="flex flex-col items-center gap-4 mb-10 text-center">
-            <div className="inline-block px-4 py-1.5 rounded-full text-[10px] font-black uppercase tracking-[0.3em] text-[var(--brand)] bg-[var(--brand-soft)] border border-[var(--brand)]">
+            <div className="inline-block px-4 py-1.5 rounded-full text-[12px] font-black text-[var(--brand)] bg-[var(--brand-soft)] border border-[var(--brand)]">
               Workspace
             </div>
             <h1 className="text-4xl md:text-5xl font-black text-white tracking-tight leading-tight">
@@ -318,7 +317,7 @@ function HubPageInner() {
           {workspaces === null && !error && (
             <div className="flex flex-col items-center gap-3 py-12">
               <div className="w-10 h-10 border-4 border-[var(--brand-soft)] border-t-[var(--brand)] rounded-full animate-spin" />
-              <span className="text-[10px] font-black uppercase tracking-[0.3em] text-white/40">
+              <span className="text-[12px] font-black text-tx-sec">
                 Cargando espacios…
               </span>
             </div>
@@ -358,7 +357,7 @@ function HubPageInner() {
 
                     {/* Título */}
                     <div className="flex flex-col gap-1.5 w-full">
-                      <span className="text-[10px] font-black tracking-[0.2em] text-white/40 uppercase">
+                      <span className="text-[12px] font-black text-tx-sec">
                         {TYPE_LABEL[w.businessType] || w.businessType}
                       </span>
                       <h3 className="text-xl font-black text-white tracking-tight leading-tight">
@@ -377,7 +376,7 @@ function HubPageInner() {
                       <Stat
                         icon={<TrendingUp size={11} className="text-[var(--success)]" />}
                         label="VENTAS"
-                        value={fmtMoney(w.salesToday)}
+                        value={bill(w.salesToday)}
                       />
                       <Stat
                         icon={<ShoppingBag size={11} className="text-[var(--brand)]" />}
@@ -398,10 +397,10 @@ function HubPageInner() {
                         style={{ background: 'var(--success-soft)', border: '1px solid var(--success)' }}
                       >
                         <span className="w-1.5 h-1.5 rounded-full bg-[var(--success)]" />
-                        <span className="text-[10px] font-black tracking-widest text-[var(--success)]">EN LÍNEA</span>
+                        <span className="text-[12px] font-black text-[var(--success)]">EN LÍNEA</span>
                       </div>
                       <div
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-black text-[var(--brand-fg)] bg-[var(--brand)] shadow-lg shadow-[var(--brand-glow)]"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] font-black text-[var(--brand-fg)] bg-[var(--brand)] shadow-lg"
                       >
                         Seleccionar
                         <ArrowRight size={13} strokeWidth={3} />
@@ -433,7 +432,7 @@ function HubPageInner() {
       </main>
 
       {/* Footer */}
-      <footer className="absolute bottom-6 left-0 w-full flex items-center justify-center gap-3.5 text-[11px] font-medium text-white/40">
+      <footer className="absolute bottom-6 left-0 w-full flex items-center justify-center gap-3.5 text-[12px] font-medium text-tx-sec">
         <button
           type="button"
           onClick={handleLogout}
@@ -455,7 +454,7 @@ function Stat({ icon, label, value }: { icon: React.ReactNode; label: string; va
     >
       <div className="flex items-center gap-1">
         {icon}
-        <span className="text-[9px] font-black tracking-widest text-white/40">{label}</span>
+        <span className="text-[12px] font-black text-tx-sec">{label}</span>
       </div>
       <span className="text-xs font-bold text-white truncate">{value}</span>
     </div>

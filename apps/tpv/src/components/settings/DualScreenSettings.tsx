@@ -172,7 +172,7 @@ export default function DualScreenSettings() {
       >
         <div>
           <div className="text-sm font-bold">Pantalla de cliente (doble pantalla)</div>
-          <div className="text-xs" style={{ color: "var(--muted)" }}>
+          <div className="text-xs" style={{ color: "var(--text-secondary)" }}>
             Segunda pantalla con el carrito en vivo y publicidad en reposo
           </div>
         </div>
@@ -187,13 +187,13 @@ export default function DualScreenSettings() {
             style={{ background: "var(--surf2)", borderColor: "var(--border)" }}
           >
             <div
-              className="text-xs font-black uppercase tracking-wider"
+              className="text-xs font-black"
               style={{ color: ACCENT }}
             >
               Mensajes
             </div>
             <label className="flex flex-col gap-1">
-              <span className="text-xs" style={{ color: "var(--muted)" }}>
+              <span className="text-xs" style={{ color: "var(--text-secondary)" }}>
                 Mensaje de bienvenida
               </span>
               <input
@@ -208,7 +208,7 @@ export default function DualScreenSettings() {
               />
             </label>
             <label className="flex flex-col gap-1">
-              <span className="text-xs" style={{ color: "var(--muted)" }}>
+              <span className="text-xs" style={{ color: "var(--text-secondary)" }}>
                 Mensaje de agradecimiento
               </span>
               <input
@@ -232,12 +232,12 @@ export default function DualScreenSettings() {
             <div className="flex items-center justify-between">
               <div>
                 <div
-                  className="text-xs font-black uppercase tracking-wider"
+                  className="text-xs font-black"
                   style={{ color: ACCENT }}
                 >
                   Publicidad en reposo
                 </div>
-                <div className="text-xs mt-0.5" style={{ color: "var(--muted)" }}>
+                <div className="text-xs mt-0.5" style={{ color: "var(--text-secondary)" }}>
                   Rota imágenes cuando no hay venta activa
                 </div>
               </div>
@@ -299,7 +299,7 @@ export default function DualScreenSettings() {
                 {/* Lista de promos */}
                 <div className="flex flex-col gap-2">
                   {config.promos.length === 0 && (
-                    <p className="text-xs text-center py-3" style={{ color: "var(--muted)" }}>
+                    <p className="text-xs text-center py-3" style={{ color: "var(--text-secondary)" }}>
                       Sin promos. Sincroniza las del negocio o agrega imágenes locales.
                     </p>
                   )}
@@ -314,10 +314,10 @@ export default function DualScreenSettings() {
                         <PromoThumb promo={promo} />
                         <div className="flex-1 min-w-0 flex flex-col gap-1">
                           <span
-                            className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full self-start"
+                            className="text-[12px] font-black px-2 py-0.5 rounded-full self-start"
                             style={{
                               background: local ? "rgba(255,92,53,0.15)" : "rgba(255,255,255,0.08)",
-                              color: local ? ACCENT : "var(--muted)",
+                              color: local ? ACCENT : "var(--text-secondary)",
                             }}
                           >
                             {local ? "Esta terminal" : "Del negocio"}

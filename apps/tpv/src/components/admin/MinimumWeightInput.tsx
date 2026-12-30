@@ -1,3 +1,4 @@
+import { money } from "@/lib/format";
 import React, { useId, useState } from 'react';
 
 const PRESETS = [
@@ -56,7 +57,7 @@ export default function MinimumWeightInput({
             <label htmlFor={inputId} className="block text-sm font-semibold text-tx-pri">
               Compra mínima (kg)
             </label>
-            <span id={hintId} className="block text-xs text-tx-mut">
+            <span id={hintId} className="block text-xs text-tx-sec">
               Desde 0.001 kg (1 g) hasta 10,000 kg (máximo 3 decimales).
             </span>
           </div>
@@ -104,15 +105,15 @@ export default function MinimumWeightInput({
           </div>
           <p id={statusId} role="status" className="text-sm font-medium text-tx-sec">
             {valid
-              ? `${Math.round(kg * 1000)} g · $${(kg * safePrice).toFixed(2)} al precio actual`
+              ? `${Math.round(kg * 1000)} g · ${money(kg * safePrice)} al precio actual`
               : 'Ingresa un peso mínimo entre 0.001 y 10,000 kg.'}
           </p>
-          <p className="text-xs text-tx-mut">
+          <p className="text-xs text-tx-sec">
             El mínimo se guarda en peso; su equivalente en pesos se ajusta automáticamente al precio por kg.
           </p>
         </div>
       ) : (
-        <p className="text-sm text-tx-mut">Sin mínimo obligatorio; permite vender desde 1 gramo.</p>
+        <p className="text-sm text-tx-sec">Sin mínimo obligatorio; permite vender desde 1 gramo.</p>
       )}
     </fieldset>
   );

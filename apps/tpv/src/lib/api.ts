@@ -126,10 +126,15 @@ api.interceptors.request.use(async (config) => {
 
     // RBAC · override token de supervisor. Si hay uno pendiente (recién
     // emitido por verify-permission), lo adjuntamos a esta request mutante
-    // y lo consumimos (one-shot). verify-permission no lo necesita.
+    // y lo consumimos (one-shot). Ni verify-permission ni el envío en segundo
+    // plano de la bitácora (/api/sync/transaction) lo necesitan: si lo consumieran,
+    // la acción autorizada llegaría al servidor sin su permiso.
     const method = String(config.method ?? "get").toLowerCase();
     const isMutating = ["post", "put", "patch", "delete"].includes(method);
-    if (isMutating && !url.includes("/api/employees/verify-permission")) {
+    const usesOverride =
+      !url.includes("/api/employees/verify-permission") &&
+      !url.includes("/api/sync/transaction");
+    if (isMutating && usesOverride) {
       const overrideToken = consumePendingOverride();
       if (overrideToken) config.headers["x-override-token"] = overrideToken;
     }

@@ -1,4 +1,5 @@
 "use client";
+import { money } from "@/lib/format";
 import { useCallback, useEffect, useState } from "react";
 import api from "@/lib/api";
 
@@ -12,7 +13,7 @@ type Review = {
   missingReceipts: { id: string; driverId: string; amount: number; description: string }[];
 };
 type Props = { shiftId: string; onChange: (receipts: DriverReceiptInput[], reason: string, valid: boolean) => void };
-const inputClass = "w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3 text-sm text-[var(--text)]";
+const inputClass = "mt-1 w-full rounded-md border border-bd-strong bg-surf-2 p-3 text-[16px] text-tx-pri outline-none focus:border-[var(--brand)]";
 
 export default function ShiftControlPanel({ shiftId, onChange }: Props) {
   const [review, setReview] = useState<Review | null>(null);
@@ -64,7 +65,7 @@ export default function ShiftControlPanel({ shiftId, onChange }: Props) {
       const count = Number(data?.verifiedCount || 0);
       setMpNotice(
         count > 0
-          ? `✓ Se verificaron automáticamente ${count} cobro(s) contra Mercado Pago.`
+          ? `Se verificaron automáticamente ${count} cobro(s) contra Mercado Pago.`
           : "No se encontraron coincidencias nuevas en Mercado Pago para los pendientes actuales."
       );
       await load();
@@ -85,70 +86,70 @@ export default function ShiftControlPanel({ shiftId, onChange }: Props) {
     finally { setBusy(null); }
   }
 
-  return <section className="space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--surf2)] p-4">
-    <div className="flex items-center justify-between gap-2"><h3 className="font-bold">Revisión del cierre</h3>
-      <button type="button" disabled={loading || busy !== null} onClick={() => void load()} className="text-sm underline disabled:opacity-50">Actualizar</button></div>
-    {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
-    {mpNotice && <p className="text-xs font-bold text-emerald-400">{mpNotice}</p>}
-    {loading && <p role="status" className="text-sm">Revisando pendientes…</p>}
-    {review?.driverReceipts.map((d) => <div key={d.driverId} className="space-y-2 rounded-xl border border-[var(--border)] p-3">
-      <p className="text-sm font-bold">{d.name} · esperado ${d.expectedCash.toFixed(2)}</p>
-      <label className="block text-sm" htmlFor={`cash-${d.driverId}`}>Efectivo que recibiste</label>
+  return <section className="space-y-4 rounded-lg border border-bd bg-surf-1 p-4 text-tx-pri">
+    <div className="flex items-center justify-between gap-2"><h2 className="text-[17px] font-semibold">Pendientes antes de cerrar</h2>
+      <button type="button" disabled={loading || busy !== null} onClick={() => void load()} className="h-[44px] rounded-md border border-bd-strong bg-surf-2 px-4 text-[14px] font-semibold active:bg-surf-hover disabled:text-tx-dis">Actualizar</button></div>
+    {error && <p role="alert" className="rounded-md border border-[var(--danger)] bg-danger-soft p-3 text-[15px]">{error}</p>}
+    {mpNotice && <p className="text-[15px]">{mpNotice}</p>}
+    {loading && <p role="status" className="text-[15px]">Revisando pendientes…</p>}
+    {review?.driverReceipts.map((d) => <div key={d.driverId} className="space-y-2 rounded-md border border-bd p-3">
+      <p className="text-[15px] font-bold">{d.name} · esperado {money(d.expectedCash)}</p>
+      <label className="block text-[15px]" htmlFor={`cash-${d.driverId}`}>Efectivo que recibiste</label>
       <input id={`cash-${d.driverId}`} className={inputClass} type="number" inputMode="decimal" min="0" step="0.01"
         value={counts[d.driverId] || ""} onChange={(e) => setCounts((v) => ({ ...v, [d.driverId]: e.target.value }))} />
-      {counts[d.driverId]?.trim() && Number.isFinite(Number(counts[d.driverId])) && <p className="text-sm">
-        Diferencia: ${(Number(counts[d.driverId]) - d.expectedCash).toFixed(2)}
+      {counts[d.driverId]?.trim() && Number.isFinite(Number(counts[d.driverId])) && <p className="text-[15px]">
+        Diferencia: {money(Number(counts[d.driverId]) - d.expectedCash)}
       </p>}
       {counts[d.driverId]?.trim() && Math.abs(Number(counts[d.driverId]) - d.expectedCash) >= 0.01 && <>
-        <label htmlFor={`difference-${d.driverId}`} className="block text-sm">Motivo de la diferencia</label>
+        <label htmlFor={`difference-${d.driverId}`} className="block text-[15px]">Motivo de la diferencia</label>
         <input id={`difference-${d.driverId}`} className={inputClass} maxLength={500} value={reasons[d.driverId] || ""}
           onChange={(e) => setReasons((v) => ({ ...v, [d.driverId]: e.target.value }))} />
       </>}
     </div>)}
-    {review && review.driverReceipts.length === 0 && <p className="text-sm">Repartidores: sin entregas de efectivo pendientes de corte.</p>}
-    {review?.warnings.map((w) => <p key={w.code} className="text-sm text-amber-400">{w.label}: {w.count}{w.amount != null ? ` · $${w.amount.toFixed(2)}` : ""}</p>)}
+    {review && review.driverReceipts.length === 0 && <p className="text-[15px]">Repartidores: sin entregas de efectivo pendientes de corte.</p>}
+    {review?.warnings.map((w) => <p key={w.code} className="rounded-md border border-[var(--warning)] bg-warning-soft px-3 py-2 text-[15px]">{w.label}: {w.count}{w.amount != null ? ` · ${money(w.amount)}` : ""}</p>)}
     {!!review?.unverifiedPayments.length && (
-      <div className="flex items-center justify-between gap-2 rounded-xl border border-sky-500/30 bg-sky-500/10 p-3">
-        <span className="text-xs font-bold text-sky-300">💳 ¿Tus transferencias SPEI o cobros Point caen en Mercado Pago?</span>
+      <div className="flex items-center justify-between gap-2 rounded-md bg-surf-3 p-3 flex-wrap">
+        <span className="text-[15px]">¿Tus transferencias SPEI o cobros Point caen en Mercado Pago?</span>
         <button
           type="button"
           disabled={busy !== null}
           onClick={() => void autoVerifyMercadoPago()}
-          className="shrink-0 rounded-lg border border-sky-400/40 bg-sky-500/20 px-3 py-1.5 text-xs font-bold text-sky-200 hover:bg-sky-500/30 disabled:opacity-50"
+          className="h-[44px] shrink-0 rounded-md border border-bd-strong bg-surf-2 px-4 text-[14px] font-semibold active:bg-surf-hover disabled:text-tx-dis"
         >
-          {busy === "mp-auto" ? "Verificando…" : "⚡ Auto-conciliar con Mercado Pago"}
+          {busy === "mp-auto" ? "Verificando…" : "Buscar en Mercado Pago"}
         </button>
       </div>
     )}
     {review?.unverifiedPayments.map((p) => {
       const key = `${p.id}:${p.method}`;
-      return <div key={key} className="space-y-2 rounded-xl border border-[var(--border)] p-3">
-        <p className="text-sm font-bold">#{p.orderNumber} · {p.method === "CARD" ? "Tarjeta" : "Transferencia"} · ${p.amount.toFixed(2)}</p>
-        <label htmlFor={`ref-${key}`} className="block text-sm">Referencia bancaria o de terminal</label>
+      return <div key={key} className="space-y-2 rounded-md border border-bd p-3">
+        <p className="text-[15px] font-bold">#{p.orderNumber} · {p.method === "CARD" ? "Tarjeta" : "Transferencia"} · {money(p.amount)}</p>
+        <label htmlFor={`ref-${key}`} className="block text-[15px]">Referencia bancaria o de terminal</label>
         <input id={`ref-${key}`} className={inputClass} maxLength={500} value={references[key] || ""}
           onChange={(e) => setReferences((v) => ({ ...v, [key]: e.target.value }))} />
-        <button type="button" disabled={busy === key} onClick={() => void verify(p)} className="text-sm font-bold underline disabled:opacity-50">{busy === key ? "Guardando…" : "Confirmar contra banco / terminal"}</button>
+        <button type="button" disabled={busy === key} onClick={() => void verify(p)} className="h-[44px] rounded-md border border-bd-strong bg-surf-2 px-4 text-[14px] font-semibold active:bg-surf-hover disabled:text-tx-dis">{busy === key ? "Guardando…" : "Confirmar contra banco / terminal"}</button>
       </div>;
     })}
     {review?.unassignedDeliveries.map((o) => <div key={o.id} className="space-y-2">
-      <label htmlFor={`responsible-${o.id}`} className="text-sm">Responsable del domicilio #{o.orderNumber}</label>
+      <label htmlFor={`responsible-${o.id}`} className="text-[15px]">Responsable del domicilio #{o.orderNumber}</label>
       <select id={`responsible-${o.id}`} className={inputClass} disabled={busy === o.id} defaultValue="" onChange={(e) => void assign(o.id, e.target.value)}>
         <option value="">Selecciona quién hizo la entrega</option>
         {review.responsibles.map((r) => <option key={r.id} value={r.id}>{r.name} · {r.role}</option>)}
       </select>
     </div>)}
     {!!review?.missingReceipts.length && <div className="space-y-2">
-      <h4 className="text-sm font-bold">Gastos sin comprobante</h4>
+      <h4 className="text-[15px] font-bold">Gastos sin comprobante</h4>
       <ul className="space-y-2">
-        {review.missingReceipts.map((receipt) => <li key={receipt.id} className="rounded-xl border border-[var(--border)] p-3 text-sm">
-          <p className="font-bold">{receipt.description || "Gasto sin descripción"} · ${receipt.amount.toFixed(2)}</p>
+        {review.missingReceipts.map((receipt) => <li key={receipt.id} className="rounded-md border border-bd p-3 text-[15px]">
+          <p className="font-bold">{receipt.description || "Gasto sin descripción"} · {money(receipt.amount)}</p>
           <p>{review.responsibles.find((person) => person.id === receipt.driverId)?.name || "Repartidor"}</p>
         </li>)}
       </ul>
-      <p className="text-sm">Adjunta el comprobante o registra una excepción autorizada en Movimientos del repartidor. El gasto ya está descontado de caja.</p>
+      <p className="text-[15px]">Adjunta el comprobante o registra una excepción autorizada en Movimientos del repartidor. El gasto ya está descontado de caja.</p>
     </div>}
     {!!review?.warnings.length && <>
-      <label htmlFor="close-review-reason" className="block text-sm font-bold">Si quedan pendientes, explica por qué autorizas el cierre</label>
+      <label htmlFor="close-review-reason" className="block text-[15px] font-bold">Si quedan pendientes, explica por qué autorizas el cierre</label>
       <textarea id="close-review-reason" className={inputClass} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} rows={3} />
     </>}
   </section>;

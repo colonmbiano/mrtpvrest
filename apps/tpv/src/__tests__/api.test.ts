@@ -14,7 +14,7 @@ jest.mock("@/lib/tenant", () => ({
   getTenantIds: () => ({ restaurantId: "rest-1", locationId: "loc-1" }),
 }));
 jest.mock("@/lib/overrideTokens", () => ({
-  consumePendingOverride: () => null,
+  consumePendingOverride: jest.fn(() => null),
 }));
 jest.mock("@/lib/backend-availability", () => ({
   isBackendCircuitOpen: () => false,
@@ -128,5 +128,15 @@ describe("API TPV — guardia de autenticación", () => {
     expect(mockSetToken).toHaveBeenCalledWith(null);
     expect(authRequired).toHaveBeenCalledTimes(1);
     expect(document.cookie).not.toContain("tpv-session-active=true");
+  });
+
+  it("el envío de la bitácora no gasta el permiso del supervisor; la acción sí", async () => {
+    const { consumePendingOverride } = jest.requireMock("@/lib/overrideTokens");
+    consumePendingOverride.mockReset().mockReturnValue("tok");
+    const adapter = jest.fn(async (config) => ({ data: {}, status: 200, statusText: "OK", headers: {}, config }));
+    await api.post("/api/sync/transaction", {}, { adapter });
+    expect(consumePendingOverride).not.toHaveBeenCalled();
+    await api.put("/api/orders/o1/discount", {}, { adapter });
+    expect(adapter.mock.calls[1]![0].headers["x-override-token"]).toBe("tok");
   });
 });

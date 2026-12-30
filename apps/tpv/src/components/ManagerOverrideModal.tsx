@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Permission, useAuthStore } from '@/store/authStore';
 import useOfflineStore from '@/store/useOfflineStore';
 import NumpadPIN from './NumpadPIN';
-import BodyPortal from '@/components/ui/BodyPortal';
+import BaseModal from '@/components/ui/BaseModal';
 import { hashPin } from '@/lib/hash';
 import api from '@/lib/api';
 import { setPendingOverride } from '@/lib/overrideTokens';
@@ -26,8 +26,6 @@ export default function ManagerOverrideModal({
   const [validating, setValidating] = useState(false);
   const employees = useAuthStore((state) => state.employees);
   const addToQueue = useOfflineStore((state) => state.addToQueue);
-
-  if (!isOpen) return null;
 
   const handlePINSubmit = async (pin: string) => {
     if (pin.length < 4) return;
@@ -111,41 +109,23 @@ export default function ManagerOverrideModal({
     }
   };
 
-  // Portal a <body> + z-[210]: este modal de PIN se abre ENCIMA de otros
-  // modales (Descuento z-[150] dentro del cobro, Compras/Gastos z-[100]) y se
-  // monta como hermano o dentro de ellos. Con z-50 en el árbol quedaba DEBAJO
-  // y el cajero no podía teclear el PIN de autorización.
+  // zIndex 210: el PIN se pide encima de otra ventana abierta (descuento, gastos).
   return (
-    <BodyPortal>
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[210] p-4">
-      <div className="glass rounded-3xl p-8 w-full max-w-sm border border-border shadow-lg glow-orange">
-        <h2 className="text-xl font-bold text-foreground mb-2">
-          Autorización de Supervisor
-        </h2>
-        <p className="text-muted text-sm mb-6">
-          Ingresa el PIN de un supervisor
+    <BaseModal
+      open={isOpen}
+      onClose={() => { setError(''); onClose(); }}
+      busy={validating}
+      size="sm"
+      zIndex={210}
+      title="Autorización"
+      description="PIN de un supervisor"
+    >
+      <NumpadPIN onSubmit={handlePINSubmit} disabled={validating} maxDigits={4} />
+      {error && (
+        <p role="alert" className="mt-3 rounded-md border border-[var(--danger)] bg-danger-soft px-3 py-2.5 text-center text-[15px] text-tx-pri">
+          {error}
         </p>
-
-        <NumpadPIN
-          onSubmit={handlePINSubmit}
-          disabled={validating}
-          maxDigits={4}
-        />
-
-        {error && (
-          <div className="mt-4 p-3 bg-danger/10 border border-danger rounded-lg">
-            <p className="text-danger text-sm">{error}</p>
-          </div>
-        )}
-
-        <button
-          onClick={onClose}
-          className="w-full mt-6 py-2 bg-card hover:bg-card/80 border border-border rounded-lg text-foreground font-medium transition-colors"
-        >
-          Cancelar
-        </button>
-      </div>
-    </div>
-    </BodyPortal>
+      )}
+    </BaseModal>
   );
 }

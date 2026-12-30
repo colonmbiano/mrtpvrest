@@ -1,21 +1,13 @@
 "use client";
 
-/**
- * TablePickerModal — selector de mesa para iniciar una orden DINE_IN.
- *
- * Mesas AVAILABLE / DIRTY → crean una orden nueva.
- * Mesas OCCUPIED → se unen a la orden abierta existente: el backend
- *   detecta el tableId ocupado en POST /api/orders/tpv y redirige
- *   automáticamente a POST /:id/items (addRoundHandler), agregando
- *   la ronda al ticket ya abierto sin duplicar la cuenta.
- *
- * El toggle "Mostrar todas" muestra/oculta las OCUPADAS. Por defecto
- * se muestran todas para que el mesero pueda unirse fácilmente.
- */
+/** Elegir mesa. Una ocupada también se puede tocar: el servidor agrega la ronda
+ *  a su cuenta abierta en vez de duplicarla. */
 
 import { useEffect, useState } from "react";
-import { X, MapPin, Users, Eye, EyeOff } from "lucide-react";
+import BaseModal from "@/components/ui/BaseModal";
+import { TouchButton } from "@/components/ui/TouchButton";
 import api from "@/lib/api";
+import { elapsed, money } from "@/lib/format";
 import { get, set } from 'idb-keyval';
 
 export interface TableLite {
@@ -24,6 +16,7 @@ export interface TableLite {
   capacity?: number | null;
   status?: "AVAILABLE" | "OCCUPIED" | "DIRTY" | string;
   zone?: { id: string; name: string } | null;
+  activeOrder?: { total?: number | string | null; createdAt?: string | null } | null;
 }
 
 // Caché local de mesas (stale-while-revalidate): se pintan al instante las
@@ -69,6 +62,7 @@ export default function TablePickerModal({
   const [tables, setTables]   = useState<TableLite[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError]     = useState("");
+  const [now, setNow] = useState(0);
   const [showOccupied, setShowOccupied] = useState(initialShowOccupied);
 
   async function fetchTables(hasCache: boolean) {
@@ -79,6 +73,7 @@ export default function TablePickerModal({
       const { data } = await api.get<TableLite[]>("/api/tables");
       const list = Array.isArray(data) ? data : [];
       setTables(list);
+      setNow(Date.now());
       writeTablesCache(list);
     } catch (err) {
       const e = err as { response?: { data?: { error?: string } } };
@@ -97,19 +92,13 @@ export default function TablePickerModal({
       if (cancelled) return;
       if (cached) {
         setTables(cached);
+        setNow(Date.now());
         setLoading(false);
       }
       fetchTables(!!cached);
     });
     return () => { cancelled = true; };
   }, [isOpen]);
-
-  // handleRelease eliminado: las mesas OCUPADAS ahora se unen al ticket
-  // existente via onPick → el backend detecta la mesa ocupada y agrega
-  // la ronda automáticamente. Si el admin necesita liberar manualmente
-  // puede hacerlo desde el panel de admin → Mesas.
-
-  if (!isOpen) return null;
 
   const visible = showOccupied ? tables : tables.filter((t) => t.status !== "OCCUPIED");
   const grouped = visible.reduce<Record<string, TableLite[]>>((acc, t) => {
@@ -125,149 +114,55 @@ export default function TablePickerModal({
     );
   }
 
-  const occupiedHidden = !showOccupied
-    ? tables.filter((t) => t.status === "OCCUPIED").length
-    : 0;
-
   const occupiedCount = tables.filter((t) => t.status === "OCCUPIED").length;
 
   return (
-    <div
-      className="fixed inset-0 z-[150] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
-      style={{ fontFamily: "'Outfit', system-ui, sans-serif" }}
+    <BaseModal
+      open={isOpen}
+      onClose={onClose}
+      size="xl"
+      title="Elige mesa"
+      description={occupiedCount > 0 ? "Si tocas una ocupada, lo nuevo se agrega a su cuenta." : undefined}
     >
-      <div className="w-full max-w-2xl max-h-[85vh] flex flex-col rounded-3xl bg-white/5 backdrop-blur-md border border-white/10 shadow-[0_30px_80px_rgba(0,0,0,0.5)] overflow-hidden">
-        {/* Header */}
-        <div className="flex items-start justify-between gap-3 px-6 py-5 border-b border-white/10 bg-white/5">
-          <div>
-            <span className="text-[10px] font-semibold tracking-[0.25em] text-[var(--brand)]">ASIGNAR</span>
-            <h3 className="text-2xl font-black text-white tracking-tight mt-1">Mesa para los comensales</h3>
-            <p className="text-xs font-medium text-white/55 mt-1">
-              {showOccupied
-                ? `Mesas libres y ocupadas. Las ocupadas (${occupiedCount}) añaden ronda al ticket abierto.`
-                : "Solo mesas disponibles. Toca una para asignarla."}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Cerrar"
-            className="w-11 h-11 min-h-[44px] rounded-2xl flex items-center justify-center bg-white/5 border border-white/10 active:scale-95 transition-transform text-white/85 flex-shrink-0"
-          >
-            <X size={18} />
-          </button>
+      {occupiedCount > 0 && (
+        <TouchButton selected={!showOccupied} onClick={() => setShowOccupied((v) => !v)} className="mb-3 px-4">Solo libres</TouchButton>
+      )}
+      {loading ? (
+        <p role="status" className="py-8 text-center text-[15px] text-tx-sec">Cargando mesas…</p>
+      ) : error ? (
+        <div role="alert" className="flex flex-wrap items-center gap-3 text-[15px]">
+          {error}
+          <TouchButton onClick={() => fetchTables(false)} className="px-4">Reintentar</TouchButton>
         </div>
-
-        {/* Toolbar */}
-        <div className="flex items-center justify-between gap-3 px-6 py-3 border-b border-white/5">
-          <button
-            type="button"
-            onClick={() => setShowOccupied((v) => !v)}
-            className="inline-flex items-center gap-2 px-4 h-10 rounded-2xl bg-white/5 border border-white/10 text-xs font-semibold uppercase tracking-widest text-white/85 active:scale-95"
-          >
-            {showOccupied ? <EyeOff size={14} /> : <Eye size={14} />}
-            {showOccupied ? "Solo libres" : "Mostrar todas"}
-          </button>
-          {occupiedHidden > 0 && (
-            <span className="text-[10px] font-bold text-white/40">
-              {occupiedHidden} mesa{occupiedHidden !== 1 ? "s" : ""} ocupada{occupiedHidden !== 1 ? "s" : ""} oculta{occupiedHidden !== 1 ? "s" : ""}
-            </span>
-          )}
+      ) : visible.length === 0 ? (
+        <p className="py-8 text-center text-[15px] text-tx-sec">
+          {tables.length === 0 ? "Todavía no hay mesas. Se crean en Ajustes, Mesas y zonas." : "Todas las mesas están ocupadas."}
+        </p>
+      ) : (
+        <div className="flex flex-col gap-4">
+          {Object.entries(grouped).map(([zone, list]) => (
+            <section key={zone} aria-label={zone}>
+              {Object.keys(grouped).length > 1 && <h3 className="mb-1.5 text-[14px] text-tx-sec">{zone}</h3>}
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
+                {list.map((t) => {
+                  const occupied = t.status === "OCCUPIED";
+                  const state = occupied ? "Ocupada" : t.status === "DIRTY" ? "Por limpiar" : "Libre";
+                  return (
+                    <TouchButton key={t.id} size="xl" onClick={() => onPick(t)} className={`px-3 text-left ${occupied ? "!border-[var(--warning)] !bg-warning-soft" : ""}`}>
+                      <span className="block truncate text-[16px]">{t.name}</span>
+                      <span className="block truncate text-[14px] font-normal tabular-nums text-tx-sec">
+                        {occupied && t.activeOrder
+                          ? `${money(t.activeOrder.total)} · ${elapsed(t.activeOrder.createdAt, now)}`
+                          : `${state}${t.capacity ? ` · ${t.capacity} personas` : ""}`}
+                      </span>
+                    </TouchButton>
+                  );
+                })}
+              </div>
+            </section>
+          ))}
         </div>
-
-        {/* Content */}
-        <div className="flex-1 overflow-y-auto p-6 scrollbar-hide">
-          {loading ? (
-            <p className="text-white/40 text-sm font-bold py-12 text-center">Cargando mesas…</p>
-          ) : error ? (
-            <div className="rounded-2xl p-4 text-sm font-semibold text-center"
-                 style={{ background: "rgba(255,92,51,0.10)", border: "1px solid rgba(255,92,51,0.30)", color: "#FF8B6E" }}>
-              {error}
-            </div>
-          ) : visible.length === 0 ? (
-            <div className="py-12 text-center">
-              <p className="text-white/40 text-sm font-bold mb-3">
-                {tables.length === 0
-                  ? "No hay mesas configuradas en esta sucursal."
-                  : showOccupied
-                    ? "No hay mesas configuradas en esta sucursal."
-                    : "Todas las mesas están ocupadas."}
-              </p>
-              {tables.length === 0 ? (
-                <p className="text-white/30 text-xs font-medium">
-                  Crea mesas desde <span className="text-[var(--brand)] font-bold">Admin → Mesas</span>.
-                </p>
-              ) : !showOccupied && occupiedHidden > 0 ? (
-                <button
-                  type="button"
-                  onClick={() => setShowOccupied(true)}
-                  className="inline-flex items-center gap-2 px-5 h-11 rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-black uppercase tracking-widest active:scale-95"
-                >
-                  <Eye size={14} /> Ver ocupadas y liberar
-                </button>
-              ) : null}
-            </div>
-          ) : (
-            <div className="flex flex-col gap-6">
-              {Object.entries(grouped).map(([zone, list]) => (
-                <div key={zone}>
-                  <p className="text-[10px] font-semibold tracking-[0.25em] text-white/40 mb-3 px-1">
-                    {zone}
-                  </p>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-                    {list.map((t) => {
-                      const occupied = t.status === "OCCUPIED";
-                      const dirty    = t.status === "DIRTY";
-                      const accent = occupied
-                        ? "#FF8B6E"
-                        : dirty
-                          ? "#E0A22A"
-                          : "#88D66C";
-                      return (
-                        <div
-                          key={t.id}
-                          className="relative flex flex-col items-stretch gap-2 p-4 min-h-[120px] rounded-2xl bg-white/5 border"
-                          style={{ borderColor: accent + "40" }}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => onPick(t)}
-                            className="flex flex-col items-center justify-center gap-1 flex-1 active:scale-95 transition-transform"
-                          >
-                            <MapPin size={20} style={{ color: accent }} />
-                            <span className="text-base font-semibold text-white tracking-tight">{t.name}</span>
-                            {t.capacity ? (
-                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-white/55">
-                                <Users size={10} /> {t.capacity}
-                              </span>
-                            ) : null}
-                            {occupied && (
-                              <span className="text-[9px] font-semibold tracking-widest mt-0.5 px-2 py-0.5 rounded-full"
-                                style={{ background: "rgba(255,139,110,0.15)", color: "#FF8B6E" }}
-                              >
-                                + RONDA
-                              </span>
-                            )}
-                          </button>
-
-                          {(occupied || dirty) && (
-                            <span
-                              className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded text-[8px] font-semibold tracking-widest"
-                              style={{ background: accent + "20", color: accent }}
-                            >
-                              {occupied ? "OCUPADA" : "POR LIMPIAR"}
-                            </span>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
+      )}
+    </BaseModal>
   );
 }

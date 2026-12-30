@@ -6,6 +6,7 @@
  * order:web-round (pedido QR sumado como ronda a la cuenta de su mesa)
  */
 "use client";
+import { money } from "@/lib/format";
 import { useEffect, useRef, useCallback, useState } from "react";
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
@@ -164,10 +165,10 @@ export function useNotifications(opts?: {
 
     addNotification({
       type: "order_new",
-      title: fromMarketplace ? "🛒 Pedido del marketplace por aceptar" : isOnline ? "🛍️ Pedido en línea recibido" : "🧾 Nuevo pedido",
+      title: fromMarketplace ? "Pedido del marketplace por aceptar" : isOnline ? "Pedido en línea recibido" : "Nuevo pedido",
       body: `${order.orderNumber || `#${String(order.id).slice(-6).toUpperCase()}`} · ${
         order.customerName || "Cliente"
-      } · $${Number(order.total ?? 0).toFixed(2)}`,
+      } · ${money(order.total ?? 0)}`,
       orderNumber: order.orderNumber,
       total: Number(order.total ?? 0),
     });
@@ -211,7 +212,7 @@ export function useNotifications(opts?: {
       data.orderNumber ||
       (data.orderId ? `#${String(data.orderId).slice(-6).toUpperCase()}` : "");
     const monto =
-      typeof data.total === "number" ? ` · $${Number(data.total).toFixed(2)}` : "";
+      typeof data.total === "number" ? ` · ${money(Number(data.total))}` : "";
     const metodo = data.paymentMethod
       ? ` · ${PAY_LABEL[data.paymentMethod] || data.paymentMethod}`
       : "";
@@ -292,7 +293,7 @@ export function useNotifications(opts?: {
     addNotification({
       type: "order_new",
       title: "🍽️ Ronda por QR",
-      body: `${mesa} · cuenta ${folio}${quien} · $${Number(data?.total ?? 0).toFixed(2)}`,
+      body: `${mesa} · cuenta ${folio}${quien} · ${money(Number(data?.total ?? 0))}`,
       orderNumber: data?.orderNumber,
       total: typeof data?.total === "number" ? data.total : undefined,
     });
