@@ -14,6 +14,7 @@
  * Si ninguno funciona, lanza error con mensaje claro.
  */
 
+import { money as fmtMoney } from "@/lib/format";
 import type { Plugin } from "@capacitor/core";
 import { ORDER_TYPE_ACTION } from "@/lib/orderTypes";
 import { parseKitchenLayout, legacyKitchenLayout } from "@/lib/kitchen-layout";
@@ -465,8 +466,15 @@ export async function sendRawTcp(target: PrintTarget, payload: PrintPayload): Pr
  * Imprime un ticket de prueba en la estación dada.
  * Es la función que dispara el botón "Test de Impresión" del admin.
  */
-export async function printTestTicket(target: PrintTarget, station: PrinterStation): Promise<void> {
+export async function printTestTicket(
+  target: PrintTarget & { connectionType?: string; bluetoothAddress?: string | null },
+  station: PrinterStation,
+): Promise<void> {
   const payload = buildTestTicket(station);
+  if (target.connectionType === "BLUETOOTH") {
+    const { sendRawBluetooth } = await import("./printer-bluetooth");
+    return sendRawBluetooth(target.bluetoothAddress, payloadToBytes(payload));
+  }
   // Chrome/Edge (WebUSB): prueba contra la térmica USB local. Lanza en error
   // para que el botón "Test de impresión" del admin muestre el motivo.
   const usbRes = await tryBrowserUsb(payload);
@@ -486,6 +494,7 @@ export interface PrinterRecord {
   ip: string | null;
   port: number | null;
   connectionType: "USB" | "NETWORK" | "BLUETOOTH" | string;
+  bluetoothAddress?: string | null;
   isActive: boolean;
   isVirtual?: boolean;
   // Estaciones que cubre. Cuando vacío, se usa solo `type` como
@@ -523,6 +532,8 @@ export interface TicketItem {
   // Peso en kg para líneas por báscula. Cuando está presente, `price` es por
   // kg y el total de la línea = price × weightKg (no price × quantity).
   weightKg?: number | null;
+  // Importe de línea por peso persistido por el servidor (ya redondeado).
+  subtotal?: number | null;
   // Unidad de medida mostrada (pz/orden/bolsa/…). Cosmética: "$X / unit".
   unit?: string | null;
   price: number;
@@ -549,6 +560,39 @@ export interface TicketItem {
   // sub-línea SIEMPRE (sin gate de config) para que cocina sepa que es parte de
   // un combo. Ej: "Alitas BBQ" con "(Combo: Combo Alitas)" debajo.
   comboOf?: string | null;
+}
+
+/** Normaliza los importes de un OrderItem de la API/local DB para imprimir.
+ * Prisma Decimal puede serializar weightKg como string (p.ej. "1.500").
+ * Reusar este helper evita que la reimpresión pierda el peso.
+ */
+export function receiptItemPricing(item: {
+  quantity?: number | string | null;
+  weightKg?: number | string | null;
+  unitPrice?: number | string | null;
+  price?: number | string | null;
+  subtotal?: number | string | null;
+  unit?: string | null;
+  menuItem?: { unit?: string | null } | null;
+}): Pick<TicketItem, "quantity" | "weightKg" | "price" | "subtotal" | "unit"> {
+  const weight = item.weightKg != null ? Number(item.weightKg) : null;
+  const subtotal = item.subtotal != null ? Number(item.subtotal) : null;
+  return {
+    quantity: Number(item.quantity ?? 1),
+    weightKg: weight != null && Number.isFinite(weight) && weight > 0 ? weight : null,
+    price: Number(item.unitPrice ?? item.price ?? 0),
+    subtotal: subtotal != null && Number.isFinite(subtotal) && subtotal >= 0 ? subtotal : null,
+    unit: item.menuItem?.unit ?? item.unit ?? null,
+  };
+}
+
+/** El precio incluye modificadores; no se suman de nuevo. */
+export function receiptItemLineTotal(item: TicketItem): number {
+  if (item.weightKg != null) {
+    if (item.subtotal != null && Number.isFinite(item.subtotal)) return item.subtotal;
+    return item.price * Number(item.weightKg);
+  }
+  return item.price * item.quantity;
 }
 
 /**
@@ -588,6 +632,11 @@ export interface KitchenTicketConfig {
   showItemDescription?: boolean;
   groupBySeat?: boolean;
   separateByGroup?: boolean;
+  // Granularidad de la comanda: "consolidated" (default) imprime todos los
+  // productos del pedido en una sola comanda; "per_item" imprime una comanda
+  // independiente por cada producto. Ortogonal al ruteo por Printer Groups —
+  // se aplica a los items que ya le tocan a cada impresora destino.
+  kitchenPrintMode?: "consolidated" | "per_item";
   fontSize?: "normal" | "large" | "xlarge";
   // Tipografía de la comanda (espejo del recibo).
   fontFamily?: string | null;
@@ -718,9 +767,6 @@ export interface ReceiptInput {
   showLoyaltyQr?: boolean | null;
   loyaltyUrl?: string | null;         // destino del QR (tienda en línea / registro)
 }
-
-const fmtMoney = (n: number) =>
-  n.toLocaleString("es-MX", { style: "currency", currency: "MXN", minimumFractionDigits: 2 });
 
 // Etiqueta de tipo de orden para el recibo — fuente única en lib/orderTypes.
 const ORDER_TYPE_LABEL = ORDER_TYPE_ACTION;
@@ -1273,7 +1319,7 @@ export function buildCustomerReceipt(input: ReceiptInput): string {
     // Línea por peso: total = price/kg × kg; renglón 2 muestra "kg x $/kg".
     const wKg = item.weightKg != null ? Number(item.weightKg) : null;
     const kgLabel = wKg != null ? `${wKg.toFixed(3).replace(/\.?0+$/, "")} kg` : null;
-    const lineTotal = wKg != null ? item.price * wKg : item.price * item.quantity;
+    const lineTotal = receiptItemLineTotal(item);
     // Renglón 1: nombre + total de la línea (alineado a la derecha).
     d += formatNameAmountLine(item.name, showPrices ? fmtMoney(lineTotal) : "", lw);
     // Sufijo de unidad en el precio unitario: "/kg" por peso, "/{unit}" si el
@@ -1321,7 +1367,9 @@ export function buildCustomerReceipt(input: ReceiptInput): string {
   // total completo). Si el envío NO causa IVA, se excluye de la base y se
   // reincorpora al subtotal mostrado.
   const deliveryTaxed = input.deliveryFeeTaxed !== false;
-  const taxableTotal = deliveryTaxed ? input.total : round2(input.total - deliveryFee);
+  // La propina va dentro del total pero no causa IVA.
+  const saleTotal = round2(input.total - Math.max(0, Number(input.tip) || 0));
+  const taxableTotal = deliveryTaxed ? saleTotal : round2(saleTotal - deliveryFee);
   const { subtotal: taxBase, iva } = ivaBreakdown(taxableTotal);
   const subSinIva = deliveryTaxed ? taxBase : round2(taxBase + deliveryFee);
   d += boldOn + row("Subtotal:", fmtMoney(subSinIva), lw) + boldOff;
@@ -1348,7 +1396,7 @@ export function buildCustomerReceipt(input: ReceiptInput): string {
     ?? (input.orderType === "DINE_IN" ? [10] : []);
   if (tipPcts.length > 0) {
     d += (compact ? "" : "\n") + CMD.ALIGN_CENTER + "Propina sugerida\n" + CMD.ALIGN_LEFT;
-    const { subtotal: baseForTip } = ivaBreakdown(input.total);
+    const { subtotal: baseForTip } = ivaBreakdown(saleTotal);
     for (const pct of tipPcts) {
       d += row(`  ${pct}%`, fmtMoney(round2(baseForTip * (pct / 100))), lw);
     }
@@ -1631,6 +1679,80 @@ export function buildShiftCloseTicket(input: ShiftCloseTicketInput): string {
 
 // ── Orquestadores: enviar a impresoras de la sucursal ────────────────────
 
+function isPhysicalPrinter(p: PrinterRecord): boolean {
+  if (p.connectionType === "BLUETOOTH") {
+    return !p.isVirtual && Boolean(p.bluetoothAddress?.trim());
+  }
+  return p.connectionType === "NETWORK" && Boolean(p.ip) && p.ip !== "0.0.0.0";
+}
+
+function matchesStations(p: PrinterRecord, stations: PrinterStation[]): boolean {
+  // Match por stations[] tiene prioridad cuando está definido (KDS
+  // multi-estación); si no, fallback al `type` single.
+  if (Array.isArray(p.stations) && p.stations.length > 0) {
+    return p.stations.some((s) => stations.includes(s as PrinterStation));
+  }
+  return stations.includes(p.type as PrinterStation);
+}
+
+/**
+ * Separa las impresoras que ESTA tablet puede usar de las Bluetooth vinculadas
+ * a otra tablet. La lista de impresoras es de la sucursal, pero una BT solo la
+ * alcanza el equipo donde está vinculada: las demás no deben mandarle trabajos
+ * (ni ganar el reclamo de comandas web por ella). Red/USB siempre son locales.
+ */
+async function splitByDeviceReach(
+  printers: PrinterRecord[],
+): Promise<{ local: PrinterRecord[]; elsewhere: PrinterRecord[] }> {
+  const bluetooth = printers.filter((p) => p.isActive && p.connectionType === "BLUETOOTH" && isPhysicalPrinter(p));
+  if (bluetooth.length === 0) return { local: printers, elsewhere: [] };
+  const { isBluetoothPrinterUsableHere } = await import("./printer-bluetooth");
+  const unreachable = new Set<PrinterRecord>();
+  await Promise.all(
+    bluetooth.map(async (p) => {
+      if (!(await isBluetoothPrinterUsableHere(p.bluetoothAddress))) unreachable.add(p);
+    }),
+  );
+  return {
+    local: printers.filter((p) => !unreachable.has(p)),
+    elsewhere: printers.filter((p) => unreachable.has(p)),
+  };
+}
+
+function hasKitchenGroups(p: PrinterRecord): boolean {
+  const ids = (p as unknown as { printerGroupIds?: string[] }).printerGroupIds ?? [];
+  return ids.length > 0 || (p.printerGroupRefs?.length ?? 0) > 0;
+}
+
+/**
+ * ¿Esta tablet puede sacar comandas de cocina? Se consulta ANTES de reclamar
+ * una comanda web: si la única impresora de cocina es Bluetooth vinculada a
+ * otra tablet, esta no debe reclamarla (la dejaría sin imprimir en ningún lado).
+ * Navegador con WebUSB → sí (la comanda sale por la térmica USB local).
+ */
+export async function canPrintKitchenHere(printers: PrinterRecord[]): Promise<boolean> {
+  if (!(await isNativePlatform())) {
+    try {
+      const usb = await import("./printer-usb");
+      if (usb.isWebUsbAvailable()) return true;
+    } catch {
+      /* sin WebUSB: se evalúan las impresoras de la sucursal */
+    }
+  }
+  const { local } = await splitByDeviceReach(printers);
+  return local.some(
+    (p) => p.isActive && isPhysicalPrinter(p) && (matchesStations(p, ["KITCHEN", "BAR"]) || hasKitchenGroups(p)),
+  );
+}
+
+async function sendToPrinter(printer: PrinterRecord, payload: PrintPayload): Promise<void> {
+  if (printer.connectionType === "BLUETOOTH") {
+    const { sendRawBluetooth } = await import("./printer-bluetooth");
+    return sendRawBluetooth(printer.bluetoothAddress, payloadToBytes(payload));
+  }
+  return sendRawTcp({ ip: printer.ip || "", port: printer.port }, payload);
+}
+
 /**
  * Envía un payload a TODAS las impresoras activas de los tipos dados.
  * Las fallas individuales NO abortan el resto — cada impresora es
@@ -1641,24 +1763,19 @@ async function dispatchToStations(
   stations: PrinterStation[],
   payload: PrintPayload
 ): Promise<{ ok: number; failed: Array<{ name: string; error: string }> }> {
-  const targets = printers.filter((p) => {
-    if (!p.isActive) return false;
-    if (p.connectionType !== "NETWORK") return false;
-    if (!p.ip || p.ip === "0.0.0.0") return false;
-    // Match por stations[] tiene prioridad cuando está definido (KDS
-    // multi-estación); si no, fallback al `type` single.
-    if (Array.isArray(p.stations) && p.stations.length > 0) {
-      return p.stations.some((s) => stations.includes(s as PrinterStation));
-    }
-    return stations.includes(p.type as PrinterStation);
-  });
+  const wanted = (p: PrinterRecord) => p.isActive && isPhysicalPrinter(p) && matchesStations(p, stations);
+  const { local, elsewhere } = await splitByDeviceReach(printers);
+  const targets = local.filter(wanted);
 
   if (targets.length === 0) {
+    const remote = elsewhere.filter(wanted);
     return {
       ok: 0,
       failed: [{
         name: "Impresoras",
-        error: `No hay impresoras ${stations.join("/")} activas con IP configurada`,
+        error: remote.length > 0
+          ? `${remote.map((p) => p.name).join(", ")}: Bluetooth vinculada a otra tablet; desde esta no se puede imprimir`
+          : `No hay impresoras ${stations.join("/")} activas configuradas`,
       }],
     };
   }
@@ -1668,11 +1785,11 @@ async function dispatchToStations(
   await Promise.all(
     targets.map(async (p) => {
       try {
-        await sendRawTcp({ ip: p.ip as string, port: p.port }, payload);
+        await sendToPrinter(p, payload);
         ok += 1;
       } catch (e) {
         const err = e as { message?: string };
-        failed.push({ name: p.name, error: err?.message || "fallo TCP" });
+        failed.push({ name: p.name, error: err?.message || "Fallo de impresión" });
       }
     })
   );
@@ -1700,6 +1817,28 @@ export async function openCashDrawer(
   const usbRes = await tryBrowserUsb(DRAWER_KICK);
   if (usbRes) return usbRes;
   return dispatchToStations(printers, ["CASHIER"], DRAWER_KICK);
+}
+
+/**
+ * Abre el cajón solo si el cobro mueve efectivo (todo o una parte). Nunca falla
+ * ni bloquea: sin impresora de caja, el cobro sigue igual.
+ */
+export function openDrawerForCash(
+  printers: PrinterRecord[],
+  method: string,
+  payments?: { method: string }[] | null,
+): void {
+  const isCash = (m: string) => m === "CASH" || m === "CASH_ON_DELIVERY";
+  if (!isCash(method) && !payments?.some((p) => isCash(p.method))) return;
+  void openCashDrawer(printers).catch(() => {});
+}
+
+/** Lo que pagó cada persona, en el orden de los tickets. */
+export interface SplitTicketPayments {
+  amounts?: number[];
+  methods?: string[];
+  /** Asientos que pagan. Sin esto se asume 1..N. */
+  seats?: number[];
 }
 
 /**
@@ -1751,6 +1890,42 @@ export function explodeCombosForKitchen(items: TicketItem[]): TicketItem[] {
   return out;
 }
 
+/**
+ * Decide cómo trocear los items de una comanda en tickets según
+ * `config.kitchenPrintMode`:
+ *   - "per_item": un ticket POR PRODUCTO (una línea por comanda).
+ *   - cualquier otro / undefined ("consolidated", legacy): un solo ticket con
+ *     todos los items juntos.
+ * Siempre devuelve al menos un grupo (vacío incluido) para que el caller no
+ * tenga que repetir el guard.
+ */
+function splitItemsForPrintMode(
+  input: KitchenTicketInput,
+  items: TicketItem[],
+): TicketItem[][] {
+  if (input.config?.kitchenPrintMode === "per_item") {
+    return items.map((it) => [it]);
+  }
+  return [items];
+}
+
+/**
+ * Construye uno o varios payloads de comanda para un conjunto de items,
+ * respetando el modo de impresión (consolidado vs por producto). `extra`
+ * permite inyectar campos por-ticket (p.ej. `assignmentName` al separar por
+ * estación). Para el modo consolidado devuelve exactamente un payload, dejando
+ * intacto el comportamiento histórico.
+ */
+function buildKitchenPayloads(
+  input: KitchenTicketInput,
+  items: TicketItem[],
+  extra: Partial<KitchenTicketInput> = {},
+): string[] {
+  return splitItemsForPrintMode(input, items).map((group) =>
+    buildKitchenTicket({ ...input, ...extra, items: group }),
+  );
+}
+
 export async function printKitchenTickets(
   printers: PrinterRecord[],
   rawInput: KitchenTicketInput
@@ -1762,21 +1937,46 @@ export async function printKitchenTickets(
   };
 
   // Chrome/Edge (WebUSB): sin acceso a impresoras de cocina en red desde el
-  // navegador, la comanda completa sale por la única térmica USB local. Es el
-  // fallback razonable de un solo dispositivo; el ruteo por Printer Groups
-  // (multi-impresora) solo aplica al APK nativo con TCP.
-  const usbRes = await tryBrowserUsb(buildKitchenTicket(input));
-  if (usbRes) return usbRes;
+  // navegador, la comanda sale por la única térmica USB local. Es el fallback
+  // razonable de un solo dispositivo; el ruteo por Printer Groups
+  // (multi-impresora) solo aplica al APK nativo con TCP. En modo "per_item" se
+  // mandan N tickets (uno por producto) a esa misma térmica.
+  {
+    const usbPayloads = buildKitchenPayloads(input, input.items);
+    let usbAgg: { ok: number; failed: Array<{ name: string; error: string }> } | null = null;
+    for (const payload of usbPayloads) {
+      const res = await tryBrowserUsb(payload);
+      if (res === null) { usbAgg = null; break; } // no aplica USB → cae a TCP
+      usbAgg = usbAgg
+        ? { ok: usbAgg.ok + res.ok, failed: [...usbAgg.failed, ...res.failed] }
+        : res;
+    }
+    if (usbAgg) return usbAgg;
+  }
+
+  // Ruteo por Printer Groups: solo impresoras que ESTA tablet alcanza (las BT
+  // vinculadas a otra tablet quedan fuera). dispatchToStations filtra solo.
+  const { local: reachable } = await splitByDeviceReach(printers);
 
   const itemsWithGroups = input.items.filter(
     (it) => Array.isArray(it.printerGroupIds) && it.printerGroupIds.length > 0,
   );
 
   // Fallback legacy: ningún item asignado a Printer Groups → mandar
-  // todo a KITCHEN+BAR como antes.
+  // todo a KITCHEN+BAR como antes (una comanda, o una por producto en
+  // modo "per_item").
   if (itemsWithGroups.length === 0) {
-    const payload = buildKitchenTicket(input);
-    return dispatchToStations(printers, ["KITCHEN", "BAR"], payload);
+    // Consolidado → un payload (comportamiento histórico idéntico). per_item →
+    // uno por producto; cada uno va a todas las KITCHEN/BAR activas.
+    const payloads = buildKitchenPayloads(input, input.items);
+    let ok = 0;
+    const failed: Array<{ name: string; error: string }> = [];
+    for (const payload of payloads) {
+      const r = await dispatchToStations(printers, ["KITCHEN", "BAR"], payload);
+      ok += r.ok;
+      failed.push(...r.failed);
+    }
+    return { ok, failed };
   }
 
   // Mapa printerId → items[] que debe imprimir.
@@ -1788,12 +1988,10 @@ export async function printKitchenTickets(
 
     for (const item of input.items) {
       const groupIds = item.printerGroupIds ?? [];
-      for (const printer of printers) {
+      for (const printer of reachable) {
         if (
           !printer.isActive ||
-          printer.connectionType !== "NETWORK" ||
-          !printer.ip ||
-          printer.ip === "0.0.0.0"
+          !isPhysicalPrinter(printer)
         ) {
           continue;
         }
@@ -1816,15 +2014,17 @@ export async function printKitchenTickets(
       const failed: Array<{ name: string; error: string }> = [];
       await Promise.all(
         Array.from(jobs.values()).map(async ({ printer, assignmentName, items }) => {
-          const payload = buildKitchenTicket({ ...input, items, assignmentName });
+          const payloads = buildKitchenPayloads(input, items, { assignmentName });
           try {
-            await sendRawTcp({ ip: printer.ip as string, port: printer.port }, payload);
+            for (const payload of payloads) {
+              await sendToPrinter(printer, payload);
+            }
             okTotal += 1;
           } catch (e) {
             const err = e as { message?: string };
             failed.push({
               name: `${printer.name} - ${assignmentName}`,
-              error: err?.message || "fallo TCP",
+              error: err?.message || "Fallo de impresión",
             });
           }
         }),
@@ -1840,10 +2040,9 @@ export async function printKitchenTickets(
 
     // Resolver printers de cada group para este item, deduplicados.
     const seen = new Set<string>();
-    for (const printer of printers) {
+    for (const printer of reachable) {
       if (!printer.isActive) continue;
-      if (printer.connectionType !== "NETWORK") continue;
-      if (!printer.ip || printer.ip === "0.0.0.0") continue;
+      if (!isPhysicalPrinter(printer)) continue;
       // El PrinterRecord debe traer una referencia a sus groups
       // (printerGroups[].printerGroup.id) — si el caller no la
       // proveyó, este printer no participa del enrutamiento por groups.
@@ -1859,8 +2058,28 @@ export async function printKitchenTickets(
     }
   }
 
-  // Si la resolución por groups no encontró targets, fallback legacy.
+  // Si la resolución por groups no encontró targets, revisamos primero si el
+  // grupo tenía impresoras asignadas pero están desactivadas: mostramos el
+  // motivo real en vez de caer al mensaje confuso "No hay impresoras KITCHEN/BAR".
   if (itemsByPrinter.size === 0) {
+    const requestedGroups = new Set(
+      input.items.flatMap((it) => it.printerGroupIds ?? []),
+    );
+    const inactiveMatching = printers.filter((p) => {
+      if (p.isActive || !isPhysicalPrinter(p)) return false;
+      const gids = (p as unknown as { printerGroupIds?: string[] }).printerGroupIds ?? [];
+      return gids.some((gid) => requestedGroups.has(gid));
+    });
+    if (inactiveMatching.length > 0) {
+      const names = inactiveMatching.map((p) => p.name).join(", ");
+      return {
+        ok: 0,
+        failed: [{
+          name: names,
+          error: `${names}: impresora desactivada — actívala en Impresoras → Dispositivos`,
+        }],
+      };
+    }
     const payload = buildKitchenTicket(input);
     return dispatchToStations(printers, ["KITCHEN", "BAR"], payload);
   }
@@ -1871,15 +2090,17 @@ export async function printKitchenTickets(
 
   await Promise.all(
     Array.from(itemsByPrinter.entries()).map(async ([printerId, items]) => {
-      const printer = printers.find((p) => p.id === printerId);
+      const printer = reachable.find((p) => p.id === printerId);
       if (!printer) return;
-      const payload = buildKitchenTicket({ ...input, items });
+      const payloads = buildKitchenPayloads(input, items);
       try {
-        await sendRawTcp({ ip: printer.ip as string, port: printer.port }, payload);
+        for (const payload of payloads) {
+          await sendToPrinter(printer, payload);
+        }
         okTotal += 1;
       } catch (e) {
         const err = e as { message?: string };
-        failed.push({ name: printer.name, error: err?.message || "fallo TCP" });
+        failed.push({ name: printer.name, error: err?.message || "Fallo de impresión" });
       }
     }),
   );
@@ -1938,27 +2159,24 @@ export interface SplitTicket {
 
 export function splitItemsBySeat(
   items: TicketItem[],
-  numberOfGuests: number
+  numberOfGuests: number,
+  seatNumbers?: number[],
 ): SplitTicket[] {
   if (numberOfGuests < 1) return [];
   const seats: SplitTicket[] = Array.from({ length: numberOfGuests }, (_, i) => ({
-    seatNumber: i + 1,
+    seatNumber: seatNumbers?.[i] ?? i + 1,
     items: [],
     subtotal: 0,
   }));
 
-  // Total de una línea = precio × cantidad. El `price` YA incluye los
-  // modificadores de pago (los hornea el backend al crear la orden y el carrito
-  // local en payload.unitPrice), así que NO se re-suma el priceAdd: hacerlo
-  // duplicaba el cargo y los tickets por comensal sumaban de más que el total.
-  const lineTotalOf = (it: TicketItem) =>
-    (it.price || 0) * (it.quantity || 0);
+  // Usar el mismo importe que el recibo normal, incluyendo líneas por peso.
+  const lineTotalOf = receiptItemLineTotal;
 
   // Items asignados a un seat específico.
   for (const it of items) {
     const seat = it.seatNumber;
-    if (typeof seat === "number" && seat >= 1 && seat <= numberOfGuests) {
-      const target = seats[seat - 1]!;
+    const target = seats.find((s) => s.seatNumber === seat);
+    if (target) {
       target.items.push(it);
       target.subtotal += lineTotalOf(it);
     }
@@ -1976,7 +2194,10 @@ export function splitItemsBySeat(
       s.items.push({
         ...sh,
         name: sh.name + " (compartido)",
-        price: perSeat,
+        // Prorratear el peso, no la tarifa por kilo.
+        price: sh.weightKg != null ? sh.price : perSeat,
+        weightKg: sh.weightKg != null ? Number(sh.weightKg) / numberOfGuests : null,
+        subtotal: perSeat,
         quantity: 1,
         modifiers: [],
         seatNumber: s.seatNumber,
@@ -2001,7 +2222,8 @@ export function splitItemsBySeat(
 export async function printSplitReceipts(
   printers: PrinterRecord[],
   input: ReceiptInput,
-  numberOfGuests: number
+  numberOfGuests: number,
+  split?: SplitTicketPayments,
 ): Promise<{ ok: number; failed: Array<{ name: string; error: string }>; tickets: number }> {
   if (numberOfGuests < 2) {
     // No hay split — una sola impresión normal.
@@ -2009,13 +2231,23 @@ export async function printSplitReceipts(
     return { ...res, tickets: 1 };
   }
 
-  const splits = splitItemsBySeat(input.items, numberOfGuests);
+  const splits = splitItemsBySeat(input.items, numberOfGuests, split?.seats);
 
   let okTotal = 0;
   const failedAll: Array<{ name: string; error: string }> = [];
   let printed = 0;
 
-  for (const seat of splits) {
+  // Descuentos y propina son de la cuenta completa: a cada comensal le toca su
+  // parte proporcional (antes se repetían enteros en cada ticket).
+  const splitSum = splits.reduce((acc, s) => acc + s.subtotal, 0);
+  const cents2 = (n: number) => Math.round(n * 100) / 100;
+
+  for (const [i, seat] of splits.entries()) {
+    const share = splitSum > 0 ? seat.subtotal / splitSum : 1 / Math.max(1, splits.length);
+    const discount = cents2((input.discount || 0) * share);
+    const promoDiscount = cents2((input.promoDiscount || 0) * share);
+    const tax = cents2((input.tax || 0) * share);
+    const tip = cents2((input.tip || 0) * share);
     const seatInput: ReceiptInput = {
       ...input,
       items: seat.items,
@@ -2024,15 +2256,17 @@ export async function printSplitReceipts(
       // asiento. Se anula para no imprimir un renglón "Envío" que descuadre el
       // total por asiento (los pedidos a domicilio no se dividen por comensal).
       deliveryFee: 0,
-      total:
-        seat.subtotal -
-        (input.discount || 0) -
-        (input.promoDiscount || 0) +
-        (input.tax || 0) +
-        (input.tip || 0),
+      discount,
+      promoDiscount,
+      tax,
+      tip,
+      total: split?.amounts?.[i] ?? cents2(seat.subtotal - discount - promoDiscount + tax + tip),
+      ...(split?.methods?.[i] ? { paymentMethod: split.methods[i], paymentBreakdown: null } : {}),
       // El campo customerName se sobreescribe para distinguir al
       // imprimir; conserva el original como referencia.
-      customerName: `Comensal ${seat.seatNumber} de ${numberOfGuests}`,
+      customerName: split?.seats
+        ? `Asiento ${seat.seatNumber}`
+        : `Comensal ${seat.seatNumber} de ${numberOfGuests}`,
     };
     const res = await printCustomerReceipt(printers, seatInput);
     okTotal += res.ok;
@@ -2064,7 +2298,8 @@ export async function printSplitReceipts(
 export async function printEqualSplitReceipts(
   printers: PrinterRecord[],
   input: ReceiptInput,
-  parts: number
+  parts: number,
+  split?: SplitTicketPayments,
 ): Promise<{ ok: number; failed: Array<{ name: string; error: string }>; tickets: number }> {
   const safeParts = Math.max(1, Math.floor(parts || 1));
 
@@ -2107,7 +2342,8 @@ export async function printEqualSplitReceipts(
       tax: round2(splitInt(taxCents, i) / 100),
       tip: round2(splitInt(tipCents, i) / 100),
       deliveryFee: round2(splitInt(deliveryFeeCents, i) / 100),
-      total: round2(splitInt(totalCents, i) / 100),
+      total: split?.amounts?.[i] ?? round2(splitInt(totalCents, i) / 100),
+      ...(split?.methods?.[i] ? { paymentMethod: split.methods[i], paymentBreakdown: null } : {}),
       customerName: `Parte ${i + 1} de ${safeParts}`,
     };
     const res = await printCustomerReceipt(printers, partInput);

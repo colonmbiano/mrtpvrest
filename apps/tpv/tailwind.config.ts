@@ -5,6 +5,7 @@ const config: Config = {
     "./src/pages/**/*.{js,ts,jsx,tsx,mdx}",
     "./src/components/**/*.{js,ts,jsx,tsx,mdx}",
     "./src/app/**/*.{js,ts,jsx,tsx,mdx}",
+    "./src/lib/**/*.{js,ts,jsx,tsx,mdx}",
   ],
   darkMode: ["selector", '[data-mode="dark"]'],
   theme: {
@@ -55,6 +56,11 @@ const config: Config = {
         primary: "var(--brand)",
         border:  "var(--border)",
         muted:   "var(--text-muted)",
+      },
+      // La raíz mide 13px: sin este piso, text-xs salía de 9.75px y text-sm de 11.4px.
+      fontSize: {
+        xs: ["max(12px, 0.75rem)", { lineHeight: "1.35" }],
+        sm: ["max(13px, 0.875rem)", { lineHeight: "1.4" }],
       },
       borderRadius: {
         sm: "8px",

@@ -84,6 +84,7 @@ interface TicketConfig {
   kitchenShowItemDescription: boolean;
   kitchenGroupBySeat: boolean;
   kitchenSeparateByGroup: boolean;
+  kitchenPrintMode: "consolidated" | "per_item";
   kitchenFontSize: KitchenFontSize;
   kitchenFontFamily: string;
   kitchenLineSpacing: string;
@@ -114,6 +115,7 @@ const EMPTY: TicketConfig = {
   kitchenModifiersFontSize: "normal",
   kitchenItemSeparator: false,
   kitchenGroupBySeat: true, kitchenSeparateByGroup: false,
+  kitchenPrintMode: "consolidated",
   kitchenFontSize: "large", kitchenFontFamily: "monospace",
   kitchenLineSpacing: "normal", kitchenLineWeight: "bold",
   kitchenTicketNameSize: "large", kitchenFooter: "",
@@ -213,20 +215,20 @@ export default function TicketFormatTab() {
                       // eslint-disable-next-line @next/next/no-img-element
                       <img src={cfg.logoUrl} alt="Logo" className="w-full h-full object-contain" />
                     ) : (
-                      <span className="text-[9px] text-zinc-500 font-semibold uppercase text-center px-1">Sin logo</span>
+                      <span className="text-[12px] text-tx-sec font-semibold text-center px-1">Sin logo</span>
                     )}
                   </div>
                   <div className="flex flex-col gap-2">
-                    <label className="h-10 px-4 inline-flex items-center rounded-xl bg-[var(--surface-1)] border border-white/5 text-[11px] font-semibold uppercase tracking-widest text-zinc-300 hover:border-iris-glow cursor-pointer transition-colors">
+                    <label className="h-10 px-4 inline-flex items-center rounded-xl bg-[var(--surface-1)] border border-white/5 text-[12px] font-semibold text-zinc-300 hover:border-iris-glow cursor-pointer transition-colors">
                       {uploading ? "Subiendo…" : "Subir logo"}
                       <input type="file" className="hidden" accept="image/*" onChange={handleLogoUpload} disabled={uploading} />
                     </label>
                     {cfg.logoUrl && (
-                      <button type="button" onClick={() => setCfg({ ...cfg, logoUrl: null })} className="text-[11px] font-bold text-red-400/80 hover:text-red-400 text-left">Eliminar logo</button>
+                      <button type="button" onClick={() => setCfg({ ...cfg, logoUrl: null })} className="text-[12px] font-bold text-danger hover:text-danger text-left">Eliminar logo</button>
                     )}
                   </div>
                 </div>
-                <p className="text-[10px] text-zinc-500 mt-1.5 ml-1">Usa un logo monocromo (silueta) para mejor contraste térmico. El toggle &quot;Mostrar logo&quot; controla si se imprime.</p>
+                <p className="text-[12px] text-tx-sec mt-1.5 ml-1">Usa un logo monocromo (silueta) para mejor contraste térmico. El toggle &quot;Mostrar logo&quot; controla si se imprime.</p>
               </>
             </Field>
 
@@ -271,7 +273,7 @@ export default function TicketFormatTab() {
                 <input value={cfg.loyaltyUrl} onChange={(e) => setCfg({ ...cfg, loyaltyUrl: e.target.value })} className={inputCls} placeholder="https://mitienda.mrtpvrest.com" />
               </Field>
             )}
-            <p className="text-[10px] text-zinc-500 -mt-2 ml-1">El cliente escanea el QR al pie del recibo para registrarse en tu tienda en línea y acumular puntos.</p>
+            <p className="text-[12px] text-tx-sec -mt-2 ml-1">El cliente escanea el QR al pie del recibo para registrarse en tu tienda en línea y acumular puntos.</p>
 
             <SectionLabel>WiFi para clientes (al pie del recibo)</SectionLabel>
             <Toggle label="Imprimir datos de WiFi" checked={cfg.showWifi} onChange={(v) => setCfg({ ...cfg, showWifi: v })} />
@@ -295,7 +297,7 @@ export default function TicketFormatTab() {
                 </Field>
               </>
             )}
-            <p className="text-[10px] text-zinc-500 -mt-2 ml-1">Se imprimen al final del ticket SOLO cuando la cuenta está pendiente de pago, para que el cliente pueda transferir.</p>
+            <p className="text-[12px] text-tx-sec -mt-2 ml-1">Se imprimen al final del ticket SOLO cuando la cuenta está pendiente de pago, para que el cliente pueda transferir.</p>
 
             <SectionLabel>Tipografía del recibo</SectionLabel>
             <Field label="Ancho de papel">
@@ -330,7 +332,7 @@ export default function TicketFormatTab() {
 
             <SectionLabel>Vista previa</SectionLabel>
             <ReceiptPreview cfg={cfg} />
-            <p className="text-[11px] text-zinc-500 leading-relaxed">
+            <p className="text-[12px] text-tx-sec leading-relaxed">
               Papel térmico: la fuente real es A (estándar) o B (compacta); el tamaño escala el
               alto sin descuadrar los importes. &quot;Marcado&quot; usa negrita + doble golpe para líneas más negras.
             </p>
@@ -340,6 +342,19 @@ export default function TicketFormatTab() {
         {sub === "kitchen" && (
           <>
             <Field label="Título ticket cocina (opcional)"><input value={cfg.kitchenHeader} onChange={(e) => setCfg({ ...cfg, kitchenHeader: e.target.value })} className={inputCls} placeholder="COMANDA" /></Field>
+
+            <SectionLabel>Impresión de la comanda</SectionLabel>
+            <Segmented
+              value={cfg.kitchenPrintMode}
+              onChange={(v) => setCfg({ ...cfg, kitchenPrintMode: v === "per_item" ? "per_item" : "consolidated" })}
+              options={PRINT_MODE_OPTS}
+            />
+            <p className="text-[12px] text-tx-sec leading-relaxed -mt-2">
+              <b>Comanda completa</b>: todos los productos del pedido en un solo ticket.{" "}
+              <b>Por producto</b>: un ticket independiente por cada producto (útil para repartir
+              el trabajo entre cocineros). Se combina con el ruteo por estación.
+            </p>
+
             <SectionLabel>Layout de la Comanda</SectionLabel>
             <BlockEditor
               layoutJson={cfg.kitchenLayout || ""}
@@ -372,7 +387,7 @@ export default function TicketFormatTab() {
             {/* VISTA PREVIA EN VIVO */}
             <SectionLabel>Vista previa</SectionLabel>
             <KitchenPreview cfg={cfg} />
-            <p className="text-[11px] text-zinc-500 leading-relaxed">
+            <p className="text-[12px] text-tx-sec leading-relaxed">
               Simulación de la comanda en papel térmico. &quot;Separado por estación&quot; divide la
               comanda en un ticket por grupo de impresoras (Cocina, Barra…) según el ruteo configurado.
             </p>
@@ -384,7 +399,7 @@ export default function TicketFormatTab() {
             <Field label="PIN de administrador (4-6 dígitos)">
               <input type="password" value={cfg.adminPin} maxLength={6} onChange={(e) => setCfg({ ...cfg, adminPin: e.target.value })} className={inputCls} />
             </Field>
-            <p className="text-[11px] text-zinc-500 leading-relaxed">
+            <p className="text-[12px] text-tx-sec leading-relaxed">
               Se solicita en el TPV para acciones sensibles: anulación de pedidos pagados, apertura manual del cajón de dinero y descuentos especiales.
             </p>
           </>
@@ -393,7 +408,7 @@ export default function TicketFormatTab() {
 
       <div className="pt-8">
         <button onClick={save} disabled={saving}
-          className="h-14 px-8 rounded-2xl bg-iris-500 text-iris-fg font-black uppercase tracking-widest text-xs active:scale-95 transition-transform disabled:opacity-60">
+          className="h-14 px-8 rounded-2xl bg-iris-500 text-iris-fg font-black text-xs active:scale-95 transition-transform disabled:opacity-60">
           {saving ? "Guardando…" : "Guardar cambios"}
         </button>
       </div>
@@ -404,7 +419,7 @@ export default function TicketFormatTab() {
 function SubPill({ active, onClick, icon, label }: { active: boolean; onClick: () => void; icon: React.ReactNode; label: string }) {
   return (
     <button onClick={onClick}
-      className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold uppercase tracking-widest transition-all ${active ? "bg-iris-500 text-iris-fg" : "bg-[var(--surface-1)] text-zinc-400 hover:text-white"}`}>
+      className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold transition-all ${active ? "bg-iris-500 text-iris-fg" : "bg-[var(--surface-1)] text-tx-sec hover:text-white"}`}>
       {icon}{label}
     </button>
   );
@@ -413,7 +428,7 @@ function SubPill({ active, onClick, icon, label }: { active: boolean; onClick: (
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-1.5">
-      <label className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider ml-1">{label}</label>
+      <label className="text-[12px] font-semibold text-tx-sec ml-1">{label}</label>
       {children}
     </div>
   );
@@ -432,7 +447,7 @@ function Toggle({ label, checked, onChange }: { label: string; checked: boolean;
 
 function SectionLabel({ children }: { children: React.ReactNode }) {
   return (
-    <p className="text-[10px] font-semibold text-iris-500 uppercase tracking-[0.14em] pt-3 pb-1">
+    <p className="text-[12px] font-semibold text-iris-500 pt-3 pb-1">
       {children}
     </p>
   );
@@ -459,8 +474,8 @@ function Segmented({
             onClick={() => onChange(opt.id)}
             className={`flex flex-col items-center justify-center gap-0.5 h-14 rounded-2xl border transition-all ${active ? "bg-iris-500 border-iris-500 text-iris-fg" : "bg-[var(--surface-1)] border-white/5 text-zinc-300 hover:border-iris-glow"}`}
           >
-            <span className="text-[11px] font-semibold uppercase tracking-widest">{opt.label}</span>
-            {opt.hint && <span className={`text-[9px] font-bold ${active ? "text-[var(--brand-fg)]" : "text-zinc-500"}`}>{opt.hint}</span>}
+            <span className="text-[12px] font-semibold">{opt.label}</span>
+            {opt.hint && <span className={`text-[12px] font-bold ${active ? "text-[var(--brand-fg)]" : "text-tx-sec"}`}>{opt.hint}</span>}
           </button>
         );
       })}
@@ -490,8 +505,8 @@ function FontPicker({ value, onChange }: { value: string; onChange: (v: string) 
             onClick={() => onChange(o.id)}
             className={`flex flex-col gap-1 p-3 rounded-2xl border text-left transition-all ${active ? "bg-iris-500/10 border-iris-500" : "bg-[var(--surface-1)] border-white/5 hover:border-iris-glow"}`}
           >
-            <span className={`text-[11px] font-semibold uppercase tracking-widest ${active ? "text-iris-500" : "text-zinc-300"}`}>{o.label}</span>
-            <span className="text-[9px] font-bold text-zinc-500">{o.note}</span>
+            <span className={`text-[12px] font-semibold ${active ? "text-iris-500" : "text-zinc-300"}`}>{o.label}</span>
+            <span className="text-[12px] font-bold text-tx-sec">{o.note}</span>
             <div className="mt-1 rounded-md bg-white text-black px-2 py-1.5 overflow-hidden">
               <div style={{ fontFamily: "'Courier New', ui-monospace, monospace", fontSize: o.fontPx, lineHeight: 1.3, letterSpacing: o.ls, transform: `scaleX(${o.scaleX})`, transformOrigin: "left" }}>
                 <div className="flex justify-between gap-1"><span>Hamburguesa</span><span>$210</span></div>
@@ -527,7 +542,7 @@ function SizePicker({ value, onChange }: { value: string; onChange: (v: string) 
             onClick={() => onChange(o.id)}
             className={`flex flex-col gap-1.5 p-2 rounded-2xl border transition-all ${active ? "bg-iris-500/10 border-iris-500" : "bg-[var(--surface-1)] border-white/5 hover:border-iris-glow"}`}
           >
-            <span className={`text-[11px] font-semibold uppercase tracking-widest text-center ${active ? "text-iris-500" : "text-zinc-300"}`}>{o.label}</span>
+            <span className={`text-[12px] font-semibold text-center ${active ? "text-iris-500" : "text-zinc-300"}`}>{o.label}</span>
             <div className="rounded-md bg-white text-black flex items-center justify-center h-11 overflow-hidden">
               <span style={{ fontFamily: "'Courier New', ui-monospace, monospace", fontSize: o.px, fontWeight: 700, lineHeight: 1 }}>$210</span>
             </div>
@@ -570,6 +585,11 @@ const ITEM_GAP_OPTS = [
 const PAPER_OPTS = [
   { id: "80mm", label: "80 mm" },
   { id: "58mm", label: "58 mm" },
+];
+// Granularidad de la comanda: un ticket por pedido vs un ticket por producto.
+const PRINT_MODE_OPTS = [
+  { id: "consolidated", label: "Completa", hint: "Un ticket" },
+  { id: "per_item", label: "Por producto", hint: "Un ticket c/u" },
 ];
 // Sangría de los modificadores/notas bajo cada producto.
 const INDENT_OPTS = [
@@ -692,20 +712,20 @@ function KitchenPreview({ cfg }: { cfg: TicketConfig }) {
       <div key={key}>
         <div className={`text-black ${sizeCls}`} style={{ fontWeight: weightVal }}>{it.quantity}x {it.name}</div>
         {cfg.kitchenShowItemDescription && it.kitchenDetail && (
-          <div className="text-[12px] text-zinc-700 pl-3">({it.kitchenDetail})</div>
+          <div className="text-[12px] text-tx-sec pl-3">({it.kitchenDetail})</div>
         )}
         {block.showModifiers && it.modifiers.map((m: string, i: number) => {
           const isRemoval = /^sin\s/i.test(m);
           const text = isRemoval ? m.replace(/^sin\s/i, "[-] SIN ") : `[+] ${m}`;
           const invert = cfg.kitchenInvertModifiers;
           return (
-            <div key={`m${i}`} className={`text-[12px] pl-3 ${invert && isRemoval ? "bg-black text-white px-1 inline-block mt-0.5" : "text-zinc-700"}`}>
+            <div key={`m${i}`} className={`text-[12px] pl-3 ${invert && isRemoval ? "bg-black text-white px-1 inline-block mt-0.5" : "text-tx-sec"}`}>
               {text}
             </div>
           );
         })}
         {block.showNotes && it.notes && (
-          <div className="text-[12px] text-zinc-700 pl-3">&gt; {it.notes}</div>
+          <div className="text-[12px] text-tx-sec pl-3">&gt; {it.notes}</div>
         )}
       </div>
     );
@@ -733,7 +753,7 @@ function KitchenPreview({ cfg }: { cfg: TicketConfig }) {
         )}
 
         {blocks.map(b => {
-          if (b.type === "DIVIDER") return <div key={b.id} className="text-center text-zinc-400 select-none overflow-hidden h-4 leading-none">{(b.char || "-").repeat(32)}</div>;
+          if (b.type === "DIVIDER") return <div key={b.id} className="text-center text-tx-sec select-none overflow-hidden h-4 leading-none">{(b.char || "-").repeat(32)}</div>;
           if (b.type === "TEXT") return <div key={b.id} className="text-center font-bold text-[14px] my-1">{b.text}</div>;
           if (b.type === "TITLE") {
             const sizePx = b.size === "xlarge" ? 34 : b.size === "large" ? 24 : 13;

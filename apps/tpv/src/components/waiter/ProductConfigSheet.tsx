@@ -1,4 +1,5 @@
 "use client";
+import { bill, money } from "@/lib/format";
 import QuantityOptions from "@/components/pos/QuantityOptions";
 import React, { useMemo, useState } from "react";
 import { Check, Minus, Plus, X } from "lucide-react";
@@ -127,7 +128,7 @@ export default function ProductConfigSheet({
               />
             )}
             <div className="min-w-0">
-              <div className="text-[10px] font-black tracking-[0.25em] text-white/40 uppercase">
+              <div className="text-[12px] font-black text-tx-sec">
                 Configurar producto
               </div>
               <div className="text-[16px] font-black truncate">{product.name}</div>
@@ -148,10 +149,10 @@ export default function ProductConfigSheet({
           {!variantMultiSelect && variants.length > 0 && (
             <section className="space-y-2">
               <div className="flex items-baseline justify-between px-1">
-                <span className="text-[10px] font-black tracking-[0.25em] text-white/40 uppercase">
+                <span className="text-[12px] font-black text-tx-sec">
                   Variantes
                 </span>
-                <span className="text-[10px] font-bold text-white/30 uppercase">Elige 1</span>
+                <span className="text-[12px] font-bold text-tx-sec">Elige 1</span>
               </div>
               <div className="grid grid-cols-2 gap-2">
                 {variants.map((variant) => {
@@ -168,8 +169,8 @@ export default function ProductConfigSheet({
                       }`}
                     >
                       <span className="block text-[13px] font-black truncate">{variant.name}</span>
-                      <span className="block tabular-nums text-[13px] font-bold opacity-80">
-                        ${Number(variant.price || 0).toFixed(0)}
+                      <span className="block tabular-nums text-[13px] font-bold">
+                        {bill(Number(variant.price || 0))}
                       </span>
                     </button>
                   );
@@ -193,10 +194,10 @@ export default function ProductConfigSheet({
             return (
               <section key={group.id} className="space-y-2">
                 <div className="flex items-baseline justify-between px-1">
-                  <span className="text-[10px] font-black tracking-[0.25em] text-white/40 uppercase">
+                  <span className="text-[12px] font-black text-tx-sec">
                     {formatModifierGroupName(group.name)}
                   </span>
-                  <span className="text-[10px] font-bold text-white/30 uppercase">{helper}</span>
+                  <span className="text-[12px] font-bold text-tx-sec">{helper}</span>
                 </div>
                 <div className="space-y-2">
                   {group.modifiers.map((modifier) => {
@@ -226,11 +227,11 @@ export default function ProductConfigSheet({
                           <span className="text-[13px] font-bold truncate">
                             {modifier.name}
                           </span>
-                          {isFree && <span className="rounded bg-white/10 px-1.5 py-0.5 text-[8px] uppercase tracking-wider opacity-60">Nota</span>}
+                          {isFree && <span className="rounded bg-white/10 px-1.5 py-0.5 text-[12px]">Nota</span>}
                         </span>
                         {!isFree && (
                           <span className="tabular-nums text-[12px] font-black shrink-0">
-                            +${modifier.priceAdd.toFixed(0)}
+                            +{bill(modifier.priceAdd)}
                           </span>
                         )}
                       </button>
@@ -242,7 +243,7 @@ export default function ProductConfigSheet({
           })}
 
           <section className="space-y-2">
-            <span className="block px-1 text-[10px] font-black tracking-[0.25em] text-white/40 uppercase">
+            <span className="block px-1 text-[12px] font-black text-tx-sec">
               Cantidad
             </span>
             <div className="inline-flex items-center gap-3 rounded-2xl bg-white/5 border border-white/10 p-2">
@@ -267,7 +268,7 @@ export default function ProductConfigSheet({
           </section>
 
           <section className="space-y-2">
-            <span className="block px-1 text-[10px] font-black tracking-[0.25em] text-white/40 uppercase">
+            <span className="block px-1 text-[12px] font-black text-tx-sec">
               Nota para cocina · opcional
             </span>
             <textarea
@@ -276,7 +277,7 @@ export default function ProductConfigSheet({
               placeholder="Sin cebolla, término medio, alergia..."
               rows={2}
               maxLength={200}
-              className="w-full resize-none rounded-2xl bg-white/5 border border-white/10 px-3 py-3 text-[13px] font-bold text-white outline-none placeholder:text-white/30 focus:border-[var(--brand)]"
+              className="w-full resize-none rounded-2xl bg-white/5 border border-white/10 px-3 py-3 text-[13px] font-bold text-white outline-none placeholder:text-tx-sec focus:border-[var(--brand)]"
             />
           </section>
         </div>
@@ -284,23 +285,23 @@ export default function ProductConfigSheet({
         {/* FOOTER */}
         <div className="p-4 border-t border-white/5 space-y-2 shrink-0 pb-[calc(1rem_+_env(safe-area-inset-bottom))]">
           {validationError && (
-            <p className="text-[12px] font-bold text-red-400">{validationError}</p>
+            <p className="text-[12px] font-bold text-danger">{validationError}</p>
           )}
           <div className="flex items-center gap-4">
             <div className="flex-1 min-w-0">
-              <div className="text-[10px] font-black tracking-[0.2em] text-white/40 uppercase">
+              <div className="text-[12px] font-black text-tx-sec">
                 Total
               </div>
-              <div className="text-[12px] font-bold text-white/50 tabular-nums">
-                ${unitPrice.toFixed(2)} c/u
+              <div className="text-[12px] font-bold text-tx-sec tabular-nums">
+                {money(unitPrice)} c/u
               </div>
             </div>
-            <span className="tabular-nums text-2xl font-black">${totalPrice.toFixed(2)}</span>
+            <span className="tabular-nums text-2xl font-black">{money(totalPrice)}</span>
             <button
               type="button"
               onClick={confirm}
               disabled={!!validationError}
-              className="h-14 min-h-[56px] px-6 rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] text-[12px] font-black uppercase tracking-[0.1em] active:scale-95 transition-transform disabled:opacity-40 disabled:active:scale-100"
+              className="h-14 min-h-[56px] px-6 rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] text-[12px] font-black active:scale-95 transition-transform disabled:opacity-40 disabled:active:scale-100"
             >
               Agregar
             </button>

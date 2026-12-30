@@ -1,6 +1,6 @@
 'use strict';
 
-const { consumePaidOrder } = require('../services/order-inventory.service');
+const { consumePaidOrder, consumePaidOrders } = require('../services/order-inventory.service');
 const audit = require('./audit-logger');
 const { round2 } = require('./money');
 
@@ -10,11 +10,13 @@ function cashConflict(message) {
 
 // Both cash-closing paths use the same transaction and retry serialization
 // conflicts. A concurrent confirmation/cut must never settle the same cash twice.
-async function cashTransaction(prisma, work) {
+async function cashTransaction(prisma, work, options = {}) {
+  const maxWait = options.maxWait ?? 10000;
+  const timeout = options.timeout ?? 60000;
   for (let attempt = 0; ; attempt += 1) {
     try {
       return await prisma.$transaction(work, {
-        isolationLevel: 'Serializable', maxWait: 5000, timeout: 30000,
+        isolationLevel: 'Serializable', maxWait, timeout,
       });
     } catch (error) {
       if (error.code !== 'P2034' || attempt >= 2) throw error;
@@ -60,6 +62,7 @@ async function cutDriverCash(tx, driver, { restaurantId, shiftId, at = new Date(
     if (orders.length !== deliveryAmounts.size) {
       throw cashConflict('Hay cobros que no corresponden a los pedidos de este repartidor.');
     }
+    const unpaidOrderIds = [];
     for (const order of orders) {
       // Cash already confirmed by the cashier keeps its original date/shift.
       if (order.paymentStatus === 'PAID' && order.paidAt) continue;
@@ -67,9 +70,13 @@ async function cutDriverCash(tx, driver, { restaurantId, shiftId, at = new Date(
         || Math.abs(deliveryAmounts.get(order.id) - Number(order.total)) > 0.01) {
         throw cashConflict(`Revisa el cobro del pedido ${order.orderNumber}: no coincide con el efectivo a liquidar.`);
       }
+      unpaidOrderIds.push(order.id);
+    }
+    if (unpaidOrderIds.length) {
       const claimed = await tx.order.updateMany({
         where: {
-          id: order.id, restaurantId, status: 'DELIVERED',
+          id: unpaidOrderIds.length === 1 ? unpaidOrderIds[0] : { in: unpaidOrderIds },
+          restaurantId, status: 'DELIVERED',
           paymentStatus: { not: 'PAID' }, paidAt: null,
         },
         data: {
@@ -77,8 +84,16 @@ async function cutDriverCash(tx, driver, { restaurantId, shiftId, at = new Date(
           cashCollected: true, cashCollectedAt: at,
         },
       });
-      if (claimed.count !== 1) throw cashConflict('El cobro cambió durante el corte. Actualiza e intenta de nuevo.');
-      await consumePaidOrder(tx, order.id, restaurantId);
+      if (claimed.count !== unpaidOrderIds.length) {
+        throw cashConflict('El cobro cambió durante el corte. Actualiza e intenta de nuevo.');
+      }
+      if (unpaidOrderIds.length > 1 && typeof consumePaidOrders === 'function') {
+        await consumePaidOrders(tx, unpaidOrderIds, restaurantId, { alreadyLocked: true });
+      } else {
+        for (const orderId of unpaidOrderIds) {
+          await consumePaidOrder(tx, orderId, restaurantId);
+        }
+      }
     }
   }
 

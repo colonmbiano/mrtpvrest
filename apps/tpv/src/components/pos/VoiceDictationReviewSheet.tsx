@@ -20,6 +20,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { bill } from "@/lib/format";
 import { toast } from "sonner";
 import {
   buildOptionGroups,
@@ -495,7 +496,7 @@ const VoiceDictationReviewSheet = forwardRef<VoiceReviewHandle, VoiceReviewProps
         {/* HEADER */}
         <div className="flex items-start justify-between gap-3 border-b border-bd p-4">
           <div className="min-w-0">
-            <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.18em] text-tx-mut">
+            <div className="flex items-center gap-2 text-[12px] font-bold text-tx-sec">
               <Mic size={13} strokeWidth={3} />
               Revisar dictado
             </div>
@@ -518,7 +519,7 @@ const VoiceDictationReviewSheet = forwardRef<VoiceReviewHandle, VoiceReviewProps
         {/* BODY */}
         <div className="flex-1 space-y-3 overflow-y-auto p-4">
           {lines.length === 0 && visibleUnresolved.length === 0 && (
-            <div className="rounded-2xl border border-dashed border-bd p-6 text-center text-[13px] text-tx-mut">
+            <div className="rounded-2xl border border-dashed border-bd p-6 text-center text-[13px] text-tx-sec">
               No quedó nada por agregar. Cierra o dicta de nuevo.
             </div>
           )}
@@ -545,7 +546,7 @@ const VoiceDictationReviewSheet = forwardRef<VoiceReviewHandle, VoiceReviewProps
                     <div className="flex items-center gap-2">
                       <span className="truncate text-[15px] font-bold">{line.product.name}</span>
                       {error && (
-                        <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-warning-soft px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-warning">
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-warning-soft px-1.5 py-0.5 text-[12px] font-bold tracking-wide text-warning">
                           <AlertTriangle size={11} strokeWidth={3} />
                           Revisar
                         </span>
@@ -556,7 +557,7 @@ const VoiceDictationReviewSheet = forwardRef<VoiceReviewHandle, VoiceReviewProps
                     )}
                     {error && <p className="mt-0.5 text-[12px] font-semibold text-warning">{error}</p>}
                     {line.notes && (
-                      <p className="mt-0.5 truncate text-[12px] italic text-tx-mut">“{line.notes}”</p>
+                      <p className="mt-0.5 truncate text-[12px] italic text-tx-sec">“{line.notes}”</p>
                     )}
                   </div>
 
@@ -620,7 +621,7 @@ const VoiceDictationReviewSheet = forwardRef<VoiceReviewHandle, VoiceReviewProps
                   )}
 
                   <div className="w-16 shrink-0 text-right text-[14px] font-bold tabular-nums">
-                    ${(unitPrice * lineMultiplier(line)).toFixed(0)}
+                    {bill(unitPrice * lineMultiplier(line))}
                   </div>
                 </div>
 
@@ -710,7 +711,7 @@ const VoiceDictationReviewSheet = forwardRef<VoiceReviewHandle, VoiceReviewProps
                         placeholder="Sin cebolla, término medio, alergia..."
                         rows={2}
                         maxLength={200}
-                        className="w-full resize-none rounded-xl border border-bd bg-surf-2 px-3 py-2 text-[13px] font-medium text-tx-pri outline-none placeholder:text-tx-mut focus:border-iris-500"
+                        className="w-full resize-none rounded-xl border border-bd bg-surf-2 px-3 py-2 text-[13px] font-medium text-tx-pri outline-none placeholder:text-tx-sec focus:border-iris-500"
                       />
                     </Section>
                   </div>
@@ -722,7 +723,7 @@ const VoiceDictationReviewSheet = forwardRef<VoiceReviewHandle, VoiceReviewProps
           {/* No reconocidos */}
           {visibleUnresolved.length > 0 && (
             <div className="rounded-2xl border border-dashed border-bd p-3">
-              <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-tx-mut">
+              <p className="mb-2 text-[12px] font-bold tracking-wide text-tx-sec">
                 No reconocí · agrégalo a mano si hace falta
               </p>
               <div className="flex flex-wrap gap-2">
@@ -738,7 +739,7 @@ const VoiceDictationReviewSheet = forwardRef<VoiceReviewHandle, VoiceReviewProps
                       onClick={() =>
                         setDismissedUnresolved((prev) => new Set(prev).add(u))
                       }
-                      className="flex h-6 w-6 items-center justify-center rounded-full text-tx-mut active:bg-surf-3"
+                      className="flex h-6 w-6 items-center justify-center rounded-full text-tx-sec active:bg-surf-3"
                     >
                       <X size={13} />
                     </button>
@@ -752,13 +753,13 @@ const VoiceDictationReviewSheet = forwardRef<VoiceReviewHandle, VoiceReviewProps
           {searchOpen ? (
             <div className="rounded-2xl border border-bd bg-surf-2 p-3">
               <div className="flex items-center gap-2 rounded-xl border border-bd bg-surf-1 px-3">
-                <Search size={16} className="text-tx-mut" />
+                <Search size={16} className="text-tx-sec" />
                 <input
                   autoFocus
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="Buscar producto del menú..."
-                  className="h-11 flex-1 bg-transparent text-[14px] font-medium text-tx-pri outline-none placeholder:text-tx-mut"
+                  className="h-11 flex-1 bg-transparent text-[14px] font-medium text-tx-pri outline-none placeholder:text-tx-sec"
                 />
                 <button
                   type="button"
@@ -767,7 +768,7 @@ const VoiceDictationReviewSheet = forwardRef<VoiceReviewHandle, VoiceReviewProps
                     setSearchOpen(false);
                     setQuery("");
                   }}
-                  className="text-tx-mut active:scale-95"
+                  className="text-tx-sec active:scale-95"
                 >
                   <X size={16} />
                 </button>
@@ -775,7 +776,7 @@ const VoiceDictationReviewSheet = forwardRef<VoiceReviewHandle, VoiceReviewProps
               {query.trim().length >= 2 && (
                 <div className="mt-2 max-h-52 space-y-1 overflow-y-auto">
                   {searchResults.length === 0 ? (
-                    <p className="px-1 py-3 text-center text-[12px] text-tx-mut">Sin resultados</p>
+                    <p className="px-1 py-3 text-center text-[12px] text-tx-sec">Sin resultados</p>
                   ) : (
                     searchResults.map((p) => (
                       <button
@@ -786,7 +787,7 @@ const VoiceDictationReviewSheet = forwardRef<VoiceReviewHandle, VoiceReviewProps
                       >
                         <span className="min-w-0 truncate text-[14px] font-semibold">{p.name}</span>
                         <span className="shrink-0 text-[13px] font-bold tabular-nums text-tx-sec">
-                          ${Number(p.promoPrice ?? p.price ?? 0).toFixed(0)}
+                          {bill(Number(p.promoPrice ?? p.price ?? 0))}
                         </span>
                       </button>
                     ))
@@ -831,11 +832,11 @@ const VoiceDictationReviewSheet = forwardRef<VoiceReviewHandle, VoiceReviewProps
               type="button"
               onClick={confirm}
               disabled={totals.pending > 0 || lines.length === 0}
-              className="flex h-[52px] flex-1 items-center justify-center gap-2 rounded-2xl bg-iris-500 px-4 text-[14px] font-bold uppercase tracking-wide text-iris-fg active:scale-95 disabled:opacity-40 disabled:active:scale-100"
+              className="flex h-[52px] flex-1 items-center justify-center gap-2 rounded-2xl bg-iris-500 px-4 text-[14px] font-bold tracking-wide text-iris-fg active:scale-95 disabled:opacity-40 disabled:active:scale-100"
             >
               <Check size={18} strokeWidth={3} />
               Agregar {totals.count > 0 ? `${totals.count} ` : ""}al ticket
-              <span className="ml-1 tabular-nums opacity-90">${totals.amount.toFixed(0)}</span>
+              <span className="ml-1 tabular-nums opacity-90">{bill(totals.amount)}</span>
             </button>
           </div>
         </div>
@@ -879,8 +880,8 @@ function Section({
   return (
     <section className="space-y-2">
       <div className="flex items-baseline justify-between px-0.5">
-        <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-tx-mut">{title}</span>
-        {helper && <span className="text-[10px] font-semibold uppercase text-tx-dis">{helper}</span>}
+        <span className="text-[12px] font-bold text-tx-sec">{title}</span>
+        {helper && <span className="text-[12px] font-semibold text-tx-dis">{helper}</span>}
       </div>
       {children}
     </section>
@@ -919,7 +920,7 @@ function OptionButton({
       </span>
       <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">{label}</span>
       <span className="shrink-0 text-[12px] font-bold tabular-nums">
-        {price > 0 ? `+$${price.toFixed(0)}` : "$0"}
+        {price > 0 ? `+${bill(price)}` : "$0"}
       </span>
     </button>
   );

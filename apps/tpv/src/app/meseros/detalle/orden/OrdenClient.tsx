@@ -1,4 +1,5 @@
 "use client";
+import { money } from "@/lib/format";
 import React, { useState, useEffect, useMemo } from "react";
 import {
   ChevronLeft,
@@ -396,39 +397,39 @@ export default function WaiterOrderPage({ params }: { params: { id: string } }) 
   return (
     <div
       className="h-full flex flex-col bg-[var(--bg)] text-white"
-      style={{ fontFamily: "'Outfit', system-ui, sans-serif" }}
     >
       {/* HEADER */}
       <div className="px-4 py-3 bg-white/5 backdrop-blur-md border-b border-white/10 flex items-center gap-3 shrink-0">
         <button
           onClick={() => router.back()}
+          aria-label="Volver"
           className="w-12 h-12 min-h-[48px] rounded-2xl flex items-center justify-center bg-white/5 border border-white/10 active:scale-95 transition-transform"
         >
-          <ChevronLeft size={18} />
+          <ChevronLeft size={18} aria-hidden />
         </button>
         <div className="flex flex-col flex-1 min-w-0">
-          <span className="text-[10px] font-semibold tracking-[0.14em] text-white/40 uppercase">
+          <span className="text-[12px] font-semibold text-tx-sec">
             {isAppendMode ? "Agregar a comanda" : "Nueva comanda"}
           </span>
           <div className="flex items-baseline gap-2">
             <h2 className="text-lg font-black leading-none truncate">{tableName ?? "Mesa"}</h2>
             {isAppendMode && activeOrderNumber && (
-              <span className="text-[11px] font-bold text-[var(--brand)]">
+              <span className="text-[12px] font-bold text-[var(--brand)]">
                 · #{activeOrderNumber}
               </span>
             )}
           </div>
         </div>
         <div className="hidden sm:flex flex-col items-end px-3 py-1.5 rounded-2xl gap-0.5 bg-white/5 border border-white/10">
-          <span className="text-[9px] font-bold tracking-wider text-white/40">EN COMANDA</span>
+          <span className="text-[12px] font-bold text-tx-sec">En comanda</span>
           <span className="text-sm font-bold tabular-nums">
             {cartCount} {cartCount === 1 ? "producto" : "productos"}
           </span>
         </div>
         <div className="flex flex-col items-end px-3 py-1.5 rounded-2xl gap-0.5 bg-[var(--success-soft)] border border-[var(--success)]">
-          <span className="text-[9px] font-bold tracking-wider text-[var(--success)]">TOTAL</span>
+          <span className="text-[12px] font-bold text-[var(--success)]">Total</span>
           <span className="text-sm font-bold tabular-nums text-[var(--success)]">
-            ${total.toFixed(2)}
+            {money(total)}
           </span>
         </div>
       </div>
@@ -446,12 +447,12 @@ export default function WaiterOrderPage({ params }: { params: { id: string } }) 
       {/* SEARCH */}
       <div className="p-4 bg-white/[0.02] border-b border-white/5">
         <div className="relative">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-white/40" size={14} />
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-tx-sec" size={14} />
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Buscar producto..."
-            className="w-full h-12 min-h-[48px] bg-white/5 border border-white/10 rounded-2xl pl-10 pr-4 text-[13px] focus:outline-none focus:border-[var(--brand)] text-white placeholder:text-white/30"
+            className="w-full h-12 min-h-[48px] bg-white/5 border border-white/10 rounded-2xl pl-10 pr-4 text-[13px] focus:outline-none focus:border-[var(--brand)] text-white placeholder:text-tx-sec"
           />
         </div>
       </div>
@@ -467,15 +468,15 @@ export default function WaiterOrderPage({ params }: { params: { id: string } }) 
       {/* PRODUCTS GRID */}
       <div className="flex-1 overflow-y-auto p-4 scrollbar-hide">
         {isLoading ? (
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3 pb-40">
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3 pb-2">
             {[...Array(6)].map((_, i) => (
               <div key={i} className="aspect-square bg-white/5 animate-pulse rounded-3xl" />
             ))}
           </div>
         ) : filtered.length === 0 ? (
-          <div className="text-center text-white/40 text-[13px] py-12">Sin productos</div>
+          <div className="text-center text-tx-sec text-[13px] py-12">Sin productos</div>
         ) : (
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3 pb-40">
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3 pb-2">
             {filtered.map((product) => (
               <ProductCard
                 key={product.id}
@@ -492,7 +493,7 @@ export default function WaiterOrderPage({ params }: { params: { id: string } }) 
       </div>
 
       {/* BOTTOM TICKET BAR */}
-      <div className="absolute bottom-0 left-0 right-0 px-4 pt-4 pb-[calc(1rem_+_env(safe-area-inset-bottom))] border-t border-white/5 bg-[var(--bg)] backdrop-blur-xl flex flex-col gap-3 shadow-2xl">
+      <div className="shrink-0 px-4 py-3 border-t border-bd bg-[var(--bg)] flex flex-col gap-2">
         <button
           onClick={() => cartCount > 0 && setShowSheet(true)}
           className="h-14 min-h-[56px] bg-white/5 border border-white/10 rounded-2xl flex items-center px-4 gap-3 active:scale-95 transition-all disabled:opacity-50"
@@ -502,19 +503,19 @@ export default function WaiterOrderPage({ params }: { params: { id: string } }) 
             {cartCount}
           </div>
           <div className="flex-1 text-left">
-            <div className="text-[10px] font-bold text-white/40 uppercase tracking-tighter leading-none">
+            <div className="text-[12px] font-bold text-tx-sec tracking-tighter leading-none">
               Comanda
             </div>
-            <div className="tabular-nums text-[14px] font-semibold">${total.toFixed(2)}</div>
+            <div className="tabular-nums text-[14px] font-semibold">{money(total)}</div>
           </div>
-          <ChevronLeft className="rotate-90 text-white/40" size={16} />
+          <ChevronLeft className="rotate-90 text-tx-sec" size={16} />
         </button>
 
         <button
           type="button"
           disabled={cartCount === 0 || submitting}
           onClick={handleSend}
-          className="w-full min-h-[64px] h-16 rounded-3xl bg-[var(--brand)] text-[var(--brand-fg)] font-black uppercase tracking-[0.1em] text-sm gap-3 shadow-[0_10px_30px_var(--brand-glow)] active:scale-95 transition-transform flex items-center justify-center disabled:opacity-50 disabled:active:scale-100"
+          className="w-full min-h-[64px] h-16 rounded-3xl bg-[var(--brand)] text-[var(--brand-fg)] font-black text-sm gap-3 active:scale-95 transition-transform flex items-center justify-center disabled:opacity-50 disabled:active:scale-100"
         >
           <Send size={18} strokeWidth={2.5} />
           {submitting
@@ -571,7 +572,7 @@ export default function WaiterOrderPage({ params }: { params: { id: string } }) 
           >
             <div className="p-4 border-b border-white/5 flex items-center justify-between shrink-0">
               <div>
-                <div className="text-[10px] font-semibold tracking-[0.14em] text-white/40 uppercase">
+                <div className="text-[12px] font-semibold text-tx-sec">
                   {isAppendMode ? "Ronda nueva" : "Comanda"}
                 </div>
                 <div className="text-[16px] font-black">{tableName ?? "Mesa"}</div>
@@ -588,9 +589,9 @@ export default function WaiterOrderPage({ params }: { params: { id: string } }) 
               {isAppendMode && lockedItems.length > 0 && (
                 <section className="space-y-2">
                   <div className="flex items-center gap-2 px-1">
-                    <Lock size={12} className="text-white/40" />
-                    <span className="text-[10px] font-semibold tracking-[0.14em] text-white/40 uppercase">
-                      Ya en la cuenta · {lockedItems.length} item
+                    <Lock size={12} className="text-tx-sec" />
+                    <span className="text-[12px] font-semibold text-tx-sec">
+                      Ya en la cuenta · {lockedItems.length} producto
                       {lockedItems.length === 1 ? "" : "s"}
                     </span>
                   </div>
@@ -600,25 +601,25 @@ export default function WaiterOrderPage({ params }: { params: { id: string } }) 
                         key={l.id}
                         className="flex items-center gap-3 p-3 rounded-2xl bg-white/[0.03] border border-white/10"
                       >
-                        <div className="w-9 h-9 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-white/40 shrink-0">
+                        <div className="w-9 h-9 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-tx-sec shrink-0">
                           <Lock size={14} />
                         </div>
                         <div className="flex-1 min-w-0">
                           <div className="text-[13px] font-bold truncate text-white/80">
-                            <span className="text-white/50 mr-2">{l.quantity}×</span>
+                            <span className="text-tx-sec mr-2">{l.quantity}×</span>
                             {l.name}
                           </div>
-                          <div className="tabular-nums text-[11px] text-white/40">
-                            ${l.price.toFixed(2)} c/u
+                          <div className="tabular-nums text-[12px] text-tx-sec">
+                            {money(l.price)} c/u
                           </div>
                         </div>
                         <div className="tabular-nums text-[13px] font-semibold text-white/80 shrink-0">
-                          ${l.subtotal.toFixed(2)}
+                          {money(l.subtotal)}
                         </div>
                       </div>
                     ))}
                   </div>
-                  <p className="text-[10px] font-bold text-white/40 px-1 leading-relaxed">
+                  <p className="text-[12px] font-bold text-tx-sec px-1 leading-relaxed">
                     Para cancelar un producto ya enviado a cocina pídele al
                     gerente que lo anule desde el TPV principal.
                   </p>
@@ -630,15 +631,15 @@ export default function WaiterOrderPage({ params }: { params: { id: string } }) 
                 {isAppendMode && (
                   <div className="flex items-center gap-2 px-1">
                     <PlusCircle size={12} className="text-[var(--brand)]" />
-                    <span className="text-[10px] font-semibold tracking-[0.14em] text-[var(--brand)] uppercase">
-                      Agregando ahora · {cartCount} item
+                    <span className="text-[12px] font-semibold text-[var(--brand)]">
+                      Agregando ahora · {cartCount} producto
                       {cartCount === 1 ? "" : "s"}
                     </span>
                   </div>
                 )}
                 {cart.length === 0 ? (
-                  <p className="text-center text-white/30 text-[12px] font-bold uppercase tracking-widest py-8">
-                    Sin items nuevos
+                  <p className="text-center text-tx-sec text-[12px] font-bold py-8">
+                    Sin productos nuevos
                   </p>
                 ) : (
                   cart.map((l, idx) => {
@@ -658,23 +659,23 @@ export default function WaiterOrderPage({ params }: { params: { id: string } }) 
                               {l.name}
                             </div>
                             {(l.modifiers?.length ?? 0) > 0 && (
-                              <div className="text-[11px] text-white/40 font-bold truncate">
+                              <div className="text-[12px] text-tx-sec font-bold truncate">
                                 {(l.modifiers || []).map((m) => m.name).join(" · ")}
                               </div>
                             )}
                             {l.notes && (
-                              <div className="text-[11px] text-[var(--brand)] font-bold truncate">
+                              <div className="text-[12px] text-[var(--brand)] font-bold truncate">
                                 “{l.notes}”
                               </div>
                             )}
-                            <div className="tabular-nums text-[12px] text-white/50">
-                              ${l.price.toFixed(2)}
+                            <div className="tabular-nums text-[12px] text-tx-sec">
+                              {money(l.price)}
                             </div>
                           </div>
                           <div className="flex items-center gap-2">
                             <button
                               onClick={() => changeQty(idx, -1)}
-                              className="w-10 h-10 min-h-[40px] rounded-xl bg-white/5 border border-white/10 flex items-center justify-center active:scale-95 transition-transform"
+                              className="w-11 h-11 min-h-[44px] rounded-xl bg-white/5 border border-white/10 flex items-center justify-center active:scale-95 transition-transform"
                               aria-label="Restar"
                             >
                               <Minus size={14} />
@@ -684,14 +685,14 @@ export default function WaiterOrderPage({ params }: { params: { id: string } }) 
                             </span>
                             <button
                               onClick={() => changeQty(idx, 1)}
-                              className="w-10 h-10 min-h-[40px] rounded-xl bg-[var(--brand-soft)] border border-[var(--brand)] text-[var(--brand)] flex items-center justify-center active:scale-95 transition-transform"
+                              className="w-11 h-11 min-h-[44px] rounded-xl bg-[var(--brand-soft)] border border-[var(--brand)] text-[var(--brand)] flex items-center justify-center active:scale-95 transition-transform"
                               aria-label="Sumar"
                             >
                               <Plus size={14} />
                             </button>
                             <button
                               onClick={() => removeLine(idx)}
-                              className="ml-1 w-10 h-10 min-h-[40px] rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-white/50 active:scale-95 transition-transform"
+                              className="ml-1 w-11 h-11 min-h-[44px] rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-tx-sec active:scale-95 transition-transform"
                               aria-label={`Quitar ${l.name}`}
                             >
                               <X size={14} />
@@ -704,10 +705,10 @@ export default function WaiterOrderPage({ params }: { params: { id: string } }) 
                           <button
                             type="button"
                             onClick={() => setPickerIndex(idx)}
-                            className={`flex-1 h-9 px-3 rounded-xl border text-[10px] font-semibold uppercase tracking-[0.15em] active:scale-95 transition-transform truncate ${
+                            className={`flex-1 h-11 px-3 rounded-xl border text-[12px] font-semibold active:scale-95 transition-transform truncate ${
                               seatActive
                                 ? "bg-[var(--brand-soft)] border-[var(--brand)] text-[var(--brand)]"
-                                : "bg-white/[0.03] border-white/10 text-white/40"
+                                : "bg-white/[0.03] border-white/10 text-tx-sec"
                             }`}
                           >
                             {seatLabel}
@@ -715,10 +716,10 @@ export default function WaiterOrderPage({ params }: { params: { id: string } }) 
                           <button
                             type="button"
                             onClick={() => setPickerIndex(idx)}
-                            className={`flex-1 h-9 px-3 rounded-xl border text-[10px] font-semibold uppercase tracking-[0.15em] active:scale-95 transition-transform truncate ${
+                            className={`flex-1 h-11 px-3 rounded-xl border text-[12px] font-semibold active:scale-95 transition-transform truncate ${
                               courseActive
                                 ? "bg-[var(--brand-soft)] border-[var(--brand)] text-[var(--brand)]"
-                                : "bg-white/[0.03] border-white/10 text-white/40"
+                                : "bg-white/[0.03] border-white/10 text-tx-sec"
                             }`}
                           >
                             {courseLabel}
@@ -735,30 +736,25 @@ export default function WaiterOrderPage({ params }: { params: { id: string } }) 
             <div className="p-4 border-t border-white/5 space-y-2 shrink-0">
               {isAppendMode && lockedItems.length > 0 && (
                 <>
-                  <div className="flex items-center justify-between text-[12px] font-bold text-white/50">
+                  <div className="flex items-center justify-between text-[12px] font-bold text-tx-sec">
                     <span>Ya en la cuenta</span>
-                    <span className="tabular-nums">${lockedTotal.toFixed(2)}</span>
+                    <span className="tabular-nums">{money(lockedTotal)}</span>
                   </div>
                   <div className="flex items-center justify-between text-[12px] font-bold text-[var(--brand)]">
                     <span>Ronda nueva</span>
-                    <span className="tabular-nums">+ ${total.toFixed(2)}</span>
+                    <span className="tabular-nums">+ {money(total)}</span>
                   </div>
                   <div className="h-px bg-white/10 my-1" />
                 </>
               )}
               <div className="flex items-center justify-between">
-                <span className="text-[10px] font-semibold tracking-[0.14em] text-white/40 uppercase">
+                <span className="text-[12px] font-semibold text-tx-sec">
                   {isAppendMode && lockedItems.length > 0
                     ? "Total cuenta"
                     : "Total"}
                 </span>
                 <span className="tabular-nums text-2xl font-black">
-                  $
-                  {(
-                    (isAppendMode && lockedItems.length > 0
-                      ? lockedTotal
-                      : 0) + total
-                  ).toFixed(2)}
+                  {money((isAppendMode && lockedItems.length > 0 ? lockedTotal : 0) + total)}
                 </span>
               </div>
             </div>

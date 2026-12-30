@@ -16,6 +16,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { getApiUrl } from '../lib/config';
+import { saveRecentOrder } from '../lib/recentOrders';
 
 const API = getApiUrl();
 
@@ -103,6 +104,15 @@ export default function PaymentReturn({ slug, primary, currency, locale }: Props
         if (res.ok) {
           const d: OrderView = await res.json();
           if (!stop) { setOrder(d); setLoaded(true); }
+          // Persistimos el folio para que el cliente lo siga viendo tras cerrar
+          // esta pantalla o recargar (los params del retorno se borran de la URL).
+          if (d?.orderNumber != null) {
+            saveRecentOrder(slug, {
+              orderId: ret.orderId,
+              orderNumber: String(d.orderNumber),
+              status: d.status ?? null,
+            });
+          }
           // Pago confirmado: ya no hace falta seguir consultando.
           if (d?.paymentStatus === 'PAID') return;
         } else if (!stop) {

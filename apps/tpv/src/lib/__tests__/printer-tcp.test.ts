@@ -10,6 +10,10 @@ const connect = jest.fn().mockResolvedValue({ client: 7 });
 const send = jest.fn().mockResolvedValue(undefined);
 const disconnect = jest.fn().mockResolvedValue({ client: 7 });
 
+const sendRawBluetooth = jest.fn().mockResolvedValue(undefined);
+const isBluetoothPrinterUsableHere = jest.fn().mockResolvedValue(true);
+jest.mock("../printer-bluetooth", () => ({ sendRawBluetooth, isBluetoothPrinterUsableHere }));
+
 jest.mock("capacitor-tcp-socket", () => ({
   TcpSocket: { connect, send, disconnect },
 }));
@@ -18,6 +22,8 @@ import {
   printKitchenTickets,
   printCustomerReceipt,
   buildCustomerReceipt,
+  receiptItemPricing,
+  receiptItemLineTotal,
   buildKitchenTicket,
   comboKitchenDetail,
   explodeCombosForKitchen,
@@ -26,10 +32,13 @@ import {
   formatProductLine,
   ivaBreakdown,
   splitItemsBySeat,
+  printSplitReceipts,
   packRaster,
   isValidIPv4,
   sanitizeIp,
   sendRawTcp,
+  printTestTicket,
+  canPrintKitchenHere,
   buildShiftCloseTicket,
   CMD,
   payloadToBytes,
@@ -42,6 +51,8 @@ beforeEach(() => {
   connect.mockClear();
   send.mockClear();
   disconnect.mockClear();
+  sendRawBluetooth.mockClear();
+  isBluetoothPrinterUsableHere.mockReset().mockResolvedValue(true);
 });
 
 const CASHIER: PrinterRecord = {
@@ -165,6 +176,42 @@ function amountAfter(receipt: string, label: string): number | null {
   const g1 = line.match(/\$\s?([\d,]+\.\d{2})/)?.[1];
   return g1 ? Number(g1.replace(/,/g, "")) : null;
 }
+
+describe("recibo :: venta por peso", () => {
+  it("conserva el peso Decimal al reimprimir y desglosa 1.5 kg a $299/kg", () => {
+    const items = [
+      { name: "Costillas BBQ", ...receiptItemPricing({ quantity: 1, price: 299, weightKg: "1.500", subtotal: "448.50" }) },
+      { name: "Costillas mango", ...receiptItemPricing({ quantity: 1, price: 299, weightKg: "1.000", subtotal: 299 }) },
+      { name: "Macarrones", ...receiptItemPricing({ quantity: 1, price: 159, weightKg: null, subtotal: 159 }) },
+    ];
+    const subtotal = items.reduce((sum, item) => sum + receiptItemLineTotal(item), 0);
+    const out = buildCustomerReceipt({ ...baseReceipt, items, subtotal, total: subtotal, paid: false });
+    expect(items[0]!.weightKg).toBe(1.5);
+    expect(amountAfter(out, "Costillas BBQ")).toBe(448.5);
+    expect(out).toContain("1.5 kg x $299.00/kg");
+    expect(amountAfter(out, "Costillas mango")).toBe(299);
+    expect(amountAfter(out, "Macarrones")).toBe(159);
+    expect(amountAfter(out, "Pendiente de cobro")).toBe(906.5);
+    const paid = buildCustomerReceipt({ ...baseReceipt, items, subtotal, total: subtotal, paid: true });
+    expect(amountAfter(paid, "TOTAL:")).toBe(906.5);
+  });
+
+  it("calcula por peso si no hay subtotal guardado; las piezas siguen por cantidad", () => {
+    expect(receiptItemLineTotal({ name: "Costillas", ...receiptItemPricing({ quantity: 1, unitPrice: 299, weightKg: 0.5 }) })).toBe(149.5);
+    expect(receiptItemLineTotal({ name: "Tacos", ...receiptItemPricing({ quantity: 3, price: 35 }) })).toBe(105);
+    expect(receiptItemLineTotal({ name: "Boneless", quantity: 1, price: 165, modifiers: [{ name: "Papas Extra", priceAdd: 30 }] })).toBe(165);
+  });
+
+  it("prorratea peso e importe sin multiplicar dos veces en las cuentas compartidas", () => {
+    const item = { name: "Costillas", ...receiptItemPricing({ quantity: 1, price: 299, weightKg: "1.500", subtotal: 448.5 }) };
+    const seats = splitItemsBySeat([item], 2);
+    expect(seats.map(seat => seat.subtotal)).toEqual([224.25, 224.25]);
+    expect(seats[0]!.items[0]).toMatchObject({ weightKg: 0.75, price: 299, subtotal: 224.25 });
+    const out = buildCustomerReceipt({ ...baseReceipt, items: seats[0]!.items, subtotal: 224.25, total: 224.25 });
+    expect(amountAfter(out, "Costillas")).toBe(224.25);
+    expect(out).toContain("0.75 kg x $299.00/kg");
+  });
+});
 
 describe("recibo :: envío (DELIVERY) desglosado y cuadrado", () => {
   it("imprime el renglón 'Envío:' y productos + envío = TOTAL", () => {
@@ -671,6 +718,80 @@ describe("printKitchenTickets", () => {
     expect(payloads.some((payload) => payload.includes("FREIDORA") && payload.includes("Papas"))).toBe(true);
     expect(payloads.every((payload) => !(payload.includes("Hamburguesa") && payload.includes("Papas")))).toBe(true);
   });
+
+  it("modo per_item (sin grupos): imprime una comanda independiente por producto", async () => {
+    const result = await printKitchenTickets(
+      [{
+        id: "k1", name: "Cocina", type: "KITCHEN", ip: "192.168.1.60", port: 9100,
+        connectionType: "NETWORK", isActive: true,
+      }],
+      {
+        orderNumber: "2001",
+        orderType: "TAKEOUT",
+        config: { kitchenPrintMode: "per_item" },
+        items: [
+          { name: "Hamburguesa", quantity: 1, price: 90 },
+          { name: "Papas", quantity: 1, price: 45 },
+        ],
+      },
+    );
+
+    expect(result.ok).toBe(2);
+    expect(connect).toHaveBeenCalledTimes(2);
+    const payloads = send.mock.calls.map(([arg]) => arg.data as string);
+    // Cada comanda trae UN solo producto (nunca los dos juntos).
+    expect(payloads.some((p) => p.includes("Hamburguesa") && !p.includes("Papas"))).toBe(true);
+    expect(payloads.some((p) => p.includes("Papas") && !p.includes("Hamburguesa"))).toBe(true);
+  });
+
+  it("modo per_item (con grupos): divide los items de una impresora en tickets separados", async () => {
+    const result = await printKitchenTickets(
+      [{
+        id: "k1", name: "Cocina", type: "KITCHEN", ip: "192.168.1.61", port: 9100,
+        connectionType: "NETWORK", isActive: true,
+        printerGroupIds: ["cocina"],
+        printerGroupRefs: [{ id: "cocina", name: "Cocina" }],
+      }],
+      {
+        orderNumber: "2002",
+        orderType: "DINE_IN",
+        tableNumber: "3",
+        config: { kitchenPrintMode: "per_item" },
+        items: [
+          { name: "Alitas", quantity: 1, price: 120, printerGroupIds: ["cocina"] },
+          { name: "Boneless", quantity: 1, price: 110, printerGroupIds: ["cocina"] },
+        ],
+      },
+    );
+
+    expect(result.ok).toBe(1); // una sola impresora
+    expect(connect).toHaveBeenCalledTimes(2); // dos tickets a esa impresora
+    const payloads = send.mock.calls.map(([arg]) => arg.data as string);
+    expect(payloads.every((p) => !(p.includes("Alitas") && p.includes("Boneless")))).toBe(true);
+  });
+
+  it("modo consolidado (default): un solo ticket con todos los productos", async () => {
+    const result = await printKitchenTickets(
+      [{
+        id: "k1", name: "Cocina", type: "KITCHEN", ip: "192.168.1.62", port: 9100,
+        connectionType: "NETWORK", isActive: true,
+      }],
+      {
+        orderNumber: "2003",
+        orderType: "TAKEOUT",
+        items: [
+          { name: "Hamburguesa", quantity: 1, price: 90 },
+          { name: "Papas", quantity: 1, price: 45 },
+        ],
+      },
+    );
+
+    expect(result.ok).toBe(1);
+    expect(connect).toHaveBeenCalledTimes(1);
+    const payloads = send.mock.calls.map(([arg]) => arg.data as string);
+    // Un único ticket que contiene AMBOS productos.
+    expect(payloads.some((p) => p.includes("Hamburguesa") && p.includes("Papas"))).toBe(true);
+  });
 });
 
 describe("explodeCombosForKitchen", () => {
@@ -854,5 +975,158 @@ describe("buildShiftCloseTicket", () => {
     });
     expect(t).toContain("Pedido");
     expect(t).not.toContain("#null");
+  });
+});
+
+describe("Bluetooth Android routing", () => {
+  const bluetooth: PrinterRecord = { ...CASHIER, id: "bt", name: "Caja Bluetooth", ip: null, connectionType: "BLUETOOTH", bluetoothAddress: "AA:BB:CC:DD:EE:FF" };
+  it("sends receipts over Bluetooth without attempting TCP", async () => {
+    const result = await printCustomerReceipt([bluetooth], baseReceipt);
+    expect(result).toEqual({ ok: 1, failed: [] });
+    expect(sendRawBluetooth).toHaveBeenCalledWith(bluetooth.bluetoothAddress, expect.any(Uint8Array));
+    expect(connect).not.toHaveBeenCalled();
+  });
+  it("sends a Bluetooth test ticket without USB or an IP", async () => {
+    await printTestTicket({ ip: "", connectionType: "BLUETOOTH", bluetoothAddress: bluetooth.bluetoothAddress }, "CASHIER");
+    expect(sendRawBluetooth).toHaveBeenCalledTimes(1);
+    expect(connect).not.toHaveBeenCalled();
+  });
+  it("routes kitchen items by printer group over Bluetooth", async () => {
+    const result = await printKitchenTickets([{ ...bluetooth, type: "KITCHEN", printerGroupIds: ["g1"] }], {
+      orderNumber: "1", orderType: "DINE_IN", tableNumber: "1",
+      items: [{ name: "Taco", quantity: 1, price: 25, printerGroupIds: ["g1"] }],
+    });
+    expect(result.ok).toBe(1);
+    expect(sendRawBluetooth).toHaveBeenCalledTimes(1);
+    expect(connect).not.toHaveBeenCalled();
+  });
+  it("preserves separate tickets for assigned kitchen groups", async () => {
+    const result = await printKitchenTickets([{ ...bluetooth, type: "KITCHEN", printerGroupIds: ["g1"], printerGroupRefs: [{ id: "g1", name: "Cocina" }] }], {
+      orderNumber: "1", orderType: "DINE_IN", tableNumber: "1",
+      config: { separateByGroup: true },
+      items: [{ name: "Taco", quantity: 1, price: 25, printerGroupIds: ["g1"] }],
+    });
+    expect(result.ok).toBe(1);
+    expect(sendRawBluetooth).toHaveBeenCalledTimes(1);
+  });
+  it("does not send to inactive Bluetooth printers", async () => {
+    const result = await printCustomerReceipt([{ ...bluetooth, isActive: false }], baseReceipt);
+    expect(result.ok).toBe(0);
+    expect(sendRawBluetooth).not.toHaveBeenCalled();
+  });
+  it("reports an unavailable Bluetooth printer while still sending to working TCP printers", async () => {
+    sendRawBluetooth.mockRejectedValueOnce(new Error("Enciende Bluetooth"));
+    const result = await printCustomerReceipt([bluetooth, CASHIER], baseReceipt);
+    expect(result.ok).toBe(1);
+    expect(result.failed).toEqual([{ name: "Caja Bluetooth", error: "Enciende Bluetooth" }]);
+    expect(sendRawBluetooth).toHaveBeenCalledTimes(1);
+    expect(connect).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Bluetooth printers paired to another tablet", () => {
+  const btKitchen: PrinterRecord = {
+    ...CASHIER, id: "bt-k", name: "Cocina BT", type: "KITCHEN", ip: null,
+    connectionType: "BLUETOOTH", bluetoothAddress: "AA:BB:CC:DD:EE:01",
+  };
+  const lanKitchen: PrinterRecord = { ...CASHIER, id: "lan-k", name: "Cocina LAN", type: "KITCHEN" };
+  const kitchenInput = {
+    orderNumber: "7", orderType: "DINE_IN", tableNumber: "2",
+    items: [{ name: "Taco", quantity: 1, price: 25 }],
+  };
+
+  it("skips them and keeps printing to reachable printers", async () => {
+    isBluetoothPrinterUsableHere.mockResolvedValue(false);
+    const result = await printKitchenTickets([btKitchen, lanKitchen], kitchenInput);
+    expect(result).toEqual({ ok: 1, failed: [] });
+    expect(sendRawBluetooth).not.toHaveBeenCalled();
+    expect(connect).toHaveBeenCalledTimes(1);
+  });
+
+  it("explains that the only matching printer belongs to another tablet", async () => {
+    isBluetoothPrinterUsableHere.mockResolvedValue(false);
+    const result = await printKitchenTickets([btKitchen], kitchenInput);
+    expect(result.ok).toBe(0);
+    expect(result.failed[0]!.error).toMatch(/Cocina BT.*otra tablet/);
+    expect(sendRawBluetooth).not.toHaveBeenCalled();
+  });
+
+  it("does not route group items to them", async () => {
+    isBluetoothPrinterUsableHere.mockResolvedValue(false);
+    const result = await printKitchenTickets(
+      [{ ...btKitchen, printerGroupIds: ["g1"] }, { ...lanKitchen, printerGroupIds: ["g1"] }],
+      { ...kitchenInput, items: [{ name: "Taco", quantity: 1, price: 25, printerGroupIds: ["g1"] }] },
+    );
+    expect(result.ok).toBe(1);
+    expect(sendRawBluetooth).not.toHaveBeenCalled();
+  });
+
+  it("canPrintKitchenHere reflects whether this tablet reaches a kitchen printer", async () => {
+    isBluetoothPrinterUsableHere.mockResolvedValue(false);
+    await expect(canPrintKitchenHere([btKitchen])).resolves.toBe(false);
+    await expect(canPrintKitchenHere([btKitchen, lanKitchen])).resolves.toBe(true);
+    await expect(canPrintKitchenHere([CASHIER])).resolves.toBe(false);
+    isBluetoothPrinterUsableHere.mockResolvedValue(true);
+    await expect(canPrintKitchenHere([btKitchen])).resolves.toBe(true);
+  });
+
+  it("explains when the printer assigned to a group is inactive instead of blaming KITCHEN/BAR role", async () => {
+    const inactiveGrill: PrinterRecord = {
+      ...CASHIER, id: "g-off", name: "Cocina", type: "GRILL", ip: "192.168.1.84",
+      isActive: false, printerGroupIds: ["g-cocina"],
+    };
+    const result = await printKitchenTickets([inactiveGrill], {
+      orderNumber: "8", orderType: "DINE_IN", tableNumber: "3",
+      items: [{ name: "Taco", quantity: 2, price: 35, printerGroupIds: ["g-cocina"] }],
+    });
+    expect(result.ok).toBe(0);
+    expect(result.failed).toEqual([{
+      name: "Cocina",
+      error: "Cocina: impresora desactivada — actívala en Impresoras → Dispositivos",
+    }]);
+    expect(connect).not.toHaveBeenCalled();
+  });
+});
+
+describe("recibo :: propina", () => {
+  const withTip = { ...baseReceipt, items: [{ name: "Platillo", quantity: 2, price: 116 }], subtotal: 232, tip: 20, total: 252 };
+
+  it("se imprime, va dentro del TOTAL y no causa IVA", () => {
+    const out = buildCustomerReceipt(withTip);
+    expect(amountAfter(out, "Propina:")).toBe(20);
+    expect(amountAfter(out, "TOTAL:")).toBe(252);
+    expect(amountAfter(out, "Subtotal:")).toBe(200);
+    expect(amountAfter(out, "IVA (16% incl.):")).toBe(32);
+  });
+
+  it("por comensal reparte propina y descuento en vez de repetirlos enteros", async () => {
+    send.mockClear();
+    const printer = { id: "p1", name: "Caja", type: "CASHIER", connectionType: "NETWORK", ip: "192.168.1.50", port: 9100, isActive: true } as unknown as PrinterRecord;
+    const res = await printSplitReceipts([printer], { ...withTip, discount: 32, total: 220 }, 2);
+    expect(res.tickets).toBe(2);
+    const totals = send.mock.calls
+      .map(([arg]: any[]) => Buffer.from(arg.data, arg.encoding === "base64" ? "base64" : "latin1").toString("latin1"))
+      .filter((txt: string) => txt.includes("TOTAL:"))
+      .map((txt: string) => amountAfter(txt, "TOTAL:"));
+    expect(totals).toEqual([110, 110]);
+  });
+});
+
+describe("recibo :: cuenta dividida por asiento", () => {
+  it("cada asiento recibe lo suyo, su método y el monto que pagó", async () => {
+    send.mockClear();
+    const printer = { id: "p1", name: "Caja", type: "CASHIER", connectionType: "NETWORK", ip: "192.168.1.50", port: 9100, isActive: true } as unknown as PrinterRecord;
+    const items = [{ name: "Taco", quantity: 1, price: 100, seatNumber: 1 }, { name: "Pizza", quantity: 1, price: 200, seatNumber: 3 }];
+    await printSplitReceipts([printer], { ...baseReceipt, items, subtotal: 300, total: 270, discount: 30 }, 2,
+      { seats: [1, 3], amounts: [90, 180], methods: ["CASH", "CARD"] });
+    const tickets = send.mock.calls
+      .map(([arg]: any[]) => Buffer.from(arg.data, arg.encoding === "base64" ? "base64" : "latin1").toString("latin1"))
+      .filter((txt: string) => txt.includes("TOTAL:"));
+    expect(tickets).toHaveLength(2);
+    expect(amountAfter(tickets[0]!, "TOTAL:")).toBe(90);
+    expect(tickets[0]).toMatch(/Taco/i);
+    expect(amountAfter(tickets[1]!, "TOTAL:")).toBe(180);
+    expect(tickets[1]).toMatch(/Pizza/i);
+    expect(tickets[1]).toMatch(/Asiento 3/i);
   });
 });

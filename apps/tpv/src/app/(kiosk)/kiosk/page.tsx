@@ -1,5 +1,6 @@
 "use client";
 
+import { money } from "@/lib/format";
 import { useEffect, useState, useCallback } from "react";
 import axios from "axios";
 import { getApiUrl } from "@/lib/config";
@@ -37,10 +38,6 @@ type CartItem = {
 type Screen = "menu" | "cart" | "payment" | "success" | "error" | "forbidden" | "no-provider";
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
-
-function formatPrice(n: number) {
-  return new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" }).format(n);
-}
 
 function cartTotal(cart: CartItem[]) {
   return cart.reduce(
@@ -313,10 +310,10 @@ export default function KioskPage() {
                 <div className="flex-1">
                   <p className="font-bold text-white">{item.name}</p>
                   {item.modifiers.map((m, mi) => (
-                    <p key={mi} className="text-xs text-gray-400">+ {m.name} {m.price > 0 ? `(${formatPrice(m.price)})` : ""}</p>
+                    <p key={mi} className="text-xs text-gray-400">+ {m.name} {m.price > 0 ? `(${money(m.price)})` : ""}</p>
                   ))}
                   <p className="text-green-400 font-bold mt-1">
-                    {formatPrice((item.price + item.modifiers.reduce((s, m) => s + m.price, 0)) * item.quantity)}
+                    {money((item.price + item.modifiers.reduce((s, m) => s + m.price, 0)) * item.quantity)}
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -354,7 +351,7 @@ export default function KioskPage() {
           <div className="p-4 border-t border-gray-800">
             <div className="flex justify-between text-white font-black text-xl mb-4">
               <span>Total</span>
-              <span className="text-green-400">{formatPrice(total)}</span>
+              <span className="text-green-400">{money(total)}</span>
             </div>
             <button
               onClick={placeOrder}
@@ -392,7 +389,7 @@ export default function KioskPage() {
           🛒
           {cart.length > 0 && (
             <>
-              <span className="hidden sm:inline">{formatPrice(cartTotal(cart))}</span>
+              <span className="hidden sm:inline">{money(cartTotal(cart))}</span>
               <span className="absolute -top-2 -right-2 w-5 h-5 bg-white text-black text-[10px] font-semibold rounded-full flex items-center justify-center">
                 {cart.reduce((s, c) => s + c.quantity, 0)}
               </span>
@@ -454,7 +451,7 @@ export default function KioskPage() {
                     )}
                     <div className="p-3">
                       <p className="font-bold text-white text-sm leading-tight line-clamp-2">{item.name}</p>
-                      <p className="text-green-400 font-black mt-1">{formatPrice(item.price)}</p>
+                      <p className="text-green-400 font-black mt-1">{money(item.price)}</p>
                     </div>
                   </button>
                 ))}
@@ -530,7 +527,7 @@ function ItemModal({
           <h2 className="text-xl font-black text-white">{item.name}</h2>
           {item.description && <p className="text-gray-400 text-sm mt-1">{item.description}</p>}
           <p className="text-green-400 font-black text-xl mt-2">
-            {formatPrice(item.price + extraTotal)}
+            {money(item.price + extraTotal)}
           </p>
 
           {item.modifierGroups.map((group) => (
@@ -554,7 +551,7 @@ function ItemModal({
                     >
                       <span className="text-white text-sm">{mod.name}</span>
                       <span className="text-gray-400 text-sm">
-                        {mod.price > 0 ? `+${formatPrice(mod.price)}` : ""}
+                        {mod.price > 0 ? `+${money(mod.price)}` : ""}
                       </span>
                     </button>
                   );

@@ -6,6 +6,7 @@ const { z }      = require('zod')
 const { prisma, runWithBypass } = require('@mrtpvrest/database')
 const { authenticate } = require('../middleware/auth.middleware')
 const rateLimit  = require('express-rate-limit')
+const { registrationPhone } = require('../lib/registration-phone')
 const { refreshLimiter, resendVerifyLimiter, forgotPasswordLimiter } = require('../lib/rate-limiters')
 const { sendEmail, verificationEmailHtml, passwordResetEmailHtml } = require('../utils/mailer')
 const { notifyPlatformAdmin } = require('../lib/platform-notify')
@@ -165,8 +166,19 @@ router.post(['/register-tenant', '/register'], registerLimiter, async (req, res)
     return res.status(400).json({ error: 'La contraseña debe tener al menos 8 caracteres' })
   }
 
-  const phone = require('../lib/registration-phone').registrationPhone(req.body.phone)
-  if (!phone) return res.status(400).json({ error: 'Ingresa un WhatsApp válido; para otros países incluye + y lada.', code: 'INVALID_PHONE' })
+  // WhatsApp opcional: ni el admin ni MRTPV Retail lo mandan todavía. Si viene,
+  // tiene que ser válido; si no, se guarda null.
+  const phone = registrationPhone(req.body.phone)
+  if (phone === false) return res.status(400).json({ error: 'Ingresa un WhatsApp válido; para otros países incluye + y lada.', code: 'INVALID_PHONE' })
+
+  // PIN del dueño para el TPV/caja. Opcional por compatibilidad con clientes
+  // viejos (siguen recibiendo 1234), pero si viene se valida: 4 dígitos y nada
+  // trivial — un PIN adivinable abre la caja con permisos de ADMIN.
+  const TRIVIAL_PINS = ['0000', '1111', '1234', '4321', '2222', '3333', '4444', '5555', '6666', '7777', '8888', '9999', '1212', '0123']
+  const ownerPin = req.body.pin === undefined || req.body.pin === null || req.body.pin === '' ? null : String(req.body.pin)
+  if (ownerPin !== null && (!/^\d{4}$/.test(ownerPin) || TRIVIAL_PINS.includes(ownerPin))) {
+    return res.status(400).json({ error: 'El PIN debe tener 4 dígitos y no puede ser uno obvio como 1234 o 0000.', code: 'INVALID_PIN' })
+  }
 
   // Anti-bot capa 1: CAPTCHA (Cloudflare Turnstile). Solo se exige si
   // TURNSTILE_SECRET_KEY está configurada; si no, se omite (dev/test). Cierra
@@ -331,9 +343,9 @@ router.post(['/register-tenant', '/register'], registerLimiter, async (req, res)
         }
       })
 
-      // 5. Employee ADMIN default para el TPV (PIN 1234)
-      // Esto permite que el dueño pueda entrar al TPV inmediatamente tras registrarse.
-      const defaultPin = "1234";
+      // 5. Employee ADMIN para el TPV. Usa el PIN que eligió el dueño; los
+      // clientes que no lo mandan conservan el 1234 de siempre.
+      const defaultPin = ownerPin || "1234";
       const pinHash = await bcrypt.hash(defaultPin, 10);
       const offlinePin = crypto.createHash('sha256').update(defaultPin).digest('hex');
 

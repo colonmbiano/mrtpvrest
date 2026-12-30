@@ -212,3 +212,57 @@ test('sin firma válida o sin comercio en la URL, nada cambia', async () => {
   assert.equal(gw.calls.payments.length, 0);
   assert.equal(prisma.db.order.status, 'PENDING_PAYMENT');
 });
+
+
+const directEnv = { MARKETPLACE_CARD_BRICKS_ENABLED: 'true', MARKETPLACE_PAYMENT_NETWORK_ENABLED: 'true', MARKETPLACE_CARD_BRICKS_MERCHANTS: 'r1', MARKETPLACE_COMMISSION_BPS: '0' };
+const directToken = 'a'.repeat(64);
+const card = { token: 'synthetic-token-123', payment_method_id: 'visa', installments: 1, payer: { email: 'buyer@example.test' } };
+function directFixture({ failFirst = false } = {}) {
+  const prisma = fakeDb();
+  prisma.db.pipeline.settlement = { ...SETTLEMENT, commissionBps: 0, commissionCents: 0, platformFeeCents: 0, merchantPayoutCents: 17100,
+    orchestration: { checkoutMode: 'CARD_BRICK' } };
+  prisma.db.pipeline.trackingTokenHash = crypto.createHash('sha256').update(directToken).digest('hex');
+  prisma.db.pipeline.trackingExpiresAt = new Date(NOW.getTime() + 60000);
+  const gw = fakeGateway({ payment: approved({ marketplaceFeeCents: 0 }) });
+  const calls = [];
+  const payments = createMarketplaceV1Payments({ prisma, notificationUrl: HOOK, now: () => NOW, env: directEnv,
+    getGateway: async args => ({ ...(await gw.getGateway(args)), publicKey: 'TEST-synthetic-public-key', async createCardPayment(input) {
+      calls.push(input); if (failFirst && calls.length === 1) throw new MarketplaceGatewayError();
+      return { paymentId: '9001', status: 'approved' };
+    } }) });
+  const submit = (patch = {}) => payments.submitCard({ orderId: 'o1', restaurantId: 'r1', trackingToken: directToken, body: card, ...patch });
+  return { payments, prisma, gw, calls, submit };
+}
+
+test('direct card checkout pins the merchant, never creates a hosted preference, and confirms only via verified webhook', async () => {
+  const { payments, prisma, gw, calls, submit } = directFixture();
+  assert.equal(await payments.acceptsCardBrick('r1'), true);
+  assert.equal(await payments.acceptsCardBrick('r2'), false);
+  assert.deepEqual(await payments.prepareCardCheckout({ orderId: 'o1', restaurantId: 'r1' }),
+    { publicKey: 'TEST-synthetic-public-key', amount: '171.00', merchantId: 'r1' });
+  assert.equal(await payments.ensureCheckout({ orderId: 'o1', restaurantId: 'r1' }), null);
+  assert.equal(gw.calls.preferences.length, 0);
+  await assert.rejects(submit({ trackingToken: 'b'.repeat(64) }), e => e.code === 'INVALID_CARD_ORDER');
+  await assert.rejects(submit({ restaurantId: 'r2' }), e => e.code === 'INVALID_CARD_ORDER');
+  await assert.rejects(submit({ body: { ...card, transaction_amount: 1 } }), e => e.code === 'INVALID_CARD_TOKEN');
+  assert.equal(calls.length, 0);
+  await submit();
+  assert.equal(calls[0].totalCents, 17100); assert.equal(calls[0].feeCents, 0);
+  assert.equal(prisma.db.pipeline.collectorId, '777'); assert.equal(prisma.db.payments.length, 1);
+  assert.equal(prisma.db.order.paymentStatus, 'PENDING');
+  assert.ok(!JSON.stringify(prisma.db).includes(card.token));
+  assert.deepEqual(await notify(payments), { status: 'PROCESSED' });
+  assert.equal(prisma.db.order.paymentStatus, 'PAID');
+  assert.equal(prisma.db.payments[0].status, 'CAPTURED');
+  assert.deepEqual(await submit(), { status: 'approved' }); assert.equal(calls.length, 1);
+});
+
+test('uncertain payment only retried with the original token/key; another token and hosted checkout are blocked', async () => {
+  const { payments, prisma, calls, submit } = directFixture({ failFirst: true });
+  await assert.rejects(submit(), e => e instanceof MarketplaceGatewayError);
+  await assert.rejects(submit({ body: { ...card, token: 'another-token-123' } }), e => e.code === 'CARD_ATTEMPT_LOCKED');
+  assert.equal(await payments.ensureCheckout({ orderId: 'o1', restaurantId: 'r1' }), null);
+  await submit();
+  assert.equal(calls.length, 2); assert.equal(calls[0].idempotencyKey, calls[1].idempotencyKey);
+  assert.equal(prisma.db.payments.length, 1);
+});

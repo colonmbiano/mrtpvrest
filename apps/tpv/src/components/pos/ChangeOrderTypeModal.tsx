@@ -1,19 +1,14 @@
 "use client";
 import React, { useState } from "react";
-import { X, Armchair, ShoppingBag, Bike, MapPin, Check } from "lucide-react";
+import { Armchair, ShoppingBag, Bike } from "lucide-react";
 import { toast } from "sonner";
 import api from "@/lib/api";
+import BaseModal from "@/components/ui/BaseModal";
+import { TouchButton } from "@/components/ui/TouchButton";
 import { ORDER_TYPE_SHORT } from "@/lib/orderTypes";
 
-/**
- * ChangeOrderTypeModal — flujo vivo (local-state, igual que pos/OrderDetailModal
- * y pos/PaymentModal). Self-contained: hace el PATCH a /api/orders/:id/type vía
- * el axios `api` (que ya inyecta el token accessToken/tpv-employee-token).
- *
- * Permite reasignar una orden abierta entre MESA (DINE_IN), LLEVAR (TAKEOUT) y
- * DOMICILIO (DELIVERY). El backend sanea tableId/deliveryAddress según el tipo
- * destino y libera la mesa si se sale de un dine-in.
- */
+/** Cambia una cuenta abierta entre mesa, llevar y domicilio. El servidor limpia
+ *  la mesa o la dirección que ya no aplique. */
 
 export type OrderType = "DINE_IN" | "TAKEOUT" | "DELIVERY";
 
@@ -29,10 +24,10 @@ interface ChangeOrderTypeModalProps {
   onSuccess: () => void;
 }
 
-const TYPES: { id: OrderType; label: string; sub: string; Icon: typeof Armchair }[] = [
-  { id: "DINE_IN", label: ORDER_TYPE_SHORT.DINE_IN, sub: "Comer aquí", Icon: Armchair },
-  { id: "TAKEOUT", label: ORDER_TYPE_SHORT.TAKEOUT, sub: "Mostrador", Icon: ShoppingBag },
-  { id: "DELIVERY", label: ORDER_TYPE_SHORT.DELIVERY, sub: "Envío", Icon: Bike },
+const TYPES: { id: OrderType; label: string; Icon: typeof Armchair }[] = [
+  { id: "DINE_IN", label: ORDER_TYPE_SHORT.DINE_IN, Icon: Armchair },
+  { id: "TAKEOUT", label: ORDER_TYPE_SHORT.TAKEOUT, Icon: ShoppingBag },
+  { id: "DELIVERY", label: ORDER_TYPE_SHORT.DELIVERY, Icon: Bike },
 ];
 
 const ChangeOrderTypeModal: React.FC<ChangeOrderTypeModalProps> = ({
@@ -62,8 +57,6 @@ const ChangeOrderTypeModal: React.FC<ChangeOrderTypeModalProps> = ({
     }
   }
 
-  if (!isOpen) return null;
-
   const isSame = target === normalizedCurrent;
   const needsAddress = target === "DELIVERY";
   const canSave = !saving && !isSame && (!needsAddress || address.trim().length > 0);
@@ -88,117 +81,39 @@ const ChangeOrderTypeModal: React.FC<ChangeOrderTypeModalProps> = ({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-[150] flex items-center justify-center p-4 sm:p-6"
-      style={{ fontFamily: "'Outfit', system-ui, sans-serif" }}
+    <BaseModal
+      open={isOpen}
+      busy={saving}
+      onClose={onClose}
+      size="sm"
+      title="Cambiar tipo de orden"
+      footer={
+        <TouchButton size="lg" tone="primary" disabled={!canSave} onClick={handleSave} className="flex-1">
+          {saving ? "Guardando…" : isSame ? "Elige otro tipo" : needsAddress && !address.trim() ? "Escribe la dirección" : "Guardar"}
+        </TouchButton>
+      }
     >
-      {/* OVERLAY */}
-      <div
-        className="absolute inset-0 bg-black/70 backdrop-blur-md animate-in fade-in duration-200"
-        onClick={saving ? undefined : onClose}
-      />
-
-      {/* MODAL */}
-      <div className="relative w-full max-w-[480px] flex flex-col bg-[var(--bg)] border border-white/10 rounded-3xl shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
-        <div
-          aria-hidden
-          className="absolute pointer-events-none -top-24 -right-24 w-72 h-72 rounded-full opacity-30 blur-[80px]"
-          style={{ background: "radial-gradient(circle, var(--brand-glow) 0%, transparent 70%)" }}
-        />
-
-        {/* HEADER */}
-        <div className="relative z-10 p-5 border-b border-white/5 bg-white/5 backdrop-blur-md flex items-center gap-4 shrink-0">
-          <div className="w-12 h-12 rounded-2xl flex items-center justify-center bg-[var(--brand-soft)] text-[var(--brand)] border border-[var(--brand)] shrink-0">
-            <ShoppingBag size={22} />
-          </div>
-          <div className="flex-1 min-w-0">
-            <span className="text-[10px] font-semibold tracking-[0.14em] text-white/40 uppercase">
-              Reasignar orden
-            </span>
-            <h3 className="text-[18px] font-black text-white truncate leading-none mt-0.5">
-              Cambiar tipo
-            </h3>
-          </div>
-          <button
-            onClick={onClose}
-            disabled={saving}
-            aria-label="Cerrar"
-            className="w-12 h-12 min-h-[48px] rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center text-white/70 active:scale-95 transition-transform disabled:opacity-40"
-          >
-            <X size={18} />
-          </button>
-        </div>
-
-        {/* OPCIONES */}
-        <div className="relative z-10 p-5 flex flex-col gap-4">
-          <div className="grid grid-cols-3 gap-3">
-            {TYPES.map(({ id, label, sub, Icon }) => {
-              const active = target === id;
-              const isCurrent = id === normalizedCurrent;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setTarget(id)}
-                  className={`relative min-h-[112px] rounded-2xl flex flex-col items-center justify-center gap-1.5 px-2 py-3 transition-all active:scale-95 ${
-                    active
-                      ? "bg-[var(--brand-soft)] border-2 border-[var(--brand)] text-[var(--brand)]"
-                      : "bg-white/[0.03] border-2 border-white/10 text-white/60"
-                  }`}
-                >
-                  {isCurrent && (
-                    <span className="absolute top-2 right-2 text-[8px] font-semibold tracking-[0.15em] uppercase px-1.5 py-0.5 rounded-md bg-white/10 text-white/50">
-                      Actual
-                    </span>
-                  )}
-                  <Icon size={26} strokeWidth={2} />
-                  <span className="text-[12px] font-semibold uppercase tracking-wider text-center leading-tight">
-                    {label}
-                  </span>
-                  <span className="text-[9px] font-bold uppercase tracking-wide text-white/40">
-                    {sub}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          {needsAddress && (
-            <div className="flex flex-col gap-1.5">
-              <span className="text-[10px] font-semibold tracking-[0.14em] text-white/40 uppercase">
-                Dirección de entrega
-              </span>
-              <div className="relative">
-                <MapPin
-                  size={16}
-                  className="absolute left-3 top-1/2 -translate-y-1/2 text-white/40 pointer-events-none"
-                />
-                <input
-                  autoFocus
-                  value={address}
-                  onChange={(e) => setAddress(e.target.value)}
-                  placeholder="Calle, número, colonia..."
-                  className="w-full h-12 pl-10 pr-4 rounded-2xl bg-white/5 border border-white/10 text-[14px] font-bold text-white placeholder:text-white/30 outline-none focus:border-[var(--brand)]"
-                />
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* ACCIONES */}
-        <div className="relative z-10 p-4 border-t border-white/5 bg-[var(--bg)] flex flex-col gap-3 shrink-0">
-          <button
-            type="button"
-            onClick={handleSave}
-            disabled={!canSave}
-            className="w-full min-h-[64px] h-16 rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] font-black uppercase tracking-[0.1em] text-[13px] flex items-center justify-center gap-2 active:scale-95 transition-transform shadow-[0_10px_30px_var(--brand-glow)] disabled:opacity-40 disabled:grayscale disabled:shadow-none"
-          >
-            <Check size={18} strokeWidth={2.5} />
-            {saving ? "Guardando..." : isSame ? "Selecciona otro tipo" : "Guardar"}
-          </button>
-        </div>
+      <div role="group" aria-label="Tipo de orden" className="grid grid-cols-3 gap-2">
+        {TYPES.map(({ id, label, Icon }) => (
+          <TouchButton key={id} size="xl" selected={target === id} onClick={() => setTarget(id)} className="flex flex-col items-center justify-center gap-1">
+            <Icon size={20} aria-hidden />
+            {label}
+          </TouchButton>
+        ))}
       </div>
-    </div>
+      {needsAddress && (
+        <label className="mt-4 block text-[14px] text-tx-sec">
+          Dirección de entrega
+          <input
+            autoFocus
+            value={address}
+            onChange={(e) => setAddress(e.target.value)}
+            placeholder="Calle, número, colonia"
+            className="mt-1 h-[52px] w-full rounded-md border border-bd-strong bg-surf-2 px-3 text-[16px] text-tx-pri outline-none placeholder:text-tx-sec focus:border-[var(--brand)]"
+          />
+        </label>
+      )}
+    </BaseModal>
   );
 };
 

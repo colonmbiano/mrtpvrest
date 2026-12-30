@@ -1,23 +1,26 @@
 {
-  "publishedDate": "2026-11-18",
+  "publishedDate": "2026-12-09",
   "timezone": "America/Mexico_City",
-  "sourceCommit": "1fb11d7a347fa3c2a29a7a6dd225da4e177c34a5",
-  "buildCommit": "fcd02de626edadce7af0433e917f8e0399c91252",
+  "sourceCommit": "6e6f8947ffe5af91522e4896b2e151434c5986a8",
+  "buildCommit": "6e6f8947ffe5af91522e4896b2e151434c5986a8",
   "buildRuns": [
     44438396863,
-    44438400579
+    44438400579,
+    48481349371
   ],
   "apps": [
     {
       "app": "tpv",
       "file": "mrtpvrest-tpv.apk",
       "package": "com.mrtpvrest.tpv",
-      "version": "0.2.515",
-      "versionCode": 515,
-      "previousVersionCode": 1,
-      "size": 9457891,
-      "sha256": "45cdf7b910ed8b79f6d3b64027eeb6ac7a6b6511e55e711fe26b7c0e76cf85e0",
-      "signerSha256": "87e8f4c44f88e5c76d4c8e38cf9c77764f8d6c99a669cb890045d33f58135ed7"
+      "version": "0.2.524",
+      "versionCode": 524,
+      "previousVersionCode": 515,
+      "size": 9475271,
+      "sha256": "c9db2a93b31f434b549363a4b0e8a7aa679351cc6430f0a1f1c9c250fcbb78f3",
+      "signerSha256": "87e8f4c44f88e5c76d4c8e38cf9c77764f8d6c99a669cb890045d33f58135ed7",
+      "buildCommit": "6e6f8947ffe5af91522e4896b2e151434c5986a8",
+      "buildRun": 48481349371
     },
     {
       "app": "kds",
@@ -28,7 +31,8 @@
       "previousVersionCode": 1,
       "size": 3481895,
       "sha256": "0d76d307a4236e7c7c5035ce8915f6a63ad24b28bcc40778e9102fe0ac527cf3",
-      "signerSha256": "87e8f4c44f88e5c76d4c8e38cf9c77764f8d6c99a669cb890045d33f58135ed7"
+      "signerSha256": "87e8f4c44f88e5c76d4c8e38cf9c77764f8d6c99a669cb890045d33f58135ed7",
+      "buildCommit": "fcd02de626edadce7af0433e917f8e0399c91252"
     },
     {
       "app": "kiosk",
@@ -39,7 +43,8 @@
       "previousVersionCode": 2,
       "size": 3468252,
       "sha256": "203c77823611deca2d0a8c9874a65bc0f58012acd75e18bc9aa555a35d5ed88a",
-      "signerSha256": "87e8f4c44f88e5c76d4c8e38cf9c77764f8d6c99a669cb890045d33f58135ed7"
+      "signerSha256": "87e8f4c44f88e5c76d4c8e38cf9c77764f8d6c99a669cb890045d33f58135ed7",
+      "buildCommit": "fcd02de626edadce7af0433e917f8e0399c91252"
     },
     {
       "app": "delivery",
@@ -50,7 +55,8 @@
       "previousVersionCode": 1,
       "size": 6443242,
       "sha256": "06c756952d68a04551394825fe91badf885fc012ca23fc819aa29732144a1246",
-      "signerSha256": "87e8f4c44f88e5c76d4c8e38cf9c77764f8d6c99a669cb890045d33f58135ed7"
+      "signerSha256": "87e8f4c44f88e5c76d4c8e38cf9c77764f8d6c99a669cb890045d33f58135ed7",
+      "buildCommit": "fcd02de626edadce7af0433e917f8e0399c91252"
     },
     {
       "app": "meseros-lite",
@@ -61,7 +67,8 @@
       "previousVersionCode": 1,
       "size": 5926546,
       "sha256": "5a34170d91c1f219b89ae854efd4663ab9c5f26f6808aabd98fbdb2b39a1be02",
-      "signerSha256": "87e8f4c44f88e5c76d4c8e38cf9c77764f8d6c99a669cb890045d33f58135ed7"
+      "signerSha256": "87e8f4c44f88e5c76d4c8e38cf9c77764f8d6c99a669cb890045d33f58135ed7",
+      "buildCommit": "fcd02de626edadce7af0433e917f8e0399c91252"
     }
   ]
 }

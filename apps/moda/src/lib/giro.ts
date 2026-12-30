@@ -166,17 +166,24 @@ export function attrLabel(g: Giro, key: SkuAttrKey): string | null {
  * movimientos, las líneas de venta y los escalones de mayoreo, y convertir en dos
  * capas invitaría a una doble conversión silenciosa.
  */
-export const UNITS = ["PZA", "MTS", "KG", "LTS", "CAJA", "BULTO", "CUBETA", "PAQUETE"] as const;
+export const UNITS = ["PZA", "MTS", "KG", "LTS", "M3", "CAJA", "BULTO", "CUBETA", "PAQUETE"] as const;
 export type Unit = (typeof UNITS)[number];
+
+/** Etiqueta amigable de unidad para mostrar en POS, tickets y catálogo. */
+export function unitLabel(u?: string | null): string {
+  if (!u) return "pza";
+  if (u === "M3") return "m³";
+  return u;
+}
 
 /**
  * Unidades que se venden fraccionadas (habilitan cantidad decimal en el POS).
  *
  * BULTO/CUBETA/PAQUETE NO van aquí a propósito aunque contengan peso o volumen:
  * un bulto de cemento se vende entero, no 2.5 bultos. Lo que se fracciona es el
- * CONTENIDO, y eso se modela con un SKU en KG/LTS, no partiendo el empaque.
+ * CONTENIDO (KG/LTS/MTS) o los agregados a granel por metro cúbico (M3: arena, grava).
  */
-const BULK_UNITS: ReadonlySet<string> = new Set(["MTS", "KG", "LTS"]);
+const BULK_UNITS: ReadonlySet<string> = new Set(["MTS", "KG", "LTS", "M3"]);
 
 export function isBulkUnit(u?: string | null): boolean {
   return Boolean(u && BULK_UNITS.has(u));

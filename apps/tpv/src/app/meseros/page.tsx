@@ -1,4 +1,5 @@
 "use client";
+import { bill } from "@/lib/format";
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { LayoutGrid, Sparkles, Clock, Banknote, Brush, RefreshCw, AlertTriangle, Utensils } from "lucide-react";
 import Link from "next/link";
@@ -212,27 +213,14 @@ export default function WaiterFloorPlanPage() {
   return (
     <div
       className="h-full flex flex-col bg-[var(--bg)] text-white"
-      style={{ fontFamily: "'Outfit', system-ui, sans-serif" }}
     >
       {/* HEADER */}
-      <div className="p-5 sm:p-7 border-b border-white/5 bg-[var(--bg)] flex flex-col gap-6 shrink-0 relative overflow-hidden">
-        <div
-          aria-hidden
-          className="absolute -top-32 -left-32 w-72 h-72 rounded-full blur-[80px] pointer-events-none opacity-50"
-          style={{
-            background:
-              "radial-gradient(circle, var(--brand-glow) 0%, transparent 70%)",
-          }}
-        />
-
+      <div className="p-4 sm:p-5 border-b border-bd bg-[var(--bg)] flex flex-col gap-4 shrink-0 relative overflow-hidden">
         <div className="relative z-10 flex justify-between items-start gap-4">
           <div className="space-y-1.5 min-w-0">
-            <span className="text-[10px] font-semibold tracking-[0.14em] text-[var(--brand)] uppercase">
-              Gestión de salón
-            </span>
             <h1 className="text-[clamp(1.75rem,5vw,2.5rem)] font-black tracking-tight text-white truncate leading-none">
               {activeZone === "all"
-                ? "Planta completa"
+                ? "Todas las mesas"
                 : activeZone === NO_ZONE
                   ? "Sin zona"
                   : zones.find((z) => z.id === activeZone)?.name || "Salón"}
@@ -264,10 +252,10 @@ export default function WaiterFloorPlanPage() {
                     className={`w-2 h-2 rounded-full ${tone.dot} ${tone.pulse ? "animate-pulse" : ""
                       }`}
                   />
-                  <span className={`text-[10px] font-semibold uppercase tracking-[0.14em] ${tone.fg}`}>
+                  <span className={`text-[12px] font-semibold ${tone.fg}`}>
                     {PHASE_COPY[p]}
                   </span>
-                  <span className="text-[10px] font-semibold tabular-nums text-white/40">
+                  <span className="text-[12px] font-semibold tabular-nums text-tx-sec">
                     · {count}
                   </span>
                 </div>
@@ -281,12 +269,12 @@ export default function WaiterFloorPlanPage() {
           <div className="relative z-10 flex items-center gap-2 overflow-x-auto scrollbar-hide -mx-1 px-1">
             <button
               onClick={() => setActiveZone("all")}
-              className={`shrink-0 h-12 min-h-[48px] px-5 rounded-2xl border text-[11px] font-semibold uppercase tracking-[0.15em] active:scale-95 transition-all ${activeZone === "all"
-                  ? "bg-[var(--brand)] border-[var(--brand)] text-[var(--brand-fg)] shadow-[0_5px_20px_var(--brand-glow)]"
-                  : "bg-white/5 border-white/10 text-white/60"
+              className={`shrink-0 h-12 min-h-[48px] px-5 rounded-2xl border text-[12px] font-semibold active:scale-95 transition-all ${activeZone === "all"
+                  ? "bg-tx-pri border-tx-pri text-[var(--bg)]"
+                  : "bg-white/5 border-white/10 text-tx-sec"
                 }`}
             >
-              General · {tables.length}
+              Todas · {tables.length}
             </button>
             {zones.map((z) => {
               const count = tables.filter((t) => t.zoneId === z.id).length;
@@ -295,23 +283,23 @@ export default function WaiterFloorPlanPage() {
                 <button
                   key={z.id}
                   onClick={() => setActiveZone(z.id)}
-                  className={`shrink-0 h-12 min-h-[48px] px-5 rounded-2xl border text-[11px] font-semibold uppercase tracking-[0.15em] active:scale-95 transition-all flex items-center gap-2 ${isActive
-                      ? "bg-[var(--brand)] border-[var(--brand)] text-[var(--brand-fg)] shadow-[0_5px_20px_var(--brand-glow)]"
-                      : "bg-white/5 border-white/10 text-white/60"
+                  className={`shrink-0 h-12 min-h-[48px] px-5 rounded-2xl border text-[12px] font-semibold active:scale-95 transition-all flex items-center gap-2 ${isActive
+                      ? "bg-tx-pri border-tx-pri text-[var(--bg)]"
+                      : "bg-white/5 border-white/10 text-tx-sec"
                     }`}
                 >
                   {z.icon && <span className="text-sm">{z.icon}</span>}
                   <span>{z.name}</span>
-                  <span className="opacity-50">/ {count}</span>
+                  <span>· {count}</span>
                 </button>
               );
             })}
             {hasOrphans && (
               <button
                 onClick={() => setActiveZone(NO_ZONE)}
-                className={`shrink-0 h-12 min-h-[48px] px-5 rounded-2xl border text-[11px] font-semibold uppercase tracking-[0.15em] active:scale-95 transition-all ${activeZone === NO_ZONE
-                    ? "bg-white/15 border-white/30 text-white"
-                    : "bg-white/5 border-white/10 text-white/60"
+                className={`shrink-0 h-12 min-h-[48px] px-5 rounded-2xl border text-[12px] font-semibold active:scale-95 transition-all ${activeZone === NO_ZONE
+                    ? "bg-tx-pri border-tx-pri text-[var(--bg)]"
+                    : "bg-white/5 border-white/10 text-tx-sec"
                   }`}
               >
                 Sin zona · {tables.filter((t) => !t.zoneId).length}
@@ -325,14 +313,14 @@ export default function WaiterFloorPlanPage() {
       <div className="flex-1 overflow-y-auto p-4 sm:p-6 scrollbar-hide bg-[var(--bg)]">
         {errorMsg && !isLoading && tables.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center gap-5 py-20 text-center">
-            <div className="w-20 h-20 rounded-3xl bg-red-500/10 border-2 border-red-500/40 flex items-center justify-center">
-              <AlertTriangle size={36} className="text-red-400" />
+            <div className="w-20 h-20 rounded-3xl bg-danger-soft border-2 border-danger flex items-center justify-center">
+              <AlertTriangle size={36} className="text-danger" />
             </div>
             <div className="space-y-1.5 max-w-xs">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.3em] text-red-400">
+              <p className="text-[12px] font-semibold text-danger">
                 Sin conexión
               </p>
-              <p className="text-[13px] font-bold text-white/60">
+              <p className="text-[13px] font-bold text-tx-sec">
                 {errorMsg}
               </p>
             </div>
@@ -340,7 +328,7 @@ export default function WaiterFloorPlanPage() {
               type="button"
               onClick={() => loadTables(false)}
               disabled={isRefreshing}
-              className="h-12 min-h-[48px] px-6 rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] text-[11px] font-semibold uppercase tracking-[0.15em] flex items-center gap-2 active:scale-95 transition-transform disabled:opacity-50"
+              className="h-12 min-h-[48px] px-6 rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] text-[12px] font-semibold flex items-center gap-2 active:scale-95 transition-transform disabled:opacity-50"
             >
               <RefreshCw size={16} strokeWidth={2.5} className={isRefreshing ? "animate-spin" : ""} />
               Reintentar
@@ -356,9 +344,9 @@ export default function WaiterFloorPlanPage() {
             ))}
           </div>
         ) : filteredTables.length === 0 ? (
-          <div className="h-full flex flex-col items-center justify-center opacity-30 gap-4 py-20 text-center">
-            <LayoutGrid size={80} className="text-white/30" />
-            <p className="text-[11px] font-semibold uppercase tracking-[0.3em] text-white/40">
+          <div className="h-full flex flex-col items-center justify-center gap-4 py-20 text-center">
+            <LayoutGrid size={80} className="text-tx-sec" />
+            <p className="text-[12px] font-semibold text-tx-sec">
               Zona sin mesas configuradas
             </p>
           </div>
@@ -379,15 +367,6 @@ export default function WaiterFloorPlanPage() {
                   prefetch={false}
                   className={`group relative aspect-square min-h-[160px] rounded-[2rem] sm:rounded-[2.5rem] p-4 sm:p-5 flex flex-col items-stretch justify-between border-2 ${tone.ring} ${tone.bg} backdrop-blur-md overflow-hidden active:scale-[0.97] transition-transform`}
                 >
-                  {/* Glow accent */}
-                  <div
-                    aria-hidden
-                    className="absolute -top-16 -right-16 w-48 h-48 rounded-full blur-[60px] pointer-events-none opacity-50"
-                    style={{
-                      background: `radial-gradient(circle, ${tone.accent} 0%, transparent 70%)`,
-                    }}
-                  />
-
                   {/* TOP — name + dot */}
                   <div className="relative z-10 flex justify-between items-start w-full gap-2">
                     <span
@@ -407,9 +386,9 @@ export default function WaiterFloorPlanPage() {
                       <div
                         className={`tabular-nums text-[clamp(1.5rem,4vw,2.25rem)] font-black tracking-tight ${tone.fg}`}
                       >
-                        ${Number(order.total).toFixed(0)}
+                        {bill(Number(order.total))}
                       </div>
-                      <div className="mt-1 flex items-center gap-1.5 text-[10px] font-bold text-white/50 tabular-nums uppercase tracking-wider">
+                      <div className="mt-1 flex items-center gap-1.5 text-[12px] font-bold text-tx-sec tabular-nums">
                         {itemsCount > 0 && (
                           <span className="inline-flex items-center gap-1">
                             <Utensils size={10} strokeWidth={2.5} />
@@ -417,7 +396,7 @@ export default function WaiterFloorPlanPage() {
                           </span>
                         )}
                         {itemsCount > 0 && elapsed != null && (
-                          <span className="text-white/25">·</span>
+                          <span className="text-tx-sec">·</span>
                         )}
                         {elapsed != null && <span>{elapsed} min</span>}
                       </div>
@@ -432,14 +411,14 @@ export default function WaiterFloorPlanPage() {
                       className={`shrink-0 ${tone.fg}`}
                     />
                     <span
-                      className={`text-[10px] font-semibold uppercase tracking-[0.14em] truncate ${tone.fg}`}
+                      className={`text-[12px] font-semibold truncate ${tone.fg}`}
                     >
                       {PHASE_COPY[phase]}
                     </span>
                     {table.zone && (
                       <>
-                        <span className="text-white/20 shrink-0">·</span>
-                        <span className="text-[10px] font-bold text-white/50 truncate">
+                        <span className="text-tx-sec shrink-0">·</span>
+                        <span className="text-[12px] font-bold text-tx-sec truncate">
                           {table.zone.name}
                         </span>
                       </>

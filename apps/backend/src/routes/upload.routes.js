@@ -3,9 +3,11 @@ const { upload, uploadImage } = require('../services/cloudinary.service');
 const { authenticate, requireAdmin, requireTenantAccess } = require('../middleware/auth.middleware');
 const router = express.Router();
 
-// Middleware para permitir ADMIN o SUPER_ADMIN
+// Roles que administran catálogo. OWNER y MANAGER también: en MRTPV Retail el
+// encargado da de alta productos con foto desde la caja.
+const UPLOAD_ROLES = ['ADMIN', 'OWNER', 'MANAGER', 'SUPER_ADMIN'];
 const requireStaffOrSuper = (req, res, next) => {
-  if (req.user && (req.user.role === 'ADMIN' || req.user.role === 'SUPER_ADMIN')) {
+  if (req.user && UPLOAD_ROLES.includes(req.user.role)) {
     next();
   } else {
     res.status(403).json({ error: 'Acceso denegado' });

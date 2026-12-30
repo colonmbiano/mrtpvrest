@@ -18,6 +18,7 @@ function matches(row, where) {
     if (condition === null || typeof condition !== 'object') return value === condition;
     if ('is' in condition) return value != null && matches(value, condition.is);
     if ('in' in condition && !condition.in.includes(value)) return false;
+    if ('notIn' in condition && condition.notIn.includes(value)) return false;
     if ('gte' in condition && !(value >= condition.gte)) return false;
     if ('lte' in condition && !(value <= condition.lte)) return false;
     if ('contains' in condition) {
@@ -240,7 +241,7 @@ test('Prisma adapter sends explicit eligibility, scopes, narrow selects and DB p
   assert.equal(store.skip, 1); assert.equal(store.take, 1);
   calls.length = 0;
   await catalog.listProducts({ q: 'Taco', page: '2', pageSize: '1' });
-  const product = calls.find(call => call.model === 'menuItem' && call.method === 'findMany').args;
+  const product = calls.find(call => call.model === 'menuItem' && call.method === 'findMany' && call.args.take === 1).args;
   assert.deepEqual(product.where.restaurantId, { in: ['a', 'b'] });
   assert.equal(product.where.isAvailable, true); assert.equal(product.where.availableOnline, true);
   assert.deepEqual(product.where.OR, [
@@ -261,6 +262,7 @@ test('Prisma adapter sends explicit eligibility, scopes, narrow selects and DB p
     promoPrice: true,
     promoStartTime: true,
     promoEndTime: true,
+    activeDays: true,
     restaurantId: true,
     category: { select: { name: true } },
     _count: { select: { reactions: true } },
@@ -274,7 +276,7 @@ test('Prisma adapter sends explicit eligibility, scopes, narrow selects and DB p
     take: 100,
   });
   assert.deepEqual(calls.find(call => call.model === 'menuItem' && call.method === 'count').args.where, product.where);
-  assert.equal(calls.length, 4);
+  assert.equal(calls.length, 5);
 });
 
 test('LIKE wildcards and backslashes are escaped, never interpreted as search operators', async () => {
@@ -387,4 +389,26 @@ test('activePromoPrice: only real discounts inside their time window', () => {
   assert.equal(activePromoPrice({ ...item, promoPrice: null }, cfg, noon), null);
   assert.equal(activePromoPrice({ ...item, promoStartTime: '18:00', promoEndTime: '22:00' }, cfg, noon), null);
   assert.equal(activePromoPrice({ ...item, promoStartTime: '11:00', promoEndTime: '14:00' }, cfg, noon), 80);
+});
+
+
+test('weekly promotions are hidden before pagination and hidden outside their local time window', async () => {
+  const { prisma, items, configs } = fixtures();
+  configs[0].timezone = 'America/Mexico_City';
+  configs[0].promoStartTime = '15:00';
+  configs[0].promoEndTime = '21:00';
+  Object.assign(items[0], { name: 'KFC lunes', isPromo: true, promoPrice: 8, activeDays: ['MONDAY'] });
+  Object.assign(items[1], { name: 'Res martes', isPromo: true, promoPrice: 8, activeDays: ['TUESDAY'] });
+  let at = new Date('2026-12-29T23:00:00Z'); // martes 17:00 MX
+  const catalog = createCatalog({ storeSlugs: 'alpha,beta', getAdapter: () => createPrismaCatalogAdapter(prisma, { now: () => at }) });
+  const tue = await catalog.listProducts({ pageSize: '1' });
+  assert.equal(tue.total, 2);
+  assert.equal(tue.items[0].id, 'a2');
+  assert.equal(tue.items[0].promoPrice, 8);
+  assert.equal((await catalog.listProducts({ q: 'KFC' })).total, 0);
+  at = new Date('2026-12-30T04:00:00Z'); // martes 22:00 MX
+  assert.equal((await catalog.listProducts({})).total, 1);
+  at = new Date('2026-12-28T23:00:00Z'); // lunes 17:00 MX
+  assert.equal((await catalog.listProducts({ q: 'KFC' })).total, 1);
+  assert.equal((await catalog.listProducts({ q: 'Res' })).total, 0);
 });

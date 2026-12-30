@@ -88,45 +88,31 @@ export default function WaiterLayout({ children }: { children: React.ReactNode }
   return (
     <div
       className="relative flex flex-col h-[100dvh] w-full bg-[var(--bg)] text-white overflow-hidden"
-      style={{ fontFamily: "'Outfit', system-ui, sans-serif" }}
     >
-      {/* Ambient diseño operativo glow */}
-      <div
-        aria-hidden
-        className="pointer-events-none absolute -top-40 -left-40 w-[500px] h-[500px] rounded-full blur-[100px] opacity-40"
-        style={{ background: 'radial-gradient(circle, var(--brand-glow) 0%, transparent 70%)' }}
-      />
-
       {/* HEADER */}
       <header className="relative z-10 h-16 px-5 bg-white/5 backdrop-blur-md border-b border-white/10 flex items-center justify-between shrink-0">
-        <div className="flex flex-col">
-          <span className="text-[10px] font-semibold tracking-[0.14em] text-white/40">VISTA</span>
-          <span className="text-[15px] font-semibold text-white tracking-tight">Salón · Centro</span>
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surf-3 text-[13px] font-semibold text-tx-pri">
+            {currentEmployee?.name?.substring(0, 1).toUpperCase() || "M"}
+          </div>
+          <div className="min-w-0 leading-tight">
+            <p className="truncate text-[15px] font-semibold text-tx-pri">{currentEmployee?.name || "Mesero"}</p>
+            {shiftStartAt && (
+              <p className="truncate text-[12px] text-tx-sec">
+                Turno desde{" "}
+                {new Date(shiftStartAt).toLocaleTimeString("es-MX", { timeZone: "America/Mexico_City", hour: "2-digit", minute: "2-digit" })}
+              </p>
+            )}
+          </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <div className="flex items-center gap-2 bg-white/5 border border-white/10 backdrop-blur-md px-3 py-1.5 rounded-full">
-            <div className="w-6 h-6 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-[10px] flex items-center justify-center font-semibold">
-              {currentEmployee?.name?.substring(0, 2).toUpperCase() || "SR"}
-            </div>
-            <div className="flex flex-col leading-tight">
-              <span className="text-[11px] font-bold text-white">
-                {currentEmployee?.name?.toUpperCase() || "MESERO"}
-              </span>
-              {shiftStartAt && (
-                <span className="text-[9px] font-bold text-[var(--success)]">
-                  Turno desde{" "}
-                  {new Date(shiftStartAt).toLocaleTimeString("es-MX", { timeZone: "America/Mexico_City", hour: "2-digit", minute: "2-digit" })}
-                </span>
-              )}
-            </div>
-          </div>
+        <div className="flex shrink-0 items-center gap-2">
           <button
             type="button"
             onClick={handleLock}
             aria-label="Bloquear terminal"
             title="Bloquear (conserva tu turno)"
-            className="w-10 h-10 min-h-[40px] rounded-full bg-white/5 border border-white/10 backdrop-blur-md flex items-center justify-center text-white/60 active:scale-95 transition-all hover:text-[var(--brand)] hover:border-[var(--brand)]"
+            className="w-11 h-11 min-h-[44px] rounded-full bg-white/5 border border-white/10 backdrop-blur-md flex items-center justify-center text-white/60 active:scale-95 transition-all hover:text-[var(--brand)] hover:border-[var(--brand)]"
           >
             <Lock size={16} strokeWidth={2.5} />
           </button>
@@ -135,7 +121,7 @@ export default function WaiterLayout({ children }: { children: React.ReactNode }
             onClick={() => setConfirmEndShift(true)}
             aria-label="Terminar turno"
             title="Terminar turno"
-            className="w-10 h-10 min-h-[40px] rounded-full bg-white/5 border border-white/10 backdrop-blur-md flex items-center justify-center text-white/60 active:scale-95 transition-all hover:text-red-400 hover:border-red-400/30"
+            className="w-11 h-11 min-h-[44px] rounded-full bg-white/5 border border-white/10 backdrop-blur-md flex items-center justify-center text-white/60 active:scale-95 transition-all hover:text-danger hover:border-danger"
           >
             <LogOut size={16} strokeWidth={2.5} />
           </button>
@@ -154,7 +140,7 @@ export default function WaiterLayout({ children }: { children: React.ReactNode }
           >
             <div className="space-y-1.5">
               <h3 className="text-[16px] font-black">¿Terminar turno?</h3>
-              <p className="text-[13px] font-bold text-white/50">
+              <p className="text-[13px] font-bold text-tx-sec">
                 Tu turno quedará cerrado y la terminal se bloqueará. Si solo
                 vas a descansar, usa Bloquear: el turno sigue corriendo.
               </p>
@@ -163,7 +149,7 @@ export default function WaiterLayout({ children }: { children: React.ReactNode }
               <button
                 type="button"
                 onClick={() => setConfirmEndShift(false)}
-                className="flex-1 h-12 min-h-[48px] rounded-2xl bg-white/5 border border-white/10 text-[11px] font-semibold uppercase tracking-[0.15em] text-white/70 active:scale-95 transition-transform"
+                className="flex-1 h-12 min-h-[48px] rounded-2xl bg-white/5 border border-white/10 text-[12px] font-semibold text-white/70 active:scale-95 transition-transform"
               >
                 Cancelar
               </button>
@@ -171,7 +157,7 @@ export default function WaiterLayout({ children }: { children: React.ReactNode }
                 type="button"
                 onClick={handleEndShift}
                 disabled={endingShift}
-                className="flex-1 h-12 min-h-[48px] rounded-2xl bg-red-500/90 text-white text-[11px] font-black uppercase tracking-[0.15em] active:scale-95 transition-transform disabled:opacity-50"
+                className="flex-1 h-12 min-h-[48px] rounded-2xl bg-red-500/90 text-white text-[12px] font-black active:scale-95 transition-transform disabled:opacity-50"
               >
                 {endingShift ? "Cerrando…" : "Terminar turno"}
               </button>
@@ -199,11 +185,11 @@ export default function WaiterLayout({ children }: { children: React.ReactNode }
               className={`flex-1 flex flex-col items-center justify-center gap-1 rounded-2xl active:scale-95 transition-transform ${
                 isActive
                   ? "text-[var(--brand)] bg-[var(--brand-soft)] border border-[var(--brand)]"
-                  : "text-white/45"
+                  : "text-tx-sec"
               }`}
             >
               <Icon size={20} />
-              <span className="text-[9px] font-semibold uppercase tracking-widest">{tab.label}</span>
+              <span className="text-[12px] font-semibold">{tab.label}</span>
             </Link>
           );
         })}
@@ -211,7 +197,7 @@ export default function WaiterLayout({ children }: { children: React.ReactNode }
         <button
           type="button"
           onClick={handleTakeout}
-          className="flex-1 flex items-center justify-center gap-2 bg-[var(--brand)] text-[var(--brand-fg)] rounded-2xl mx-1 font-black text-[11px] uppercase tracking-widest shadow-[0_10px_30px_var(--brand-glow)] active:scale-95 transition-transform"
+          className="flex-1 flex items-center justify-center gap-2 bg-[var(--brand)] text-[var(--brand-fg)] rounded-2xl mx-1 font-black text-[12px] active:scale-95 transition-transform"
         >
           <ShoppingBag size={16} strokeWidth={2.5} />
           Llevar

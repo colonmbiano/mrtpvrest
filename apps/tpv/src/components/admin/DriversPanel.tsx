@@ -1,4 +1,6 @@
 "use client";
+import { bill } from "@/lib/format";
+import { confirmDialog } from "@/lib/dialogs";
 import { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
@@ -96,8 +98,7 @@ function formatDistance(m: number) {
 
 type Props = {
   isOpen: boolean;
-  onClose: () => void;
-  accent: string;
+  onClose: () => void;
   currentRole?: UserRole;
 };
 
@@ -109,8 +110,7 @@ const FINANCIAL_ROLES = new Set<UserRole>([
 
 export default function DriversPanel({
   isOpen,
-  onClose,
-  accent,
+  onClose,
   currentRole,
 }: Props) {
   const [data, setData] = useState<LiveResponse | null>(null);
@@ -210,7 +210,7 @@ export default function DriversPanel({
   // backend ni el cajón; cada confirmación va quitando su fila de la lista.
   async function confirmAll() {
     if (!pending.length) return;
-    if (!window.confirm(`¿Confirmar el cobro de ${pending.length} pedidos?`)) return;
+    if (!(await confirmDialog({ title: `¿Confirmar el cobro de ${pending.length === 1 ? "1 pedido" : `${pending.length} pedidos`}?`, confirmLabel: "Confirmar" }))) return;
     setConfirmingAll(true);
     try {
       for (const o of [...pending]) {
@@ -271,10 +271,10 @@ export default function DriversPanel({
         >
           <div className="min-w-0">
             <h2 className="text-lg font-black text-white flex items-center gap-2">
-              <Bike size={19} style={{ color: accent }} />
+              <Bike size={19} style={{ color: "var(--warning)" }} />
               Repartidores
             </h2>
-            <p className="text-[11px] font-bold" style={{ color: "var(--text-secondary)" }}>
+            <p className="text-[12px] font-bold" style={{ color: "var(--text-secondary)" }}>
               {drivers.length} activos · {onlineCount} online · {onRouteCount} en ruta
             </p>
           </div>
@@ -297,16 +297,16 @@ export default function DriversPanel({
                 className="px-5 py-3 flex items-center gap-2"
                 style={{ background: "var(--surf2)" }}
               >
-                <Banknote size={16} style={{ color: accent }} />
+                <Banknote size={16} style={{ color: "var(--warning)" }} />
                 <span className="text-sm font-semibold text-white">Pendientes de cobro</span>
                 <span
-                  className="text-[10px] font-semibold px-1.5 py-0.5 rounded-md"
-                  style={{ background: `${accent}22`, color: accent }}
+                  className="text-[12px] font-semibold px-1.5 py-0.5 rounded-md"
+                  style={{ background: "var(--warning-soft)", color: "var(--warning)" }}
                 >
                   {pending.length}
                 </span>
-                <span className="ml-auto text-sm font-semibold" style={{ color: accent }}>
-                  ${pending.reduce((s, o) => s + (o.total || 0), 0).toFixed(0)}
+                <span className="ml-auto text-sm font-semibold" style={{ color: "var(--warning)" }}>
+                  {bill(pending.reduce((s, o) => s + (o.total || 0), 0))}
                 </span>
               </div>
 
@@ -315,8 +315,8 @@ export default function DriversPanel({
                   type="button"
                   onClick={confirmAll}
                   disabled={confirmingAll || confirmingId !== null}
-                  className="w-full min-h-[44px] flex items-center justify-center gap-2 text-[12px] font-semibold uppercase tracking-wider border-b disabled:opacity-50 active:scale-[0.99] transition-transform"
-                  style={{ borderColor: "var(--border)", background: `${accent}14`, color: accent }}
+                  className="w-full min-h-[44px] flex items-center justify-center gap-2 text-[12px] font-semibold border-b disabled:opacity-50 active:scale-[0.99] transition-transform"
+                  style={{ borderColor: "var(--border)", background: "var(--warning-soft)", color: "var(--warning)" }}
                 >
                   {confirmingAll ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />}
                   {confirmingAll ? "Confirmando..." : `Confirmar todo (${pending.length})`}
@@ -342,14 +342,14 @@ export default function DriversPanel({
                         <div className="text-sm font-bold text-white truncate">
                           #{o.orderNumber}{o.customerName ? ` · ${o.customerName}` : ""}
                         </div>
-                        <div className="text-[11px] truncate" style={{ color: "var(--text-secondary)" }}>
+                        <div className="text-[12px] truncate" style={{ color: "var(--text-secondary)" }}>
                           {o.driverName ? `${o.driverName} · ` : ""}{method}
                           {o.deliveryAddress ? ` · ${o.deliveryAddress}` : ""}
                         </div>
                       </div>
                       <div className="text-right shrink-0">
-                        <div className="text-[9px] uppercase font-bold" style={{ color: "var(--text-secondary)" }}>Total</div>
-                        <div className="text-sm font-semibold" style={{ color: accent }}>${(o.total || 0).toFixed(0)}</div>
+                        <div className="text-[12px] font-bold" style={{ color: "var(--text-secondary)" }}>Total</div>
+                        <div className="text-sm font-semibold" style={{ color: "var(--warning)" }}>{bill(o.total || 0)}</div>
                       </div>
                       <button
                         type="button"
@@ -357,7 +357,7 @@ export default function DriversPanel({
                         disabled={confirmingId === o.id || confirmingAll}
                         aria-label="Confirmar cobro"
                         className="shrink-0 min-w-[44px] min-h-[44px] w-11 h-11 rounded-xl flex items-center justify-center disabled:opacity-50 active:scale-95 transition-transform"
-                        style={{ background: `${accent}1f`, color: accent, border: `1px solid ${accent}40` }}
+                        style={{ background: "var(--warning-soft)", color: "var(--warning)", border: "1px solid var(--warning)" }}
                       >
                         {confirmingId === o.id
                           ? <Loader2 size={18} className="animate-spin" />
@@ -372,19 +372,19 @@ export default function DriversPanel({
 
           {loading && (
             <div className="h-full min-h-48 flex flex-col items-center justify-center gap-3 p-6 text-sm" style={{ color: "var(--text-secondary)" }}>
-              <Loader2 size={24} className="animate-spin" style={{ color: accent }} />
+              <Loader2 size={24} className="animate-spin" style={{ color: "var(--warning)" }} />
               Cargando repartidores...
             </div>
           )}
 
           {!loading && error && (
-            <div className="m-4 p-5 rounded-xl text-sm bg-red-500/10 text-red-400 border border-red-500/20 flex flex-col items-center text-center gap-3">
+            <div className="m-4 p-5 rounded-xl text-sm bg-danger-soft text-danger border border-danger flex flex-col items-center text-center gap-3">
               <AlertCircle size={28} />
               <span>{error}</span>
               <button
                 type="button"
                 onClick={() => fetchLive(false)}
-                className="min-h-[44px] px-4 rounded-xl border border-red-400/30 bg-red-400/10 font-semibold uppercase tracking-wider text-[11px] flex items-center gap-2 active:scale-95 transition-transform"
+                className="min-h-[44px] px-4 rounded-xl border border-danger bg-danger-soft font-semibold text-[12px] flex items-center gap-2 active:scale-95 transition-transform"
               >
                 <RefreshCw size={15} />
                 Reintentar
@@ -452,36 +452,36 @@ export default function DriversPanel({
                             className="px-2 py-1 rounded-lg border"
                             style={{ background: "color-mix(in srgb, var(--warning) 12%, transparent)", borderColor: "color-mix(in srgb, var(--warning) 25%, transparent)" }}
                           >
-                            <div className="text-[9px] font-bold uppercase leading-none mb-0.5" style={{ color: "var(--warning)" }}>Fondo</div>
-                            <div className="text-xs font-semibold" style={{ color: "var(--warning)" }}>${(d.cash.float || 0).toFixed(0)}</div>
+                            <div className="text-[12px] font-bold leading-none mb-0.5" style={{ color: "var(--warning)" }}>Fondo</div>
+                            <div className="text-xs font-semibold" style={{ color: "var(--warning)" }}>{bill(d.cash.float || 0)}</div>
                           </div>
-                          <div className="px-2 py-1 rounded-lg bg-green-500/10 border border-green-500/20">
-                            <div className="text-[9px] text-green-400 font-bold uppercase leading-none mb-0.5">Ingresos</div>
-                            <div className="text-xs font-semibold text-green-400">${d.cash.income.toFixed(0)}</div>
+                          <div className="px-2 py-1 rounded-lg bg-success-soft border border-success">
+                            <div className="text-[12px] text-success font-bold leading-none mb-0.5">Ingresos</div>
+                            <div className="text-xs font-semibold text-success">{bill(d.cash.income)}</div>
                           </div>
-                          <div className="px-2 py-1 rounded-lg bg-red-500/10 border border-red-500/20">
-                            <div className="text-[9px] text-red-400 font-bold uppercase leading-none mb-0.5">Gastos</div>
-                            <div className="text-xs font-semibold text-red-400">${d.cash.expense.toFixed(0)}</div>
+                          <div className="px-2 py-1 rounded-lg bg-danger-soft border border-danger">
+                            <div className="text-[12px] text-danger font-bold leading-none mb-0.5">Gastos</div>
+                            <div className="text-xs font-semibold text-danger">{bill(d.cash.expense)}</div>
                           </div>
-                          <div className="px-2 py-1 rounded-lg bg-blue-500/10 border border-blue-500/20">
-                            <div className="text-[9px] text-blue-400 font-bold uppercase leading-none mb-0.5">Entregas</div>
-                            <div className="text-xs font-semibold text-blue-400">{d.cash.deliveries}</div>
+                          <div className="px-2 py-1 rounded-lg bg-info-soft border border-info">
+                            <div className="text-[12px] text-info font-bold leading-none mb-0.5">Entregas</div>
+                            <div className="text-xs font-semibold text-info">{d.cash.deliveries}</div>
                           </div>
                           <div className="px-2 py-1 rounded-lg bg-white/5 border border-white/10 ml-auto">
-                            <div className="text-[9px] text-white/40 font-bold uppercase leading-none mb-0.5">Saldo</div>
-                            <div className="text-xs font-semibold text-white">${d.cash.balance.toFixed(0)}</div>
+                            <div className="text-[12px] text-tx-sec font-bold leading-none mb-0.5">Saldo</div>
+                            <div className="text-xs font-semibold text-white">{bill(d.cash.balance)}</div>
                           </div>
                         </div>
                       )}
 
-                      <div className="text-[11px] mt-2" style={{ color: "var(--text-secondary)" }}>
+                      <div className="text-[12px] mt-2" style={{ color: "var(--text-secondary)" }}>
                         {d.activeRoute ? (
-                          <span style={{ color: accent }}>● En ruta desde {formatRelative(d.activeRoute.startAt)}</span>
+                          <span style={{ color: "var(--warning)" }}>● En ruta desde {formatRelative(d.activeRoute.startAt)}</span>
                         ) : (
                           <span>{d.online ? "Disponible" : "Desconectado"}</span>
                         )}
                       </div>
-                      <div className="text-[11px] mt-0.5 flex gap-2" style={{ color: "var(--text-secondary)" }}>
+                      <div className="text-[12px] mt-0.5 flex gap-2" style={{ color: "var(--text-secondary)" }}>
                         <span>Última señal {last}</span>
                         {dist !== null && (
                           <>
@@ -500,14 +500,14 @@ export default function DriversPanel({
 
         {/* Footer */}
         <div
-          className="p-3 text-[11px] border-t flex items-center justify-between"
+          className="p-3 text-[12px] border-t flex items-center justify-between"
           style={{ background: "var(--bg)", borderColor: "var(--border)", color: "var(--text-secondary)" }}
         >
           <span>Actualiza cada 10s</span>
           <button
             onClick={() => fetchLive(false)}
             className="font-bold"
-            style={{ color: accent }}
+            style={{ color: "var(--warning)" }}
           >
             Refrescar ahora
           </button>
@@ -517,8 +517,7 @@ export default function DriversPanel({
           <DriverMovementsModal
             driver={selectedDriver}
             onClose={() => setSelectedDriver(null)}
-            onRefresh={() => fetchLive(true)}
-            accent={accent}
+            onRefresh={() => fetchLive(true)}
             canCut={canViewFinancial}
           />
         )}

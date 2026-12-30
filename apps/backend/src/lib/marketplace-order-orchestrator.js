@@ -32,10 +32,11 @@ function plain(value, keys) {
   return value !== null && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).every(key => keys.includes(key));
 }
 function normalize(body) {
-  check(plain(body, ['quoteId', 'deliveryAddressId', 'paymentMethod', 'customer', 'notes']), 'INVALID_ORDER_REQUEST', 'Solicitud invalida');
+  check(plain(body, ['quoteId', 'deliveryAddressId', 'paymentMethod', 'customer', 'notes', 'checkoutMode']), 'INVALID_ORDER_REQUEST', 'Solicitud invalida');
   check(text(body.quoteId), 'INVALID_QUOTE_ID', 'quoteId requerido');
   check(body.deliveryAddressId === undefined || text(body.deliveryAddressId), 'INVALID_ADDRESS', 'Direccion invalida');
   check(['ONLINE', 'CASH'].includes(body.paymentMethod), 'INVALID_PAYMENT_METHOD', 'Metodo de pago invalido');
+  check(body.checkoutMode === undefined || (body.paymentMethod === 'ONLINE' && body.checkoutMode === 'CARD_BRICK'), 'INVALID_CHECKOUT_MODE', 'Modalidad de pago invalida');
   const c = body.customer;
   check(plain(c, ['name', 'phone', 'email']) && text(c.name, 100) && typeof c.phone === 'string'
     && /^\+?[0-9 ()-]{7,25}$/.test(c.phone) && c.phone.replace(/\D/g, '').length >= 7
@@ -43,7 +44,8 @@ function normalize(body) {
   'INVALID_CUSTOMER', 'Datos de comprador invalidos');
   check(body.notes === undefined || typeof body.notes === 'string' && body.notes.length <= 1000, 'INVALID_NOTES', 'Notas invalidas');
   return { quoteId: body.quoteId, deliveryAddressId: body.deliveryAddressId ?? null, paymentMethod: body.paymentMethod,
-    customer: { name: c.name, phone: c.phone, email: c.email ?? null }, notes: body.notes ?? null };
+    customer: { name: c.name, phone: c.phone, email: c.email ?? null }, notes: body.notes ?? null,
+    ...(body.checkoutMode ? { checkoutMode: body.checkoutMode } : {}) };
 }
 
 function assertSnapshot(quote) {
@@ -144,7 +146,7 @@ function createMarketplaceOrderOrchestrator({ quoteStore, prismaClient, merchant
       priceSnapshot: s, itemsSnapshot: meta.itemsSnapshot });
     return { orderId: order.id, quoteId: meta.quoteId, merchantId: meta.merchantId, fulfillment: meta.fulfillment,
       orderNumber: order.orderNumber, status: order.status, paymentMethod: row.paymentMethod, paymentStatus: order.paymentStatus,
-      currency: row.currency, ...c, items: meta.itemsSnapshot.map(line => ({ menuItemId: line.menuItemId, name: line.name,
+      currency: row.currency, ...c, ...(meta.checkoutMode ? { checkoutMode: meta.checkoutMode } : {}), items: meta.itemsSnapshot.map(line => ({ menuItemId: line.menuItemId, name: line.name,
         quantity: line.quantity, unitPrice: decimal(line.unitPriceCents), lineTotal: decimal(line.lineCents),
         ...(line.modifiers?.length ? { modifiers: line.modifiers.map(mod => ({ name: mod.name, priceAdd: decimal(mod.priceAddCents) })) } : {}) })),
       subtotal: decimal(s.subtotalCents), deliveryFee: decimal(s.deliveryFeeCents), discount: '0.00', tip: '0.00',
@@ -256,7 +258,8 @@ function createMarketplaceOrderOrchestrator({ quoteStore, prismaClient, merchant
           const settlement = { ...json(s), tipCents: 0, platformFeeCents: s.commissionCents,
             commissionRate: s.commissionBps / 10000, commissionFixedCents: 0,
             orchestration: { version: 1, accountId, quoteId: quote.id, merchantId: quote.merchantId, requestKeyHash,
-              deliveryAddressId: quote.deliveryAddressId, fulfillment: quote.fulfillment, itemsSnapshot: json(quote.itemsSnapshot), outbox: [event] } };
+              deliveryAddressId: quote.deliveryAddressId, fulfillment: quote.fulfillment,
+              ...(request.checkoutMode ? { checkoutMode: request.checkoutMode } : {}), itemsSnapshot: json(quote.itemsSnapshot), outbox: [event] } };
           const pipeline = { orderId, restaurantId: merchant.restaurantId, storeSlug: merchant.slug, requestHash,
             trackingTokenHash: hash(pins.trackingToken), trackingExpiresAt: new Date(date.getTime() + 14 * 86400000),
             pinKeyId: activePinKeyId, ...pinHashes, paymentMethod: request.paymentMethod, currency: quote.currency,

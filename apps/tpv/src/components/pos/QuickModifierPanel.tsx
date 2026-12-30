@@ -2,9 +2,10 @@ import QuantityOptions from "@/components/pos/QuantityOptions";
 import WeightSalePicker, { type WeightInput } from "./WeightSalePicker";
 import { isSoldByWeight, parseWeightInput, minimumWeight } from "../../../../../packages/config/weight-sale";
 import React, { useState, useMemo } from "react";
-import { Plus, Minus, ChevronLeft, X, Check, Delete } from "lucide-react";
+import { Plus, Minus, ChevronLeft, Check, Delete } from "lucide-react";
 import { type Product, type ModifierGroup, type ModifierSelection, type MenuItemVariant, type Modifier } from "@/store/ticketStore";
 import { computeUnitExtra, buildOptionGroups, getValidationError, flattenSelections } from "@/lib/modifiers";
+import { bill, money } from "@/lib/format";
 import { formatModifierGroupName } from "@/lib/formatDisplayName";
 
 export type ConfiguratorInitial = { variantId?: string | null; selectedModifierIds?: string[]; quantity?: number; weightKg?: number | null; notes?: string; };
@@ -133,24 +134,16 @@ export function QuickModifierPanel({
           type="button"
           onClick={onBack}
           className="flex h-11 w-11 items-center justify-center rounded-lg bg-surf-2 text-tx-pri active:bg-surf-3 focus:outline-none focus:ring-2 focus:ring-iris-500"
-          aria-label="Volver al catalogo"
+          aria-label="Volver al catálogo"
         >
           <ChevronLeft size={23} strokeWidth={3} />
         </button>
         <div className="min-w-0 flex-1">
-          <p className="text-[11px] font-semibold uppercase text-tx-mut">
-            {initial ? "Editar producto" : "Modificadores rapidos"}
+          <p className="text-[13px] text-tx-sec">
+            {initial ? "Editar producto" : "Elige opciones"}
           </p>
           <h2 className="truncate text-[22px] font-black text-tx-pri">{product.name}</h2>
         </div>
-        <button
-          type="button"
-          onClick={onBack}
-          className="flex h-11 w-11 items-center justify-center rounded-lg bg-surf-2 text-tx-pri active:bg-surf-3 focus:outline-none focus:ring-2 focus:ring-iris-500"
-          aria-label="Cerrar modificadores"
-        >
-          <X size={21} strokeWidth={3} />
-        </button>
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
@@ -166,13 +159,13 @@ export function QuickModifierPanel({
                     onClick={() => setSelectedVariantId(variant.id)}
                     className={`min-h-20 rounded-lg border-2 p-3 text-left focus:outline-none focus:ring-2 focus:ring-iris-500 ${
                       active
-                        ? "border-green-700 bg-green-500 text-black"
+                        ? "border-tx-pri bg-tx-pri text-surf-0"
                         : "border-bd bg-surf-2 text-tx-pri active:bg-surf-3"
                     }`}
                   >
                     <span className="block text-[16px] font-black">{variant.name}</span>
                     <span className="mt-1 block text-[18px] font-black tabular-nums">
-                      ${Number(variant.price || 0).toFixed(0)}
+                      {bill(variant.price)}
                     </span>
                   </button>
                 );
@@ -192,7 +185,7 @@ export function QuickModifierPanel({
             <OptionSection
               key={group.id}
               title={formatModifierGroupName(group.name)}
-              helper={`${group.multiSelect ? `${min > 0 ? `Min ${min} / ` : ""}${max > 0 ? `Max ${max}` : "Varios"}` : "Elige 1"}${free > 0 ? ` / ${free} sin costo` : ""}`}
+              helper={`${group.multiSelect ? `${min > 0 ? `Mínimo ${min} / ` : ""}${max > 0 ? `Máximo ${max}` : "Los que quieras"}` : "Elige 1"}${free > 0 ? ` / ${free} sin costo` : ""}`}
             >
               <div className="grid grid-cols-1 gap-2 xl:grid-cols-2">
                 {group.modifiers.map((modifier) => {
@@ -205,22 +198,22 @@ export function QuickModifierPanel({
                       onClick={() => toggle(group, modifier)}
                       className={`flex min-h-16 items-center gap-3 rounded-lg border-2 px-3 text-left focus:outline-none focus:ring-2 focus:ring-iris-500 ${
                         active
-                          ? "border-green-700 bg-green-500 text-black"
+                          ? "border-tx-pri bg-tx-pri text-surf-0"
                           : isFree
                           ? "border-dashed border-bd-strong bg-surf-1 text-tx-pri active:bg-surf-2"
                           : "border-bd bg-surf-2 text-tx-pri active:bg-surf-3"
                       }`}
                     >
-                      <span className={`flex h-6 w-6 shrink-0 items-center justify-center ${group.multiSelect ? "rounded-md" : "rounded-full"} ${active ? "bg-black text-white" : "border-2 border-bd-strong bg-surf-1"}`}>
+                      <span className={`flex h-6 w-6 shrink-0 items-center justify-center ${group.multiSelect ? "rounded-md" : "rounded-full"} ${active ? "bg-surf-0 text-tx-pri" : "border-2 border-bd-strong bg-surf-1"}`}>
                         {active && <Check size={15} strokeWidth={3} />}
                       </span>
                       <span className="min-w-0 flex-1 flex items-center gap-2">
                         <span className="text-[15px] font-black">{modifier.name}</span>
-                        {isFree && <span className="rounded bg-surf-3 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-tx-mut">Nota</span>}
+                        {isFree && <span className="rounded bg-surf-3 px-1.5 py-0.5 text-[12px] text-tx-pri">Nota</span>}
                       </span>
                       {!isFree && (
                         <span className="text-[14px] font-semibold tabular-nums">
-                          +${modifier.priceAdd.toFixed(0)}
+                          +{bill(modifier.priceAdd)}
                         </span>
                       )}
                     </button>
@@ -236,6 +229,7 @@ export function QuickModifierPanel({
             <button
               type="button"
               onClick={() => stepQty(quantity - 1)}
+              aria-label="Menos"
               className="flex h-12 w-12 items-center justify-center rounded-md bg-surf-1 text-tx-pri active:bg-surf-3"
             >
               <Minus size={20} strokeWidth={3} />
@@ -251,6 +245,7 @@ export function QuickModifierPanel({
             <button
               type="button"
               onClick={() => stepQty(quantity + 1)}
+              aria-label="Más"
               className="flex h-12 w-12 items-center justify-center rounded-md bg-surf-1 text-tx-pri active:bg-surf-3"
             >
               <Plus size={20} strokeWidth={3} />
@@ -272,7 +267,7 @@ export function QuickModifierPanel({
               <button
                 type="button"
                 onClick={() => stepQty(1)}
-                className="flex h-14 items-center justify-center rounded-lg border-2 border-bd bg-surf-1 text-[13px] font-semibold uppercase text-tx-mut active:bg-surf-3 focus:outline-none focus:ring-2 focus:ring-iris-500"
+                className="flex h-14 items-center justify-center rounded-lg border-2 border-bd bg-surf-1 text-[15px] font-semibold text-tx-sec active:bg-surf-3 focus:outline-none focus:ring-2 focus:ring-iris-500"
               >
                 C
               </button>
@@ -299,10 +294,10 @@ export function QuickModifierPanel({
           <textarea
             value={notes}
             onChange={(event) => setNotes(event.target.value.slice(0, 200))}
-            placeholder="Sin cebolla, termino medio, alergia..."
+            placeholder="Sin cebolla, término medio, alergia..."
             rows={2}
             maxLength={200}
-            className="w-full resize-none rounded-lg border-2 border-bd bg-surf-2 px-3 py-3 text-[15px] font-bold text-tx-pri outline-none placeholder:text-tx-mut focus:border-iris-500"
+            className="w-full resize-none rounded-lg border-2 border-bd bg-surf-2 px-3 py-3 text-[15px] font-bold text-tx-pri outline-none placeholder:text-tx-sec focus:border-iris-500"
           />
         </OptionSection>
       </div>
@@ -311,15 +306,15 @@ export function QuickModifierPanel({
         {validationError && <p className="mb-2 text-[13px] font-semibold text-danger">{validationError}</p>}
         <div className="flex items-center gap-4">
           <div className="min-w-0 flex-1">
-            <p className="text-[11px] font-semibold uppercase text-tx-mut">Total configurado</p>
-            <p className="text-[15px] font-bold text-tx-sec">${unitPrice.toFixed(2)} {byWeight ? "por kg (con extras)" : "por unidad"}</p>
+            <p className="text-[13px] text-tx-sec">Total configurado</p>
+            <p className="text-[15px] font-bold text-tx-sec">{money(unitPrice)} {byWeight ? "por kg (con extras)" : "por unidad"}</p>
           </div>
-          <span className="text-[28px] font-black tabular-nums text-tx-pri">${totalPrice.toFixed(2)}</span>
+          <span className="text-[28px] font-black tabular-nums text-tx-pri">{money(totalPrice)}</span>
           <button
             type="button"
             onClick={confirm}
             disabled={!!validationError}
-            className="h-16 min-w-[210px] rounded-lg bg-green-500 px-5 text-[15px] font-black uppercase text-black active:bg-green-600 disabled:opacity-40 disabled:grayscale focus:outline-none focus:ring-2 focus:ring-iris-500"
+            className="h-16 min-w-[210px] rounded-lg bg-[var(--brand)] px-5 text-[18px] font-bold text-[var(--brand-fg)] active:bg-[var(--brand-active)] disabled:bg-surf-3 disabled:text-tx-dis focus:outline-none focus:ring-2 focus:ring-iris-500"
           >
             {submitLabel}
           </button>
@@ -342,7 +337,7 @@ export function OptionSection({
     <section className="mb-5">
       <div className="mb-2 flex items-baseline justify-between gap-3">
         <h3 className="text-[17px] font-black text-tx-pri">{title}</h3>
-        <span className="text-[11px] font-semibold uppercase text-tx-mut">{helper}</span>
+        <span className="text-[13px] text-tx-sec">{helper}</span>
       </div>
       {children}
     </section>

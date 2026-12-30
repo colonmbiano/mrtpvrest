@@ -1,4 +1,7 @@
 "use client";
+import { bill } from "@/lib/format";
+import { toast } from "sonner";
+import { confirmDialog } from "@/lib/dialogs";
 import { useCallback, useEffect, useState } from "react";
 import api from "@/lib/api";
 import { apiOrQueue, shiftActionQueued } from "@/lib/offline";
@@ -109,7 +112,7 @@ export default function ShiftModal({ employee, onClose, onShiftClosed, onShiftOp
   }, [fetchShift]);
 
   async function openShift() {
-    if (!openingFloat) { alert("Ingresa el fondo de caja"); return; }
+    if (!openingFloat) { toast.error("Ingresa el fondo de caja"); return; }
     setOpening(true);
     try {
       const floatNum = Number(openingFloat);
@@ -147,12 +150,12 @@ export default function ShiftModal({ employee, onClose, onShiftClosed, onShiftOp
         return;
       }
 
-      alert(res.error || "Error");
+      toast.error(res.error || "No se pudo guardar. Intenta de nuevo.");
     } finally { setOpening(false); }
   }
 
   async function addExpense() {
-    if (!expDesc || !expAmt) { alert("Completa descripción y monto"); return; }
+    if (!expDesc || !expAmt) { toast.error("Completa descripción y monto"); return; }
     setSavingExp(true);
     try {
       const amount = Number(expAmt);
@@ -173,13 +176,13 @@ export default function ShiftModal({ employee, onClose, onShiftClosed, onShiftOp
         setExpDesc(""); setExpAmt(""); setExpCat("OTHER");
         setAddingExp(false);
       } else {
-        alert(res.error || "Error");
+        toast.error(res.error || "No se pudo guardar. Intenta de nuevo.");
       }
     } finally { setSavingExp(false); }
   }
 
   async function deleteExpense(id: string) {
-    if (!confirm("¿Eliminar este gasto?")) return;
+    if (!(await confirmDialog({ title: "¿Eliminar este gasto?", confirmLabel: "Eliminar", danger: true }))) return;
     try {
       await api.delete(`/api/shifts/expenses/${id}`);
       setShift((s: any) => ({ ...s, expenses: s.expenses.filter((e: any) => e.id !== id) }));
@@ -187,7 +190,7 @@ export default function ShiftModal({ employee, onClose, onShiftClosed, onShiftOp
   }
 
   async function addCashIn() {
-    if (!cashDesc || !cashAmt) { alert("Completa descripción y monto"); return; }
+    if (!cashDesc || !cashAmt) { toast.error("Completa descripción y monto"); return; }
     setSavingCash(true);
     try {
       const amount = Number(cashAmt);
@@ -206,13 +209,13 @@ export default function ShiftModal({ employee, onClose, onShiftClosed, onShiftOp
         setCashDesc(""); setCashAmt(""); setCashCat("CHANGE");
         setAddingCash(false);
       } else {
-        alert(res.error || "Error");
+        toast.error(res.error || "No se pudo guardar. Intenta de nuevo.");
       }
     } finally { setSavingCash(false); }
   }
 
   async function deleteCashIn(id: string) {
-    if (!confirm("¿Eliminar este ingreso?")) return;
+    if (!(await confirmDialog({ title: "¿Eliminar este ingreso?", confirmLabel: "Eliminar", danger: true }))) return;
     try {
       await api.delete(`/api/shifts/cash-ins/${id}`);
       setShift((s: any) => ({ ...s, cashIns: s.cashIns.filter((c: any) => c.id !== id) }));
@@ -238,7 +241,7 @@ export default function ShiftModal({ employee, onClose, onShiftClosed, onShiftOp
   }
 
   async function closeShift() {
-    if (!confirm("¿Cerrar el turno? Esta acción no se puede deshacer.")) return;
+    if (!(await confirmDialog({ title: "¿Cerrar el turno?", message: "No se puede deshacer.", confirmLabel: "Cerrar turno", danger: true }))) return;
     setClosing(true);
     try {
       const res = await shiftActionQueued(
@@ -264,7 +267,7 @@ export default function ShiftModal({ employee, onClose, onShiftClosed, onShiftOp
         // resumen para que el cajero vea el corte (y no un cuerpo vacío).
         setTab("summary");
       } else {
-        alert(res.error || "Error");
+        toast.error(res.error || "No se pudo guardar. Intenta de nuevo.");
       }
     } finally { setClosing(false); }
   }
@@ -289,12 +292,12 @@ export default function ShiftModal({ employee, onClose, onShiftClosed, onShiftOp
           </div>
           <div className="text-center mb-6">
             <div className="text-5xl mb-3">💰</div>
-            <p className="text-sm" style={{ color: "var(--muted)" }}>
+            <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
               No hay turno abierto. Ingresa el fondo de caja inicial para comenzar.
             </p>
           </div>
           <div className="mb-4">
-            <label className="text-xs font-bold mb-2 block uppercase tracking-wider" style={{ color: "var(--muted)" }}>
+            <label className="text-xs font-bold mb-2 block" style={{ color: "var(--text-secondary)" }}>
               Fondo de caja inicial
             </label>
             <input
@@ -305,7 +308,7 @@ export default function ShiftModal({ employee, onClose, onShiftClosed, onShiftOp
               style={{ background: "var(--surf2)", border: "1px solid var(--border)", color: "var(--gold)" }}
             />
           </div>
-          <div className="text-xs mb-6 p-3 rounded-xl" style={{ background: "rgba(245,166,35,0.08)", color: "var(--muted)" }}>
+          <div className="text-xs mb-6 p-3 rounded-xl" style={{ background: "rgba(245,166,35,0.08)", color: "var(--text-secondary)" }}>
             👤 Cajero: <strong style={{ color: "var(--gold)" }}>{employee.name}</strong>
           </div>
           <button onClick={openShift} disabled={opening}
@@ -343,12 +346,12 @@ export default function ShiftModal({ employee, onClose, onShiftClosed, onShiftOp
                 : <span className="text-xs px-2 py-1 rounded-full font-bold" style={{ background: "rgba(34,197,94,0.12)", color: "#22c55e" }}>Abierto</span>
               }
             </h2>
-            <p className="text-xs mt-1" style={{ color: "var(--muted)" }}>
+            <p className="text-xs mt-1" style={{ color: "var(--text-secondary)" }}>
               {employee.name} · Inicio: {formatTime(shift.openedAt)}
               {isClosed && shift.closedAt && ` · Cierre: ${formatTime(shift.closedAt)}`}
             </p>
           </div>
-          <button onClick={() => (isClosed && onShiftClosed ? onShiftClosed() : onClose())} className="w-9 h-9 rounded-xl flex items-center justify-center text-lg" style={{ background: "var(--surf2)", color: "var(--muted)" }}>✕</button>
+          <button onClick={() => (isClosed && onShiftClosed ? onShiftClosed() : onClose())} className="w-9 h-9 rounded-xl flex items-center justify-center text-lg" style={{ background: "var(--surf2)", color: "var(--text-secondary)" }}>✕</button>
         </div>
 
         {/* Tabs */}
@@ -361,7 +364,7 @@ export default function ShiftModal({ employee, onClose, onShiftClosed, onShiftOp
             <button key={t.key} onClick={() => setTab(t.key)}
               className="flex-1 py-3 text-xs font-bold transition-all"
               style={{
-                color: tab === t.key ? "var(--gold)" : "var(--muted)",
+                color: tab === t.key ? "var(--gold)" : "var(--text-secondary)",
                 borderBottom: tab === t.key ? "2px solid var(--gold)" : "2px solid transparent",
                 background: tab === t.key ? "rgba(245,166,35,0.05)" : "transparent",
               }}>
@@ -378,20 +381,20 @@ export default function ShiftModal({ employee, onClose, onShiftClosed, onShiftOp
               {/* Fondo */}
               <div className="grid grid-cols-2 gap-3">
                 <div className="rounded-2xl p-4 text-center" style={{ background: "var(--surf2)", border: "1px solid var(--border)" }}>
-                  <div className="text-xs font-bold mb-1 uppercase tracking-wider" style={{ color: "var(--muted)" }}>Fondo inicial</div>
-                  <div className="text-2xl font-black" style={{ color: "var(--gold)" }}>${shift.openingFloat.toFixed(0)}</div>
+                  <div className="text-xs font-bold mb-1" style={{ color: "var(--text-secondary)" }}>Fondo inicial</div>
+                  <div className="text-2xl font-black" style={{ color: "var(--gold)" }}>{bill(shift.openingFloat)}</div>
                 </div>
                 {isClosed && shift.closingFloat != null && (
                   <div className="rounded-2xl p-4 text-center" style={{ background: "var(--surf2)", border: "1px solid var(--border)" }}>
-                    <div className="text-xs font-bold mb-1 uppercase tracking-wider" style={{ color: "var(--muted)" }}>Fondo cierre</div>
-                    <div className="text-2xl font-black" style={{ color: "#3b82f6" }}>${shift.closingFloat.toFixed(0)}</div>
+                    <div className="text-xs font-bold mb-1" style={{ color: "var(--text-secondary)" }}>Fondo cierre</div>
+                    <div className="text-2xl font-black" style={{ color: "#3b82f6" }}>{bill(shift.closingFloat)}</div>
                   </div>
                 )}
               </div>
 
               {/* Ventas por método */}
               <div className="rounded-2xl border p-4" style={{ background: "var(--surf2)", borderColor: "var(--border)" }}>
-                <div className="text-xs font-semibold uppercase tracking-wider mb-3" style={{ color: "var(--muted)" }}>Ventas por método de pago</div>
+                <div className="text-xs font-semibold mb-3" style={{ color: "var(--text-secondary)" }}>Ventas por método de pago</div>
                 {[
                   { label: "💵 Efectivo",       value: isClosed ? shift.totalCash     : null, color: "#22c55e" },
                   { label: "💳 Tarjeta",         value: isClosed ? shift.totalCard     : null, color: "#3b82f6" },
@@ -400,9 +403,9 @@ export default function ShiftModal({ employee, onClose, onShiftClosed, onShiftOp
                 ].map(row => (
                   <div key={row.label} className="flex justify-between items-center py-2 border-b last:border-0"
                     style={{ borderColor: "var(--border)" }}>
-                    <span className="text-sm" style={{ color: "var(--muted)" }}>{row.label}</span>
+                    <span className="text-sm" style={{ color: "var(--text-secondary)" }}>{row.label}</span>
                     <span className="font-syne font-semibold text-sm" style={{ color: row.color }}>
-                      {row.value != null ? `$${row.value.toFixed(0)}` : "—"}
+                      {row.value != null ? bill(row.value) : "—"}
                     </span>
                   </div>
                 ))}
@@ -411,17 +414,17 @@ export default function ShiftModal({ employee, onClose, onShiftClosed, onShiftOp
               {/* Totales */}
               <div className="grid grid-cols-3 gap-3">
                 <div className="rounded-2xl p-3 text-center" style={{ background: "rgba(34,197,94,0.08)", border: "1px solid rgba(34,197,94,0.2)" }}>
-                  <div className="text-xs font-bold mb-1" style={{ color: "var(--muted)" }}>Total ventas</div>
+                  <div className="text-xs font-bold mb-1" style={{ color: "var(--text-secondary)" }}>Total ventas</div>
                   <div className="text-xl font-black" style={{ color: "#22c55e" }}>
-                    {isClosed ? `$${shift.totalSales.toFixed(0)}` : "—"}
+                    {isClosed ? bill(shift.totalSales) : "—"}
                   </div>
                 </div>
                 <div className="rounded-2xl p-3 text-center" style={{ background: "rgba(239,68,68,0.08)", border: "1px solid rgba(239,68,68,0.2)" }}>
-                  <div className="text-xs font-bold mb-1" style={{ color: "var(--muted)" }}>Gastos</div>
-                  <div className="text-xl font-black" style={{ color: "#ef4444" }}>${totalExpenses.toFixed(0)}</div>
+                  <div className="text-xs font-bold mb-1" style={{ color: "var(--text-secondary)" }}>Gastos</div>
+                  <div className="text-xl font-black" style={{ color: "#ef4444" }}>{bill(totalExpenses)}</div>
                 </div>
                 <div className="rounded-2xl p-3 text-center" style={{ background: "rgba(245,166,35,0.08)", border: "1px solid rgba(245,166,35,0.3)" }}>
-                  <div className="text-xs font-bold mb-1" style={{ color: "var(--muted)" }}>Pedidos</div>
+                  <div className="text-xs font-bold mb-1" style={{ color: "var(--text-secondary)" }}>Pedidos</div>
                   <div className="text-xl font-black" style={{ color: "var(--gold)" }}>
                     {isClosed ? shift.ordersCount : "—"}
                   </div>
@@ -435,7 +438,7 @@ export default function ShiftModal({ employee, onClose, onShiftClosed, onShiftOp
               )}
 
               {isClosed && shift.notes && (
-                <div className="rounded-2xl p-3 text-sm" style={{ background: "var(--surf2)", color: "var(--muted)" }}>
+                <div className="rounded-2xl p-3 text-sm" style={{ background: "var(--surf2)", color: "var(--text-secondary)" }}>
                   📝 {shift.notes}
                 </div>
               )}
@@ -467,7 +470,7 @@ export default function ShiftModal({ employee, onClose, onShiftClosed, onShiftOp
 
               {addingCash && (
                 <div className="rounded-2xl border p-4 flex flex-col gap-3" style={{ background: "var(--surf2)", borderColor: "#22c55e" }}>
-                  <div className="text-xs font-semibold uppercase tracking-wider" style={{ color: "#22c55e" }}>Ingreso de efectivo</div>
+                  <div className="text-xs font-semibold" style={{ color: "#22c55e" }}>Ingreso de efectivo</div>
                   <input value={cashDesc} onChange={e => setCashDesc(e.target.value)}
                     placeholder="Descripción * (ej. Cambio para caja)"
                     className="w-full px-3 py-2.5 rounded-xl text-sm outline-none"
@@ -485,7 +488,7 @@ export default function ShiftModal({ employee, onClose, onShiftClosed, onShiftOp
                   </div>
                   <div className="flex gap-2">
                     <button onClick={() => { setAddingCash(false); setCashDesc(""); setCashAmt(""); }}
-                      className="flex-1 py-2 rounded-xl text-xs font-bold border" style={{ borderColor: "var(--border)", color: "var(--muted)" }}>
+                      className="flex-1 py-2 rounded-xl text-xs font-bold border" style={{ borderColor: "var(--border)", color: "var(--text-secondary)" }}>
                       Cancelar
                     </button>
                     <button onClick={addCashIn} disabled={savingCash}
@@ -499,8 +502,8 @@ export default function ShiftModal({ employee, onClose, onShiftClosed, onShiftOp
               {shift?.cashIns?.length > 0 && (
                 <>
                   <div className="rounded-2xl p-3 text-center" style={{ background: "rgba(34,197,94,0.08)", border: "1px solid rgba(34,197,94,0.2)" }}>
-                    <div className="text-xs font-bold mb-0.5" style={{ color: "var(--muted)" }}>Total ingresos de efectivo</div>
-                    <div className="text-2xl font-black" style={{ color: "#22c55e" }}>+${totalCashIn.toFixed(0)}</div>
+                    <div className="text-xs font-bold mb-0.5" style={{ color: "var(--text-secondary)" }}>Total ingresos de efectivo</div>
+                    <div className="text-2xl font-black" style={{ color: "#22c55e" }}>+{bill(totalCashIn)}</div>
                   </div>
                   {shift.cashIns.map((ci: any) => (
                     <div key={ci.id} className="flex items-center gap-3 p-3 rounded-xl border"
@@ -510,11 +513,11 @@ export default function ShiftModal({ employee, onClose, onShiftClosed, onShiftOp
                       </div>
                       <div className="flex-1 min-w-0">
                         <div className="text-sm font-bold truncate">{ci.description}</div>
-                        <div className="text-xs" style={{ color: "var(--muted)" }}>
+                        <div className="text-xs" style={{ color: "var(--text-secondary)" }}>
                           {new Date(ci.createdAt).toLocaleTimeString("es-MX", { timeZone: "America/Mexico_City", hour: "2-digit", minute: "2-digit" })}
                         </div>
                       </div>
-                      <div className="font-syne font-semibold" style={{ color: "#22c55e" }}>+${ci.amount.toFixed(0)}</div>
+                      <div className="font-syne font-semibold" style={{ color: "#22c55e" }}>+{bill(ci.amount)}</div>
                       {!isClosed && (
                         <button onClick={() => deleteCashIn(ci.id)}
                           className="w-7 h-7 rounded-lg flex items-center justify-center text-xs"
@@ -537,7 +540,7 @@ export default function ShiftModal({ employee, onClose, onShiftClosed, onShiftOp
 
               {addingExp && (
                 <div className="rounded-2xl border p-4 flex flex-col gap-3" style={{ background: "var(--surf2)", borderColor: "var(--gold)" }}>
-                  <div className="text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--gold)" }}>Nuevo gasto</div>
+                  <div className="text-xs font-semibold" style={{ color: "var(--gold)" }}>Nuevo gasto</div>
                   <input value={expDesc} onChange={e => setExpDesc(e.target.value)}
                     placeholder="Descripción *"
                     className="w-full px-3 py-2.5 rounded-xl text-sm outline-none"
@@ -555,7 +558,7 @@ export default function ShiftModal({ employee, onClose, onShiftClosed, onShiftOp
                   </div>
                   <div className="flex gap-2">
                     <button onClick={() => { setAddingExp(false); setExpDesc(""); setExpAmt(""); }}
-                      className="flex-1 py-2 rounded-xl text-xs font-bold border" style={{ borderColor: "var(--border)", color: "var(--muted)" }}>
+                      className="flex-1 py-2 rounded-xl text-xs font-bold border" style={{ borderColor: "var(--border)", color: "var(--text-secondary)" }}>
                       Cancelar
                     </button>
                     <button onClick={addExpense} disabled={savingExp}
@@ -569,13 +572,13 @@ export default function ShiftModal({ employee, onClose, onShiftClosed, onShiftOp
               {shift?.expenses?.length === 0 ? (
                 <div className="text-center py-12">
                   <div className="text-4xl mb-2">✅</div>
-                  <div className="text-xs" style={{ color: "var(--muted)" }}>Sin gastos registrados</div>
+                  <div className="text-xs" style={{ color: "var(--text-secondary)" }}>Sin gastos registrados</div>
                 </div>
               ) : (
                 <>
                   <div className="rounded-2xl p-3 text-center" style={{ background: "rgba(239,68,68,0.08)", border: "1px solid rgba(239,68,68,0.2)" }}>
-                    <div className="text-xs font-bold mb-0.5" style={{ color: "var(--muted)" }}>Total gastos</div>
-                    <div className="text-2xl font-black" style={{ color: "#ef4444" }}>${totalExpenses.toFixed(0)}</div>
+                    <div className="text-xs font-bold mb-0.5" style={{ color: "var(--text-secondary)" }}>Total gastos</div>
+                    <div className="text-2xl font-black" style={{ color: "#ef4444" }}>{bill(totalExpenses)}</div>
                   </div>
                   {shift.expenses.map((exp: any) => (
                     <div key={exp.id} className="flex items-center gap-3 p-3 rounded-xl border"
@@ -585,11 +588,11 @@ export default function ShiftModal({ employee, onClose, onShiftClosed, onShiftOp
                       </div>
                       <div className="flex-1 min-w-0">
                         <div className="text-sm font-bold truncate">{exp.description}</div>
-                        <div className="text-xs" style={{ color: "var(--muted)" }}>
+                        <div className="text-xs" style={{ color: "var(--text-secondary)" }}>
                           {new Date(exp.createdAt).toLocaleTimeString("es-MX", { timeZone: "America/Mexico_City", hour: "2-digit", minute: "2-digit" })}
                         </div>
                       </div>
-                      <div className="font-syne font-semibold" style={{ color: "#ef4444" }}>${exp.amount.toFixed(0)}</div>
+                      <div className="font-syne font-semibold" style={{ color: "#ef4444" }}>{bill(exp.amount)}</div>
                       {!isClosed && (
                         <button onClick={() => deleteExpense(exp.id)}
                           className="w-7 h-7 rounded-lg flex items-center justify-center text-xs"
@@ -609,13 +612,13 @@ export default function ShiftModal({ employee, onClose, onShiftClosed, onShiftOp
               <div className="rounded-2xl p-4 text-center" style={{ background: "rgba(239,68,68,0.08)", border: "1px solid rgba(239,68,68,0.3)" }}>
                 <div className="text-4xl mb-2">🔒</div>
                 <div className="font-syne font-black text-lg text-white mb-1">Cerrar turno</div>
-                <div className="text-xs" style={{ color: "var(--muted)" }}>
+                <div className="text-xs" style={{ color: "var(--text-secondary)" }}>
                   Al cerrar se calcularán las ventas totales del período
                 </div>
               </div>
 
               <div>
-                <label className="text-xs font-bold mb-2 block uppercase tracking-wider" style={{ color: "var(--muted)" }}>
+                <label className="text-xs font-bold mb-2 block" style={{ color: "var(--text-secondary)" }}>
                   Efectivo total contado en caja
                 </label>
                 <input type="number" value={closingFloat} onChange={e => setClosingFloat(e.target.value)}
@@ -625,7 +628,7 @@ export default function ShiftModal({ employee, onClose, onShiftClosed, onShiftOp
               </div>
 
               <div>
-                <label className="text-xs font-bold mb-2 block uppercase tracking-wider" style={{ color: "var(--muted)" }}>
+                <label className="text-xs font-bold mb-2 block" style={{ color: "var(--text-secondary)" }}>
                   Notas del turno (opcional)
                 </label>
                 <textarea value={closeNotes} onChange={e => setCloseNotes(e.target.value)}
@@ -637,23 +640,23 @@ export default function ShiftModal({ employee, onClose, onShiftClosed, onShiftOp
 
               {/* Resumen rápido */}
               <div className="rounded-2xl border p-4" style={{ background: "var(--surf2)", borderColor: "var(--border)" }}>
-                <div className="text-xs font-semibold uppercase tracking-wider mb-3" style={{ color: "var(--muted)" }}>Resumen al cierre</div>
+                <div className="text-xs font-semibold mb-3" style={{ color: "var(--text-secondary)" }}>Resumen al cierre</div>
                 <div className="flex justify-between text-sm py-1">
-                  <span style={{ color: "var(--muted)" }}>Fondo inicial</span>
-                  <span className="font-bold">${shift.openingFloat.toFixed(0)}</span>
+                  <span style={{ color: "var(--text-secondary)" }}>Fondo inicial</span>
+                  <span className="font-bold">{bill(shift.openingFloat)}</span>
                 </div>
                 {totalCashIn > 0 && (
                   <div className="flex justify-between text-sm py-1">
-                    <span style={{ color: "var(--muted)" }}>Ingresos de efectivo</span>
-                    <span className="font-bold" style={{ color: "#22c55e" }}>+${totalCashIn.toFixed(0)}</span>
+                    <span style={{ color: "var(--text-secondary)" }}>Ingresos de efectivo</span>
+                    <span className="font-bold" style={{ color: "#22c55e" }}>+{bill(totalCashIn)}</span>
                   </div>
                 )}
                 <div className="flex justify-between text-sm py-1">
-                  <span style={{ color: "var(--muted)" }}>Gastos registrados</span>
-                  <span className="font-bold" style={{ color: "#ef4444" }}>-${totalExpenses.toFixed(0)}</span>
+                  <span style={{ color: "var(--text-secondary)" }}>Gastos registrados</span>
+                  <span className="font-bold" style={{ color: "#ef4444" }}>-{bill(totalExpenses)}</span>
                 </div>
                 <div className="flex justify-between text-sm py-1">
-                  <span style={{ color: "var(--muted)" }}>Número de gastos</span>
+                  <span style={{ color: "var(--text-secondary)" }}>Número de gastos</span>
                   <span className="font-bold">{shift.expenses?.length || 0}</span>
                 </div>
               </div>
@@ -669,19 +672,19 @@ export default function ShiftModal({ employee, onClose, onShiftClosed, onShiftOp
 
               {showPreview && !previewData && (
                 <div className="rounded-2xl border p-4 flex flex-col gap-3" style={{ background: "var(--surf2)", borderColor: "var(--gold)" }}>
-                  <div className="text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--gold)" }}>
+                  <div className="text-xs font-semibold" style={{ color: "var(--gold)" }}>
                     PIN de admin para revelar el total
                   </div>
                   <input type="password" inputMode="numeric" value={previewPin}
                     onChange={e => { setPreviewPin(e.target.value); setPreviewErr(""); }}
                     onKeyDown={e => { if (e.key === "Enter") loadPreview(); }}
                     placeholder="••••" autoFocus
-                    className="w-full px-4 py-3 rounded-xl text-lg font-black outline-none text-center tracking-[0.5em]"
+                    className="w-full px-4 py-3 rounded-xl text-lg font-black outline-none text-center"
                     style={{ background: "var(--surf)", border: "1px solid var(--border)", color: "var(--gold)" }} />
                   {previewErr && <div className="text-xs text-center" style={{ color: "#ef4444" }}>{previewErr}</div>}
                   <div className="flex gap-2">
                     <button onClick={() => { setShowPreview(false); setPreviewPin(""); setPreviewErr(""); }}
-                      className="flex-1 py-2 rounded-xl text-xs font-bold border" style={{ borderColor: "var(--border)", color: "var(--muted)" }}>
+                      className="flex-1 py-2 rounded-xl text-xs font-bold border" style={{ borderColor: "var(--border)", color: "var(--text-secondary)" }}>
                       Cancelar
                     </button>
                     <button onClick={loadPreview} disabled={loadingPreview}
@@ -695,11 +698,11 @@ export default function ShiftModal({ employee, onClose, onShiftClosed, onShiftOp
               {previewData && (
                 <div className="rounded-2xl border p-4 flex flex-col gap-1" style={{ background: "rgba(245,166,35,0.06)", borderColor: "rgba(245,166,35,0.3)" }}>
                   <div className="flex items-center justify-between mb-2">
-                    <span className="text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--gold)" }}>
+                    <span className="text-xs font-semibold" style={{ color: "var(--gold)" }}>
                       Total en vivo · {previewData.revealedBy}
                     </span>
                     <button onClick={() => { setPreviewData(null); setShowPreview(false); }}
-                      className="text-xs" style={{ color: "var(--muted)" }}>Ocultar ✕</button>
+                      className="text-xs" style={{ color: "var(--text-secondary)" }}>Ocultar ✕</button>
                   </div>
                   {[
                     { label: "💵 Efectivo", v: previewData.totalCash, c: "#22c55e" },
@@ -708,28 +711,28 @@ export default function ShiftModal({ employee, onClose, onShiftClosed, onShiftOp
                     { label: "🎁 Cortesía", v: previewData.totalCourtesy, c: "#f59e0b" },
                   ].map(r => (
                     <div key={r.label} className="flex justify-between text-sm py-1">
-                      <span style={{ color: "var(--muted)" }}>{r.label}</span>
-                      <span className="font-syne font-semibold" style={{ color: r.c }}>${(r.v || 0).toFixed(0)}</span>
+                      <span style={{ color: "var(--text-secondary)" }}>{r.label}</span>
+                      <span className="font-syne font-semibold" style={{ color: r.c }}>{bill(r.v || 0)}</span>
                     </div>
                   ))}
                   <div className="h-px my-1" style={{ background: "var(--border)" }} />
                   <div className="flex justify-between text-sm py-1">
-                    <span style={{ color: "var(--muted)" }}>Total ventas</span>
-                    <span className="font-black" style={{ color: "#22c55e" }}>${(previewData.totalSales || 0).toFixed(0)}</span>
+                    <span style={{ color: "var(--text-secondary)" }}>Total ventas</span>
+                    <span className="font-black" style={{ color: "#22c55e" }}>{bill(previewData.totalSales || 0)}</span>
                   </div>
                   <div className="flex justify-between text-sm py-1">
-                    <span style={{ color: "var(--muted)" }}>Efectivo esperado en caja</span>
-                    <span className="font-black" style={{ color: "var(--gold)" }}>${(previewData.expectedCash || 0).toFixed(0)}</span>
+                    <span style={{ color: "var(--text-secondary)" }}>Efectivo esperado en caja</span>
+                    <span className="font-black" style={{ color: "var(--gold)" }}>{bill(previewData.expectedCash || 0)}</span>
                   </div>
                   {previewData.variance != null && (
                     <div className="flex justify-between text-sm py-1">
-                      <span style={{ color: "var(--muted)" }}>Desfase vs contado</span>
+                      <span style={{ color: "var(--text-secondary)" }}>Desfase vs contado</span>
                       <span className="font-black" style={{ color: previewData.variance < 0 ? "#ef4444" : "#22c55e" }}>
-                        {previewData.variance >= 0 ? "+" : ""}${previewData.variance.toFixed(0)}
+                        {previewData.variance >= 0 ? "+" : ""}{bill(previewData.variance)}
                       </span>
                     </div>
                   )}
-                  <div className="text-[10px] mt-1" style={{ color: "var(--muted)" }}>
+                  <div className="text-[12px] mt-1" style={{ color: "var(--text-secondary)" }}>
                     Pedidos: {previewData.ordersCount} · cálculo en vivo, el turno sigue abierto
                   </div>
                 </div>

@@ -3,6 +3,7 @@ import React, { memo, useCallback, useRef } from "react";
 import { Flame, Plus, Star } from "lucide-react";
 import { useTicketStore } from "@/store/ticketStore";
 import { categoryTone } from "@/lib/categoryTheme";
+import { bill } from "@/lib/format";
 
 export interface ProductCardProps {
   id: string;
@@ -16,7 +17,6 @@ export interface ProductCardProps {
   isPopular?: boolean;
   onClick?: () => void;
   onLongPress?: () => void;
-  currency?: string;
 }
 
 const LONG_PRESS_MS = 500;
@@ -41,7 +41,6 @@ function ProductCardBase({
   isPopular = false,
   onClick,
   onLongPress,
-  currency = "$",
 }: ProductCardProps) {
   const quantityInTicket = useQuantityForProduct(id);
 
@@ -88,9 +87,9 @@ function ProductCardBase({
       onPointerCancel={cancel}
       onClick={handleClick}
       aria-disabled={!isAvailable}
-      className="product-card relative flex flex-col text-left rounded-2xl overflow-hidden p-3 min-h-[120px] border border-white/5 active:scale-[0.97] active:brightness-125 transition-transform duration-100 disabled:active:scale-100 select-none"
+      className="product-card relative isolate flex flex-col text-left rounded-2xl overflow-hidden p-3 min-h-[120px] border border-bd active:scale-[0.97] active:brightness-125 transition-transform duration-100 disabled:active:scale-100 select-none"
       style={{
-        background: imageUrl ? "var(--bg)" : tone.tile,
+        background: "var(--surface-1)",
         opacity: isAvailable ? 1 : 0.55,
         touchAction: "manipulation",
         WebkitTapHighlightColor: "transparent",
@@ -117,10 +116,10 @@ function ProductCardBase({
 
       {hasPromo && (
         <span
-          className="relative z-10 self-start px-2 py-0.5 rounded-md text-[9px] font-semibold tracking-widest text-black"
+          className="relative z-10 self-start px-2 py-0.5 rounded-md text-[12px] font-semibold text-black"
           style={{ background: tone.accent }}
         >
-          PROMO
+          Promo
         </span>
       )}
 
@@ -136,23 +135,23 @@ function ProductCardBase({
       {isPopular && (
         <span
           aria-label="Popular"
-          className="absolute z-10 right-2 top-3 inline-flex h-6 items-center gap-1 rounded-full bg-rose-500 px-2 text-[9px] font-semibold tracking-widest text-white"
+          className="absolute z-10 right-2 top-3 inline-flex h-6 items-center gap-1 rounded-full bg-rose-500 px-2 text-[12px] font-semibold text-white"
         >
           <Flame size={12} strokeWidth={2.5} fill="currentColor" />
-          TOP
+          Popular
         </span>
       )}
 
       {!isAvailable && (
-        <span className="absolute z-10 inset-x-2 top-3 px-2 py-0.5 rounded-md text-[9px] font-semibold tracking-widest bg-red-500 text-white text-center">
-          AGOTADO
+        <span className="absolute z-10 inset-x-2 top-3 px-2 py-0.5 rounded-md text-[12px] font-semibold bg-red-500 text-white text-center">
+          Agotado
         </span>
       )}
 
       {quantityInTicket > 0 && isAvailable && (
         <span
           aria-label={`${quantityInTicket} en comanda`}
-          className="absolute z-20 left-2 bottom-2 min-w-[26px] h-[26px] px-1.5 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-[11px] font-semibold tabular-nums flex items-center justify-center"
+          className="absolute z-20 left-2 bottom-2 min-w-[26px] h-[26px] px-1.5 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-[12px] font-semibold tabular-nums flex items-center justify-center"
         >
           ×{quantityInTicket}
         </span>
@@ -162,19 +161,18 @@ function ProductCardBase({
 
       <div
         className="relative z-10 flex flex-col gap-0.5 rounded-lg"
-        style={imageUrl ? { background: "#0a0a0ccc", padding: "4px 6px", margin: "-4px -6px" } : undefined}
+        style={imageUrl ? { background: "color-mix(in srgb, var(--surface-1) 88%, transparent)", padding: "4px 6px", margin: "-4px -6px" } : undefined}
       >
-        <span className="text-[11px] font-bold leading-tight text-white tracking-tight line-clamp-2 pr-8">
+        <span className="line-clamp-2 pr-8 text-[15px] font-semibold leading-tight text-tx-pri">
           {name}
         </span>
         <div className="flex items-baseline gap-1.5">
-          <span className="text-sm font-black tabular-nums text-white mono">
-            {currency}
-            {(displayPrice ?? 0).toFixed(0)}
+          <span className="text-[15px] font-bold tabular-nums text-tx-pri">
+            {bill(displayPrice)}
           </span>
           {hasPromo && (
-            <span className="text-[10px] line-through tabular-nums text-zinc-500 font-bold mono">
-              {price.toFixed(0)}
+            <span className="text-[13px] tabular-nums text-tx-sec line-through">
+              {bill(price)}
             </span>
           )}
         </div>
@@ -205,7 +203,6 @@ function propsAreEqual(prev: ProductCardProps, next: ProductCardProps): boolean 
     prev.isAvailable === next.isAvailable &&
     prev.isFavorite === next.isFavorite &&
     prev.isPopular === next.isPopular &&
-    prev.currency === next.currency &&
     prev.onClick === next.onClick &&
     prev.onLongPress === next.onLongPress
   );

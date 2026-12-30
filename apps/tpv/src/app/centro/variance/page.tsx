@@ -1,5 +1,6 @@
 "use client";
 
+import { bill } from "@/lib/format";
 import { useEffect, useState } from "react";
 import { AlertTriangle, Loader2 } from "lucide-react";
 import api from "@/lib/api";
@@ -30,16 +31,14 @@ const RANGES = [
 
 const SEV_FILTER = ["all", "ALERT", "WATCH", "OK"] as const;
 
-const fmtMoney = (n: number) =>
-  n.toLocaleString("es-MX", { style: "currency", currency: "MXN", minimumFractionDigits: 0 });
 
 const fmtNum = (n: number, unit?: string) =>
   `${n.toLocaleString("es-MX", { maximumFractionDigits: 2 })}${unit ? ` ${unit}` : ""}`;
 
 const SEV_STYLES = {
-  OK:    { dot: "bg-emerald-400", text: "text-emerald-300" },
-  WATCH: { dot: "bg-amber-400",   text: "text-amber-300" },
-  ALERT: { dot: "bg-rose-400",    text: "text-rose-300" },
+  OK:    { dot: "bg-emerald-400", text: "text-success" },
+  WATCH: { dot: "bg-amber-400",   text: "text-warning" },
+  ALERT: { dot: "bg-rose-400",    text: "text-danger" },
 };
 
 export default function CentroVariancePage() {
@@ -68,7 +67,7 @@ export default function CentroVariancePage() {
 
   if (error) {
     return (
-      <div className="max-w-2xl mx-auto mt-12 p-6 rounded-2xl bg-red-500/10 border border-red-500/30 text-red-200 text-center">
+      <div className="max-w-2xl mx-auto mt-12 p-6 rounded-2xl bg-danger-soft border border-danger text-danger text-center">
         <AlertTriangle className="mx-auto mb-3" size={22} />
         <p className="text-sm font-semibold">{error}</p>
       </div>
@@ -76,9 +75,9 @@ export default function CentroVariancePage() {
   }
   if (!data) {
     return (
-      <div className="flex flex-col items-center justify-center py-20 text-white/40">
+      <div className="flex flex-col items-center justify-center py-20 text-tx-sec">
         <Loader2 className="animate-spin mb-3" size={26} />
-        <span className="text-[10px] font-semibold uppercase tracking-[0.3em]">Calculando variance…</span>
+        <span className="text-[12px] font-semibold">Calculando variance…</span>
       </div>
     );
   }
@@ -91,13 +90,13 @@ export default function CentroVariancePage() {
       <section className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
         <div className="flex flex-wrap gap-5">
           <div className="flex flex-col">
-            <span className="text-[9px] font-semibold tracking-[0.25em] text-white/40 uppercase">Impacto total</span>
-            <span className={`text-xl font-black tabular-nums ${data.totalCostImpact > 0 ? "text-rose-300" : "text-emerald-300"}`}>
-              {fmtMoney(data.totalCostImpact)}
+            <span className="text-[12px] font-semibold text-tx-sec">Impacto total</span>
+            <span className={`text-xl font-black tabular-nums ${data.totalCostImpact > 0 ? "text-danger" : "text-success"}`}>
+              {bill(data.totalCostImpact)}
             </span>
           </div>
           <div className="flex flex-col">
-            <span className="text-[9px] font-semibold tracking-[0.25em] text-white/40 uppercase">Ingredientes</span>
+            <span className="text-[12px] font-semibold text-tx-sec">Ingredientes</span>
             <span className="text-xl font-black text-white tabular-nums">{data.variances.length}</span>
           </div>
         </div>
@@ -106,7 +105,7 @@ export default function CentroVariancePage() {
             <button
               key={r.key}
               onClick={() => setRange(r.key)}
-              className={`px-3 py-1.5 rounded-full text-[11px] font-semibold transition-all ${
+              className={`px-3 py-1.5 rounded-full text-[12px] font-semibold transition-all ${
                 range === r.key
                   ? "text-[var(--brand-fg)] bg-[var(--brand)]"
                   : "text-white/70 bg-white/5 border border-white/10 hover:bg-white/10"
@@ -124,7 +123,7 @@ export default function CentroVariancePage() {
           <button
             key={s}
             onClick={() => setSevFilter(s)}
-            className={`px-3 py-1.5 rounded-full text-[11px] font-bold transition-all ${
+            className={`px-3 py-1.5 rounded-full text-[12px] font-bold transition-all ${
               sevFilter === s
                 ? "text-[var(--bg)] bg-white"
                 : "text-white/60 bg-white/5 border border-white/10 hover:bg-white/10"
@@ -140,7 +139,7 @@ export default function CentroVariancePage() {
         <div className="overflow-x-auto">
           <table className="w-full text-left">
             <thead className="border-b border-white/10 bg-white/5">
-              <tr className="text-[10px] font-semibold tracking-[0.14em] uppercase text-white/40">
+              <tr className="text-[12px] font-semibold text-tx-sec">
                 <th className="px-3 py-3">Ingrediente</th>
                 <th className="px-3 py-3">Teórico</th>
                 <th className="px-3 py-3">Real</th>
@@ -158,17 +157,17 @@ export default function CentroVariancePage() {
                     <td className="px-3 py-3 text-sm font-bold text-white">{v.name}</td>
                     <td className="px-3 py-3 text-sm text-white/70 tabular-nums">{fmtNum(v.theoretical, v.unit)}</td>
                     <td className="px-3 py-3 text-sm text-white/70 tabular-nums">{fmtNum(v.actual, v.unit)}</td>
-                    <td className={`px-3 py-3 text-sm font-bold tabular-nums ${v.variance > 0 ? "text-rose-300" : "text-emerald-300"}`}>
+                    <td className={`px-3 py-3 text-sm font-bold tabular-nums ${v.variance > 0 ? "text-danger" : "text-success"}`}>
                       {v.variance > 0 ? "+" : ""}{fmtNum(v.variance, v.unit)}
                     </td>
                     <td className={`px-3 py-3 text-sm font-bold tabular-nums ${sev.text}`}>
                       {v.variancePct > 0 ? "+" : ""}{v.variancePct.toFixed(1)}%
                     </td>
-                    <td className={`px-3 py-3 text-sm font-semibold tabular-nums ${v.costImpact > 0 ? "text-rose-300" : "text-emerald-300"}`}>
-                      {fmtMoney(v.costImpact)}
+                    <td className={`px-3 py-3 text-sm font-semibold tabular-nums ${v.costImpact > 0 ? "text-danger" : "text-success"}`}>
+                      {bill(v.costImpact)}
                     </td>
                     <td className="px-3 py-3">
-                      <span className={`inline-flex items-center gap-1.5 text-[10px] font-semibold tracking-widest ${sev.text}`}>
+                      <span className={`inline-flex items-center gap-1.5 text-[12px] font-semibold ${sev.text}`}>
                         <span className={`w-1.5 h-1.5 rounded-full ${sev.dot}`} />
                         {v.severity}
                       </span>
@@ -180,11 +179,11 @@ export default function CentroVariancePage() {
           </table>
         </div>
         {rows.length === 0 && (
-          <div className="text-center text-white/40 py-12 text-sm">Sin movimientos en este filtro.</div>
+          <div className="text-center text-tx-sec py-12 text-sm">Sin movimientos en este filtro.</div>
         )}
       </div>
 
-      <p className="text-[11px] text-white/40 leading-relaxed max-w-3xl">
+      <p className="text-[12px] text-tx-sec leading-relaxed max-w-3xl">
         Teórico = ventas × receta. Real = movimientos de inventario (ventas + mermas + ajustes + conteos)
         en el rango. Variance positivo = consumo de inventario mayor al esperado por las recetas — puede
         indicar mermas no registradas, sobre-porcionado o pérdidas.

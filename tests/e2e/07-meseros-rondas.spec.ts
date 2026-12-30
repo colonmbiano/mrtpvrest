@@ -34,7 +34,7 @@ test.describe('Meseros — rondas y cuenta', () => {
     await page.evaluate(() => localStorage.setItem('deviceRole', 'WAITER'));
     await enterPIN(page, WAITER_PIN);
     await expect(page).toHaveURL(/\/meseros\/?$/, { timeout: 20_000 });
-    await expect(page.getByText(/gestión de salón/i)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('heading', { name: 'Todas las mesas' })).toBeVisible({ timeout: 15_000 });
   });
 
   test('mesa libre → 2 rondas en una sola cuenta → pedir cuenta', async ({ page }) => {

@@ -1,5 +1,5 @@
 const express = require('express');
-const { scanMenuFromImages, scanInventoryFromImages, parseInventoryFile, isSpreadsheet, generateRecipeForId } = require('../services/ai.service');
+const { scanMenuFromImages, scanInventoryFromImages, parseInventoryFile, isSpreadsheet, generateRecipeForId, suggestProductFromImage } = require('../services/ai.service');
 const { runAssistant } = require('../services/assistant.service');
 const { runVoiceAgent } = require('../services/voice-agent.service');
 const { runOrderDictationSmart } = require('../services/order-dictation.service');
@@ -117,6 +117,40 @@ router.post('/scan-inventory', authenticate, requireTenantAccess, requireRole(..
     if (error?.code) return sendAiError(res, error);
     console.error('Error en AI Inventory Route:', error);
     res.status(500).json({ error: error?.message || 'Hubo un problema al procesar el inventario.' });
+  }
+});
+
+// POST /api/ai/suggest-product — foto de UN producto → { name, category, brand }.
+// Lo usa el alta de MRTPV Retail en el celular. Solo imágenes (JPEG/PNG/WebP);
+// el cliente ya las manda reducidas a 1200 px.
+const productPhoto = multer({
+  limits: { fileSize: 5 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => (['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype) ? cb(null, true) : cb(new Error('Solo se aceptan fotos JPEG, PNG o WebP'))),
+});
+const CATALOG_ROLES = ['ADMIN', 'MANAGER', 'OWNER', 'SUPER_ADMIN'];
+const SUGGEST_GIROS = ['ROPA', 'FERRETERIA', 'REFACCIONARIA', 'ABARROTES'];
+
+router.post('/suggest-product', authenticate, requireTenantAccess, requireRole(...CATALOG_ROLES), productPhoto.single('image'), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'No se recibió la foto.' });
+    const giro = SUGGEST_GIROS.includes(req.body?.giro) ? req.body.giro : 'ROPA';
+    let categories = [];
+    try {
+      const parsed = JSON.parse(req.body?.categories || '[]');
+      if (Array.isArray(parsed)) categories = parsed.filter((c) => typeof c === 'string' && c.trim()).map((c) => c.trim().slice(0, 60)).slice(0, 40);
+    } catch { /* sin categorías: la IA propone una */ }
+    const { apiKey } = resolveGeminiKey();
+    const suggestion = await suggestProductFromImage(
+      { data: req.file.buffer.toString('base64'), mimeType: req.file.mimetype },
+      apiKey,
+      { giro, categories },
+    );
+    res.json(suggestion);
+  } catch (error) {
+    if (error?.code) return sendAiError(res, error);
+    console.error('Error en AI suggest-product:', error?.message || error);
+    // Es una ayuda opcional: un fallo de la IA no debe parecer un error del alta.
+    res.status(503).json({ error: 'No se pudo sugerir el producto en este momento.' });
   }
 });
 

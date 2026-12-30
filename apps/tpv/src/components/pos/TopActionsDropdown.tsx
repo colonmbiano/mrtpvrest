@@ -1,200 +1,102 @@
 "use client";
-import React, { useState, useRef, useEffect } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
-  MoreVertical,
-  Trash2,
-  Eraser,
-  Printer,
-  RefreshCw,
-  Wallet,
-  Receipt,
-  SlidersHorizontal,
-  Repeat,
-  ArrowRightLeft,
-  SplitSquareHorizontal,
-  Banknote,
-  Pencil,
+  ArrowRightLeft, MoreVertical, Pencil, Printer, Receipt, RefreshCw, Repeat, SlidersHorizontal, SplitSquareHorizontal, Trash2, Wallet,
 } from "lucide-react";
-import { toast } from "sonner";
+import { useModal } from "@/hooks/useModal";
 
 interface Props {
-  onClearTicket: () => void;
-  onOpenDrawer?: () => void;
-  onReprintKitchen?: () => void;
-  onReprintReceipt?: () => void;
-  onSync?: () => void;
-  onOpenCatalogSettings?: () => void;
-  onRenameOrder?: () => void;
-  onChangeOrderType?: () => void;
-  onMoveOrder?: () => void;
-  onSplitOrder?: () => void;
-  onDeleteOrder?: () => void;
-  onChargeOrder?: () => void;
-  hasItems: boolean;
-  hasActiveOrder?: boolean;
+  /** Las acciones de cuenta e impresión solo salen con una cuenta guardada. */
+  hasActiveOrder: boolean;
+  onRenameOrder: () => void;
+  onChangeOrderType: () => void;
+  onMoveOrder: () => void;
+  onSplitOrder: () => void;
+  onDeleteOrder: () => void;
+  onReprintKitchen: () => void;
+  onReprintReceipt: () => void;
+  onOpenDrawer: () => void;
+  onSync: () => void;
+  onOpenCatalogSettings: () => void;
 }
 
-export default function TopActionsDropdown({
-  onClearTicket,
-  onOpenDrawer,
-  onReprintKitchen,
-  onReprintReceipt,
-  onSync,
-  onOpenCatalogSettings,
-  onRenameOrder,
-  onChangeOrderType,
-  onMoveOrder,
-  onSplitOrder,
-  onDeleteOrder,
-  onChargeOrder,
-  hasItems,
-  hasActiveOrder = false,
-}: Props) {
-  const [isOpen, setIsOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
+/** Menú ⋮ de la pantalla de venta. */
+export default function TopActionsDropdown(props: Props) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useModal(open, () => setOpen(false));
 
   useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setIsOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
+    if (!open) return;
+    const outside = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener("mousedown", outside);
+    return () => document.removeEventListener("mousedown", outside);
+  }, [open]);
 
-  const handleAction = (action?: () => void) => {
-    setIsOpen(false);
-    if (action) {
-      action();
-    } else {
-      toast.info("Función no implementada");
-    }
-  };
-
-  const activeOrderActionClass =
-    "flex items-center gap-3 px-3 py-3 rounded-xl text-zinc-300 hover:text-white hover:bg-white/5 transition-all active:scale-95 disabled:opacity-35 disabled:active:scale-100";
+  const groups = [
+    ...(props.hasActiveOrder ? [
+      {
+        title: "Esta cuenta",
+        items: [
+          { label: "Cambiar nombre", icon: Pencil, run: props.onRenameOrder },
+          { label: "Cambiar tipo de pedido", icon: Repeat, run: props.onChangeOrderType },
+          { label: "Mover a otra mesa", icon: ArrowRightLeft, run: props.onMoveOrder },
+          { label: "Dividir en dos cuentas", icon: SplitSquareHorizontal, run: props.onSplitOrder },
+          { label: "Cancelar cuenta", icon: Trash2, run: props.onDeleteOrder, danger: true },
+        ],
+      },
+      {
+        title: "Imprimir",
+        items: [
+          { label: "Cuenta del cliente", icon: Receipt, run: props.onReprintReceipt },
+          { label: "Comanda de cocina", icon: Printer, run: props.onReprintKitchen },
+        ],
+      },
+    ] : []),
+    {
+      title: "Caja",
+      items: [
+        { label: "Abrir cajón", icon: Wallet, run: props.onOpenDrawer },
+        { label: "Actualizar catálogo", icon: RefreshCw, run: props.onSync },
+        { label: "Vista del catálogo", icon: SlidersHorizontal, run: props.onOpenCatalogSettings },
+      ],
+    },
+  ] as { title: string; items: { label: string; icon: React.ElementType; run: () => void; danger?: boolean }[] }[];
 
   return (
-    <div className="relative z-50" ref={menuRef}>
+    <div className="relative z-50" ref={ref}>
       <button
-        onClick={() => setIsOpen(!isOpen)}
-        className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface-1)] text-[var(--text-secondary)] shadow-[var(--shadow-sm)] transition-all active:scale-95 hover:border-[var(--brand)] hover:text-[var(--brand)]"
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-label="Más acciones"
+        aria-expanded={open}
+        className="flex h-[48px] w-[48px] items-center justify-center rounded-md border border-bd-strong bg-surf-2 text-tx-pri active:bg-surf-hover"
       >
-        <MoreVertical size={20} />
+        <MoreVertical size={22} aria-hidden />
       </button>
 
-      {isOpen && (
-        <div className="absolute top-12 right-0 max-h-[calc(100vh-5rem)] w-60 overflow-y-auto bg-[var(--surface-1)] border border-white/10 rounded-2xl shadow-2xl p-2 flex flex-col gap-1 origin-top-right animate-in fade-in zoom-in-95 duration-200">
-          <button
-            onClick={() => handleAction(onOpenCatalogSettings)}
-            className="flex items-center gap-3 rounded-xl border border-[var(--brand)] bg-[var(--brand-soft)] px-3 py-3 text-[var(--brand)] transition-all active:scale-95 hover:bg-[var(--brand-soft)]"
-          >
-            <SlidersHorizontal size={16} />
-            <span className="text-xs font-bold">Vista catálogo</span>
-          </button>
-
-          <button
-            onClick={() => handleAction(onOpenDrawer)}
-            className="flex items-center gap-3 px-3 py-3 rounded-xl text-zinc-300 hover:text-white hover:bg-white/5 transition-all active:scale-95"
-          >
-            <Wallet size={16} />
-            <span className="text-xs font-bold">Abrir cajón</span>
-          </button>
-          
-          <button
-            onClick={() => handleAction(onReprintKitchen)}
-            disabled={!hasActiveOrder}
-            className={activeOrderActionClass}
-          >
-            <Printer size={16} />
-            <span className="text-xs font-bold">Reimprimir pedido</span>
-          </button>
-
-          <button
-            onClick={() => handleAction(onReprintReceipt)}
-            disabled={!hasActiveOrder}
-            className={activeOrderActionClass}
-          >
-            <Receipt size={16} />
-            <span className="text-xs font-bold">Reimprimir cuenta</span>
-          </button>
-
-          <button
-            onClick={() => handleAction(onRenameOrder)}
-            disabled={!hasActiveOrder}
-            className={activeOrderActionClass}
-          >
-            <Pencil size={16} />
-            <span className="text-xs font-bold">Renombrar ticket</span>
-          </button>
-
-          <button
-            onClick={() => handleAction(onChangeOrderType)}
-            disabled={!hasActiveOrder}
-            className={activeOrderActionClass}
-          >
-            <Repeat size={16} />
-            <span className="text-xs font-bold">Cambiar tipo</span>
-          </button>
-
-          <button
-            onClick={() => handleAction(onMoveOrder)}
-            disabled={!hasActiveOrder}
-            className={activeOrderActionClass}
-          >
-            <ArrowRightLeft size={16} />
-            <span className="text-xs font-bold">Mover mesa</span>
-          </button>
-
-          <button
-            onClick={() => handleAction(onSplitOrder)}
-            disabled={!hasActiveOrder}
-            className={activeOrderActionClass}
-          >
-            <SplitSquareHorizontal size={16} />
-            <span className="text-xs font-bold">Dividir ticket</span>
-          </button>
-
-          <button
-            onClick={() => handleAction(onChargeOrder)}
-            disabled={!hasActiveOrder}
-            className="flex items-center gap-3 rounded-xl border border-[var(--brand)] bg-[var(--brand-soft)] px-3 py-3 text-[var(--brand)] transition-all active:scale-95 hover:bg-[var(--brand-soft)] disabled:opacity-35 disabled:active:scale-100"
-          >
-            <Banknote size={16} />
-            <span className="text-xs font-bold">Cobrar ahora</span>
-          </button>
-
-          <button
-            onClick={() => handleAction(onSync)}
-            className="flex items-center gap-3 px-3 py-3 rounded-xl text-zinc-300 hover:text-white hover:bg-white/5 transition-all active:scale-95"
-          >
-            <RefreshCw size={16} />
-            <span className="text-xs font-bold">Sincronizar</span>
-          </button>
-
-          <div className="h-[1px] w-full bg-white/5 my-1" />
-
-          {/* Vaciar = quitar los productos de la cuenta (local). Distinto de
-              "Eliminar ticket", que cancela la orden en el backend. Iconos y
-              tonos distintos para que no se confundan. */}
-          <button
-            onClick={() => handleAction(onClearTicket)}
-            disabled={!hasItems}
-            className="flex items-center gap-3 px-3 py-3 rounded-xl text-amber-400 hover:bg-amber-400/10 transition-all active:scale-95 disabled:opacity-50 disabled:active:scale-100 mt-1"
-          >
-            <Eraser size={16} />
-            <span className="text-xs font-bold">Vaciar productos</span>
-          </button>
-
-          <button
-            onClick={() => handleAction(onDeleteOrder)}
-            disabled={!hasActiveOrder}
-            className="flex items-center gap-3 px-3 py-3 rounded-xl text-red-500 hover:bg-red-500/10 transition-all active:scale-95 disabled:opacity-35 disabled:active:scale-100"
-          >
-            <Trash2 size={16} />
-            <span className="text-xs font-bold">Eliminar ticket</span>
-          </button>
+      {open && (
+        <div
+          className={`absolute right-0 top-full mt-2 max-h-[calc(100dvh-80px)] overflow-y-auto rounded-lg border border-bd-strong bg-surf-1 p-2 text-tx-pri shadow-lg ${
+            props.hasActiveOrder ? "w-[264px] sm:w-[520px] sm:columns-2 sm:gap-2" : "w-[264px]"
+          }`}
+        >
+          {groups.map((group) => (
+            <div key={group.title} role="group" aria-label={group.title} className="break-inside-avoid pb-1">
+              <p className="px-3 pb-1 pt-2 text-[13px] text-tx-sec">{group.title}</p>
+              {group.items.map(({ label, icon: Icon, run, danger }) => (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() => { setOpen(false); run(); }}
+                  className="flex h-[48px] w-full items-center gap-3 rounded-md px-3 text-left text-[15px] font-semibold active:bg-surf-hover"
+                >
+                  <Icon size={20} className={`shrink-0 ${danger ? "text-danger" : "text-tx-sec"}`} aria-hidden />
+                  {label}
+                </button>
+              ))}
+            </div>
+          ))}
         </div>
       )}
     </div>

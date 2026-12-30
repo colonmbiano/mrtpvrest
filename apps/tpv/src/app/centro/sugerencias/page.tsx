@@ -1,5 +1,6 @@
 "use client";
 
+import { bill } from "@/lib/format";
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Loader2, MessageCircle, ShoppingCart, Zap, Clock, X, Plus, Minus } from "lucide-react";
 import api from "@/lib/api";
@@ -35,8 +36,6 @@ interface ApiResponse {
   safetyDays: number;
 }
 
-const fmtMoney = (n: number) =>
-  n.toLocaleString("es-MX", { style: "currency", currency: "MXN", minimumFractionDigits: 0 });
 
 export default function CentroSugerenciasPage() {
   const [data, setData] = useState<ApiResponse | null>(null);
@@ -89,7 +88,7 @@ export default function CentroSugerenciasPage() {
     const text = encodeURIComponent(
       `Hola${supplier?.name ? " " + supplier.name : ""}, te pido por favor:\n\n` +
       lines.join("\n") +
-      `\n\nTotal estimado: ${fmtMoney(editedTotal)}\nGracias!`
+      `\n\nTotal estimado: ${bill(editedTotal)}\nGracias!`
     );
     // Si no hay número, lanzamos wa.me sin número para que el usuario lo elija
     const url = phone ? `https://wa.me/${phone}?text=${text}` : `https://wa.me/?text=${text}`;
@@ -98,7 +97,7 @@ export default function CentroSugerenciasPage() {
 
   if (error) {
     return (
-      <div className="max-w-2xl mx-auto mt-12 p-6 rounded-2xl bg-red-500/10 border border-red-500/30 text-red-200 text-center">
+      <div className="max-w-2xl mx-auto mt-12 p-6 rounded-2xl bg-danger-soft border border-danger text-danger text-center">
         <AlertTriangle className="mx-auto mb-3" size={22} />
         <p className="text-sm font-semibold">{error}</p>
       </div>
@@ -106,18 +105,18 @@ export default function CentroSugerenciasPage() {
   }
   if (!data) {
     return (
-      <div className="flex flex-col items-center justify-center py-20 text-white/40">
+      <div className="flex flex-col items-center justify-center py-20 text-tx-sec">
         <Loader2 className="animate-spin mb-3" size={26} />
-        <span className="text-[10px] font-semibold uppercase tracking-[0.3em]">Calculando sugerencias…</span>
+        <span className="text-[12px] font-semibold">Calculando sugerencias…</span>
       </div>
     );
   }
   if (data.suggestions.length === 0) {
     return (
-      <div className="rounded-2xl bg-white/5 border border-white/10 p-10 text-center text-white/40 max-w-2xl mx-auto">
+      <div className="rounded-2xl bg-white/5 border border-white/10 p-10 text-center text-tx-sec max-w-2xl mx-auto">
         <ShoppingCart size={28} className="mx-auto mb-3 opacity-40" />
         <p className="text-sm font-semibold">Sin sugerencias por ahora.</p>
-        <p className="text-[11px] mt-1">
+        <p className="text-[12px] mt-1">
           Tus ingredientes tienen stock suficiente para más de leadTime + 2 días.
         </p>
       </div>
@@ -129,8 +128,8 @@ export default function CentroSugerenciasPage() {
       {/* Lista de proveedores */}
       <section className="rounded-2xl bg-white/5 border border-white/10 overflow-hidden">
         <header className="px-4 py-3 border-b border-white/10 flex items-center justify-between">
-          <h3 className="text-[11px] font-semibold tracking-[0.25em] text-white/50 uppercase">Proveedores</h3>
-          <span className="text-[10px] font-semibold text-white/30">{data.suggestions.length}</span>
+          <h3 className="text-[12px] font-semibold text-tx-sec">Proveedores</h3>
+          <span className="text-[12px] font-semibold text-tx-sec">{data.suggestions.length}</span>
         </header>
         <ul className="divide-y divide-white/5 max-h-[70vh] overflow-auto">
           {data.suggestions.map((g) => {
@@ -146,12 +145,12 @@ export default function CentroSugerenciasPage() {
                     <div className="text-sm font-bold text-white truncate">
                       {g.supplier?.name || "Sin proveedor asignado"}
                     </div>
-                    <div className="text-[11px] text-white/40 tabular-nums">
-                      {g.items.length} item{g.items.length === 1 ? "" : "s"} · {fmtMoney(g.totalAmount)}
+                    <div className="text-[12px] text-tx-sec tabular-nums">
+                      {g.items.length} item{g.items.length === 1 ? "" : "s"} · {bill(g.totalAmount)}
                     </div>
                   </div>
                   {g.urgentCount > 0 && (
-                    <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-500/15 border border-rose-500/30 text-rose-300 text-[9px] font-semibold uppercase tracking-widest">
+                    <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-danger-soft border border-danger text-danger text-[12px] font-semibold">
                       <Zap size={9} /> {g.urgentCount}
                     </span>
                   )}
@@ -165,7 +164,7 @@ export default function CentroSugerenciasPage() {
       {/* Detalle */}
       <section className="rounded-2xl bg-white/5 border border-white/10 overflow-hidden flex flex-col">
         {!selectedGroup ? (
-          <div className="flex-1 flex items-center justify-center text-center p-10 text-white/40">
+          <div className="flex-1 flex items-center justify-center text-center p-10 text-tx-sec">
             <p className="text-sm max-w-sm">Selecciona un proveedor para revisar la PO sugerida.</p>
           </div>
         ) : (
@@ -175,16 +174,16 @@ export default function CentroSugerenciasPage() {
                 <h2 className="text-base font-semibold text-white">
                   {selectedGroup.supplier?.name || "Sin proveedor asignado"}
                 </h2>
-                <p className="text-[11px] text-white/40 mt-0.5">
+                <p className="text-[12px] text-tx-sec mt-0.5">
                   Lead time {selectedGroup.supplier?.leadTimeDays ?? 3}d ·
                   {" "}{editedItems.length} item{editedItems.length === 1 ? "" : "s"}
                 </p>
               </div>
               <div className="text-right">
-                <div className="text-2xl font-black text-white tabular-nums">{fmtMoney(editedTotal)}</div>
+                <div className="text-2xl font-black text-white tabular-nums">{bill(editedTotal)}</div>
                 {selectedGroup.supplier?.minOrderAmount && editedTotal < selectedGroup.supplier.minOrderAmount && (
-                  <div className="text-[10px] font-bold text-[var(--warning)] mt-0.5">
-                    Por debajo del mínimo ({fmtMoney(selectedGroup.supplier.minOrderAmount)})
+                  <div className="text-[12px] font-bold text-[var(--warning)] mt-0.5">
+                    Por debajo del mínimo ({bill(selectedGroup.supplier.minOrderAmount)})
                   </div>
                 )}
               </div>
@@ -192,7 +191,7 @@ export default function CentroSugerenciasPage() {
 
             <div className="flex-1 overflow-auto">
               {editedItems.length === 0 ? (
-                <div className="p-10 text-center text-white/40 text-sm">
+                <div className="p-10 text-center text-tx-sec text-sm">
                   No quedan items en esta sugerencia (los quitaste todos).
                 </div>
               ) : (
@@ -206,19 +205,19 @@ export default function CentroSugerenciasPage() {
                           <div className="flex items-center gap-2">
                             <span className="text-sm font-bold text-white truncate">{it.ingredient.name}</span>
                             {it.urgency === "URGENTE" ? (
-                              <span className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-rose-500/15 border border-rose-500/30 text-rose-300 text-[9px] font-semibold uppercase tracking-widest">
+                              <span className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-danger-soft border border-danger text-danger text-[12px] font-semibold">
                                 <Zap size={9} /> Urgente
                               </span>
                             ) : (
-                              <span className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[var(--warning-soft)] border border-[var(--warning)] text-[var(--warning)] text-[9px] font-semibold uppercase tracking-widest">
+                              <span className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[var(--warning-soft)] border border-[var(--warning)] text-[var(--warning)] text-[12px] font-semibold">
                                 <Clock size={9} /> Pronto
                               </span>
                             )}
                           </div>
-                          <div className="text-[11px] text-white/40 tabular-nums mt-0.5">
+                          <div className="text-[12px] text-tx-sec tabular-nums mt-0.5">
                             Stock {it.ingredient.stock} {it.ingredient.unit}
                             {it.daysOfStock != null && ` · ${it.daysOfStock.toFixed(1)}d cobertura`}
-                            {" · "}{fmtMoney(it.unitPrice)} / {it.purchaseUnit || it.ingredient.unit}
+                            {" · "}{bill(it.unitPrice)} / {it.purchaseUnit || it.ingredient.unit}
                           </div>
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
@@ -257,17 +256,17 @@ export default function CentroSugerenciasPage() {
                           </button>
                         </div>
                         <div className="w-20 text-right text-sm font-semibold text-white tabular-nums">
-                          {fmtMoney(qty * it.unitPrice)}
+                          {bill(qty * it.unitPrice)}
                         </div>
                         <button
                           onClick={() => setOverrides((p) => ({
                             ...p,
                             [it.ingredient.id]: { ...p[it.ingredient.id], removed: true },
                           }))}
-                          className="w-7 h-7 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center hover:bg-rose-500/15 hover:border-rose-500/30 active:scale-95"
+                          className="w-7 h-7 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center hover:bg-danger-soft hover:border-danger active:scale-95"
                           aria-label="Quitar"
                         >
-                          <X size={12} className="text-white/50" />
+                          <X size={12} className="text-tx-sec" />
                         </button>
                       </li>
                     );
@@ -277,7 +276,7 @@ export default function CentroSugerenciasPage() {
             </div>
 
             <footer className="px-5 py-4 border-t border-white/10 flex items-center justify-end gap-2">
-              <span className="text-[11px] text-white/40 mr-auto">
+              <span className="text-[12px] text-tx-sec mr-auto">
                 {selectedGroup.supplier?.phone
                   ? `Se enviará a ${selectedGroup.supplier.phone}`
                   : "Se abrirá WhatsApp para que elijas el contacto"}

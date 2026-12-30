@@ -28,7 +28,7 @@ const {
 const { toWhatsappNumber } = require('@mrtpvrest/config/phone');
 // Cálculo de envío: fuente única compartida con el chatbot de WhatsApp.
 const { resolveComboSelection } = require('../lib/money');
-const { loadPromoWindowConfig, itemPromoWindowOpen } = require('../lib/promo-window');
+const { loadPromoWindowConfig, itemPromoActive } = require('../lib/promo-window');
 const { computeDeliveryFee } = require('../lib/delivery-fee');
 const { filterLiveBanners } = require('../lib/banner-schedule');
 const { nextOrderNumber } = require('../lib/order-number');
@@ -390,7 +390,7 @@ router.get('/menu', async (req, res) => {
         select: {
           id: true, name: true, description: true, price: true, soldByWeight: true, saleUnit: true, minWeightKg: true,
           isPromo: true, promoPrice: true, imageUrl: true,
-          promoStartTime: true, promoEndTime: true,
+          promoStartTime: true, promoEndTime: true, activeDays: true,
           categoryId: true, isCombo: true,
           _count: { select: { reactions: true } }, // "me gusta" del platillo
           variants: {
@@ -437,7 +437,9 @@ router.get('/menu', async (req, res) => {
     // Ventana horaria de promos (por item: override propio o corte global):
     // fuera del horario, el platillo promo se oculta de la tienda/kiosko
     // (mismo criterio que el catálogo del TPV).
-    const visible = rawItems.filter(i => !i.isPromo || itemPromoWindowOpen(i, promoCfg));
+    const now = new Date();
+    const visible = rawItems.filter(i => !i.isPromo || itemPromoActive(i, promoCfg, now));
+    res.set('Cache-Control', 'no-store');
     // Aplanamos el _count de reacciones a un simple reactionCount.
     const items = visible.map(({ _count, ...i }) => ({ ...i, reactionCount: _count?.reactions ?? 0 }));
 
@@ -1109,7 +1111,10 @@ router.post('/orders', async (req, res) => {
         });
         if (!menuItem) throw new Error(`Producto ${menuItemId} no disponible.`);
 
-        let basePrice = menuItem.isPromo && menuItem.promoPrice && itemPromoWindowOpen(menuItem, promoCfg) ? menuItem.promoPrice : menuItem.price;
+        if (menuItem.isPromo && !itemPromoActive(menuItem, promoCfg)) {
+          throw new Error(`La promoción ${menuItem.name} ya no está activa. Actualiza tu carrito.`);
+        }
+        let basePrice = menuItem.isPromo && menuItem.promoPrice ? menuItem.promoPrice : menuItem.price;
         let variantName = null;
 
         if (variantId) {

@@ -60,8 +60,8 @@ function fixture(orderType = 'TAKEOUT') {
       // consumePaidOrder inserts all SALE movements of an order in one batch.
       createMany: async ({ data }) => { for (const d of data) state.movements.push({ id: `move-${state.movements.length}`, ...d }); return { count: data.length }; },
     },
-    recipe: { findMany: async ({ where }) => [{ id: where.menuItemId === 'extra' ? 'extraRecipe' : 'recipe', variantId: null }] },
-    recipeItem: { findMany: async ({ where }) => (where.recipeId === 'extraRecipe' ? state.ingredients.filter(i => i.id === 'tray') : state.ingredients.slice(0, 3)).map(i => ({ ingredientId: i.id, ingredient: i, quantity: i.id === 'food' ? 100 : 1, recipeId: 'recipe' })) },
+    recipe: { findMany: async ({ where }) => (where.menuItemId?.in ?? [where.menuItemId]).map(menuItemId => ({ id: menuItemId === 'extra' ? 'extraRecipe' : 'recipe', menuItemId, variantId: null })) },
+    recipeItem: { findMany: async ({ where }) => (where.recipeId?.in ?? [where.recipeId]).flatMap(recipeId => (recipeId === 'extraRecipe' ? state.ingredients.filter(i => i.id === 'tray') : state.ingredients.slice(0, 3)).map(i => ({ ingredientId: i.id, ingredient: i, quantity: i.id === 'food' ? 100 : 1, recipeId }))) },
     comboSelection: { findMany: async () => [] },
     orderItemModifier: { findMany: async () => [] },
     restaurantConfig: { findUnique: async () => ({ blockOnInsufficientStock: state.block }) },

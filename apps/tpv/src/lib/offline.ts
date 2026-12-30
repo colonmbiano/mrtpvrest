@@ -232,7 +232,13 @@ export async function apiOrQueue<T = any>(
   method: 'POST' | 'PUT',
   path: string,
   data: Record<string, any>,
-  opts?: { supervisor?: string; localOrder?: Record<string, any> }
+  opts?: {
+    supervisor?: string;
+    localOrder?: Record<string, any>;
+    /** Token de supervisor para ESTA operación. No se guarda en la cola (caduca),
+     *  así que la operación exige conexión: sin servidor devuelve error. */
+    overrideToken?: string | null;
+  }
 ): Promise<ApiOrQueueResult<T>> {
   try { await waitForOfflineHydration(); } catch (error: any) {
     return { ok: false, queued: false, data: null, error: error.message };
@@ -322,10 +328,18 @@ export async function apiOrQueue<T = any>(
 
   // navigator.onLine solo conoce el Wi-Fi, no si Railway responde. Después
   // del primer timeout/5xx el circuito evita pagar otros 15s por operación.
-  const shouldQueueImmediately =
+  const requiresServer = opts?.overrideToken !== undefined;
+  const cannotSendNow =
     (typeof navigator !== 'undefined' && navigator.onLine === false) ||
-    isBackendCircuitOpen() || (targetRecord?.pending.length ?? 0) > 0 ||
-    useOfflineStore.getState().queue.some(tx => !tx.synced);
+    isBackendCircuitOpen() || (targetRecord?.pending.length ?? 0) > 0;
+  if (requiresServer && cannotSendNow) {
+    return { ok: false, queued: false, data: null,
+      error: 'Esta operación autorizada con PIN necesita conexión con el servidor. Revisa la red e inténtalo de nuevo.' };
+  }
+  // La bitácora de autorizaciones ('override') no es una venta pendiente: no debe
+  // mandar a la cola la acción que el supervisor acaba de autorizar.
+  const shouldQueueImmediately = !requiresServer && (cannotSendNow ||
+    useOfflineStore.getState().queue.some(tx => !tx.synced && tx.type !== 'override'));
 
   if (shouldQueueImmediately) {
     return queueResult<T>(transaction);
@@ -342,7 +356,13 @@ export async function apiOrQueue<T = any>(
     // demasiado cae a ECONNABORTED → isNetworkError → cola, en vez de colgar
     // la UI. Si el request lento SÍ llegó al server, la misma Idempotency-Key
     // en el replay garantiza que no se duplique (turno/orden únicos).
-    const cfg = { headers: { 'Idempotency-Key': txId }, timeout: QUEUE_TIMEOUT_MS };
+    const cfg = {
+      headers: {
+        'Idempotency-Key': txId,
+        ...(opts?.overrideToken ? { 'x-override-token': opts.overrideToken } : {}),
+      },
+      timeout: QUEUE_TIMEOUT_MS,
+    };
     const res =
       method === 'POST'
         ? await api.post<T>(resolvedPath, bodyOut, cfg)
@@ -358,6 +378,10 @@ export async function apiOrQueue<T = any>(
   } catch (err: any) {
     if (err?.code === AUTH_TOKEN_MISSING || isNetworkError(err)) {
       if (err?.code !== AUTH_TOKEN_MISSING) markBackendUnavailable();
+      if (requiresServer) {
+        return { ok: false, queued: false, data: null,
+          error: 'El servidor no respondió. Antes de reintentar, revisa si la cuenta ya aparece en Cobradas.' };
+      }
       return queueResult<T>(transaction);
     }
     // Error legítimo (4xx) — la UI debe mostrarlo. Exponemos status + cuerpo

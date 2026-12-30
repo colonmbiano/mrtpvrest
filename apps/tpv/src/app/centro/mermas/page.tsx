@@ -1,5 +1,6 @@
 "use client";
 
+import { bill } from "@/lib/format";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { AlertTriangle, Loader2, Plus, Trash2, X } from "lucide-react";
@@ -49,18 +50,16 @@ const REASON_LABELS: Record<WasteReason, string> = {
 };
 
 const REASON_TONES: Record<WasteReason, string> = {
-  EXPIRED: "bg-amber-500/15 text-amber-300 border-amber-500/30",
-  DAMAGED: "bg-rose-500/15 text-rose-300 border-rose-500/30",
-  COURTESY: "bg-sky-500/15 text-sky-300 border-sky-500/30",
-  OVERPREP: "bg-violet-500/15 text-violet-300 border-violet-500/30",
-  CONTAMINATION: "bg-red-500/15 text-red-300 border-red-500/30",
-  STAFF_MEAL: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
-  TEST_KITCHEN: "bg-indigo-500/15 text-indigo-300 border-indigo-500/30",
+  EXPIRED: "bg-warning-soft text-warning border-warning",
+  DAMAGED: "bg-danger-soft text-danger border-danger",
+  COURTESY: "bg-info-soft text-info border-info",
+  OVERPREP: "bg-info-soft text-info border-info",
+  CONTAMINATION: "bg-danger-soft text-danger border-danger",
+  STAFF_MEAL: "bg-success-soft text-success border-success",
+  TEST_KITCHEN: "bg-info-soft text-info border-info",
   OTHER: "bg-white/10 text-white/70 border-white/20",
 };
 
-const fmtMoney = (n: number) =>
-  n.toLocaleString("es-MX", { style: "currency", currency: "MXN", minimumFractionDigits: 0 });
 const fmtDate = (iso: string) =>
   new Date(iso).toLocaleString("es-MX", { timeZone: "America/Mexico_City", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
 
@@ -94,45 +93,45 @@ export default function CentroMermasPage() {
       <section className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
         <div className="flex flex-wrap gap-5">
           <div className="flex flex-col">
-            <span className="text-[9px] font-semibold tracking-[0.25em] text-white/40 uppercase">Total registros</span>
+            <span className="text-[12px] font-semibold text-tx-sec">Total registros</span>
             <span className="text-xl font-black text-white tabular-nums">{rows?.length ?? "—"}</span>
           </div>
           <div className="flex flex-col">
-            <span className="text-[9px] font-semibold tracking-[0.25em] text-white/40 uppercase">Costo acumulado</span>
-            <span className="text-xl font-black text-rose-300 tabular-nums">{fmtMoney(totalCost)}</span>
+            <span className="text-[12px] font-semibold text-tx-sec">Costo acumulado</span>
+            <span className="text-xl font-black text-danger tabular-nums">{bill(totalCost)}</span>
           </div>
         </div>
         <button
           onClick={() => setModalOpen(true)}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-[12px] font-black text-[var(--brand-fg)] bg-[var(--brand)] shadow-[0_10px_30px_var(--brand-glow)] active:scale-95 transition-all"
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-[12px] font-black text-[var(--brand-fg)] bg-[var(--brand)] active:scale-95 transition-all"
         >
           <Plus size={14} strokeWidth={3} /> Registrar merma
         </button>
       </section>
 
       {error && (
-        <div className="p-4 rounded-2xl bg-red-500/10 border border-red-500/30 text-red-200 text-sm font-semibold flex items-center gap-2">
+        <div className="p-4 rounded-2xl bg-danger-soft border border-danger text-danger text-sm font-semibold flex items-center gap-2">
           <AlertTriangle size={16} /> {error}
         </div>
       )}
 
       {!rows ? (
-        <div className="flex flex-col items-center justify-center py-20 text-white/40">
+        <div className="flex flex-col items-center justify-center py-20 text-tx-sec">
           <Loader2 className="animate-spin mb-3" size={26} />
-          <span className="text-[10px] font-semibold uppercase tracking-[0.3em]">Cargando mermas…</span>
+          <span className="text-[12px] font-semibold">Cargando mermas…</span>
         </div>
       ) : rows.length === 0 ? (
-        <div className="rounded-2xl bg-white/5 border border-white/10 p-10 text-center text-white/40">
+        <div className="rounded-2xl bg-white/5 border border-white/10 p-10 text-center text-tx-sec">
           <Trash2 size={28} className="mx-auto mb-3 opacity-40" />
           <p className="text-sm font-semibold">Sin mermas registradas todavía.</p>
-          <p className="text-[11px] mt-1">Pulsa &quot;Registrar merma&quot; para empezar.</p>
+          <p className="text-[12px] mt-1">Pulsa &quot;Registrar merma&quot; para empezar.</p>
         </div>
       ) : (
         <div className="rounded-2xl bg-white/5 border border-white/10 overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left">
               <thead className="border-b border-white/10 bg-white/5">
-                <tr className="text-[10px] font-semibold tracking-[0.14em] uppercase text-white/40">
+                <tr className="text-[12px] font-semibold text-tx-sec">
                   <th className="px-3 py-3">Fecha</th>
                   <th className="px-3 py-3">Ingrediente</th>
                   <th className="px-3 py-3">Cantidad</th>
@@ -148,18 +147,18 @@ export default function CentroMermasPage() {
                     <td className="px-3 py-3">
                       <div className="text-sm font-bold text-white">{r.ingredient?.name}</div>
                       {r.reasonDetail && (
-                        <div className="text-[10px] text-white/40 mt-0.5">{r.reasonDetail}</div>
+                        <div className="text-[12px] text-tx-sec mt-0.5">{r.reasonDetail}</div>
                       )}
                     </td>
                     <td className="px-3 py-3 text-sm font-semibold text-white tabular-nums">
                       {r.quantity} {r.ingredient?.unit || r.unit}
                     </td>
                     <td className="px-3 py-3">
-                      <span className={`inline-block px-2.5 py-1 rounded-md border text-[10px] font-semibold uppercase tracking-widest ${REASON_TONES[r.reason]}`}>
+                      <span className={`inline-block px-2.5 py-1 rounded-md border text-[12px] font-semibold ${REASON_TONES[r.reason]}`}>
                         {REASON_LABELS[r.reason] || r.reason}
                       </span>
                     </td>
-                    <td className="px-3 py-3 text-sm font-semibold text-rose-300 tabular-nums">{fmtMoney(r.costImpact)}</td>
+                    <td className="px-3 py-3 text-sm font-semibold text-danger tabular-nums">{bill(r.costImpact)}</td>
                     <td className="px-3 py-3 text-[12px] text-white/60">{r.registeredBy?.name || "—"}</td>
                   </tr>
                 ))}
@@ -264,20 +263,20 @@ function RegisterWasteModal({ onClose, onSuccess }: { onClose: () => void; onSuc
 
         {/* Ingrediente */}
         <section className="mb-4">
-          <label className="text-[10px] font-semibold tracking-[0.14em] text-white/40 uppercase mb-1.5 block">
+          <label className="text-[12px] font-semibold text-tx-sec mb-1.5 block">
             Ingrediente
           </label>
           {selected ? (
             <div className="flex items-center justify-between p-3 rounded-xl bg-[var(--brand-soft)] border border-[var(--brand)]">
               <div>
                 <div className="text-sm font-bold text-white">{selected.name}</div>
-                <div className="text-[11px] text-white/50 tabular-nums">
-                  Stock: {selected.stock} {selected.unit} · Costo {fmtMoney(selected.cost)} / {selected.unit}
+                <div className="text-[12px] text-tx-sec tabular-nums">
+                  Stock: {selected.stock} {selected.unit} · Costo {bill(selected.cost)} / {selected.unit}
                 </div>
               </div>
               <button
                 onClick={() => { setSelected(null); setQuantity(""); }}
-                className="text-[11px] font-bold text-[var(--brand)] hover:text-[var(--brand)]"
+                className="text-[12px] font-bold text-[var(--brand)] hover:text-[var(--brand)]"
               >
                 Cambiar
               </button>
@@ -293,9 +292,9 @@ function RegisterWasteModal({ onClose, onSuccess }: { onClose: () => void; onSuc
               />
               <ul className="mt-1.5 max-h-48 overflow-auto rounded-xl border border-white/5 divide-y divide-white/5">
                 {!ingredients ? (
-                  <li className="p-3 text-[11px] text-white/40 text-center">Cargando…</li>
+                  <li className="p-3 text-[12px] text-tx-sec text-center">Cargando…</li>
                 ) : filtered.length === 0 ? (
-                  <li className="p-3 text-[11px] text-white/40 text-center">
+                  <li className="p-3 text-[12px] text-tx-sec text-center">
                     Sin coincidencias o sin stock.
                   </li>
                 ) : (
@@ -306,7 +305,7 @@ function RegisterWasteModal({ onClose, onSuccess }: { onClose: () => void; onSuc
                         className="w-full text-left px-3 py-2.5 flex items-center justify-between hover:bg-white/5 active:bg-white/10"
                       >
                         <span className="text-sm font-bold text-white">{i.name}</span>
-                        <span className="text-[11px] text-white/40 tabular-nums">{i.stock} {i.unit}</span>
+                        <span className="text-[12px] text-tx-sec tabular-nums">{i.stock} {i.unit}</span>
                       </button>
                     </li>
                   ))
@@ -318,7 +317,7 @@ function RegisterWasteModal({ onClose, onSuccess }: { onClose: () => void; onSuc
 
         {/* Cantidad */}
         <section className="mb-4">
-          <label className="text-[10px] font-semibold tracking-[0.14em] text-white/40 uppercase mb-1.5 block">
+          <label className="text-[12px] font-semibold text-tx-sec mb-1.5 block">
             Cantidad ({selected?.unit || "unidad"})
           </label>
           <input
@@ -333,7 +332,7 @@ function RegisterWasteModal({ onClose, onSuccess }: { onClose: () => void; onSuc
             className="w-full px-3 py-2.5 rounded-xl bg-white/5 border border-white/10 text-white text-lg font-bold tabular-nums focus:outline-none focus:border-[var(--brand)] disabled:opacity-50"
           />
           {selected && qtyNum > selected.stock && (
-            <p className="text-[11px] text-rose-300 mt-1">
+            <p className="text-[12px] text-danger mt-1">
               Excede el stock disponible ({selected.stock} {selected.unit}).
             </p>
           )}
@@ -341,7 +340,7 @@ function RegisterWasteModal({ onClose, onSuccess }: { onClose: () => void; onSuc
 
         {/* Razón */}
         <section className="mb-4">
-          <label className="text-[10px] font-semibold tracking-[0.14em] text-white/40 uppercase mb-1.5 block">
+          <label className="text-[12px] font-semibold text-tx-sec mb-1.5 block">
             Razón
           </label>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
@@ -349,7 +348,7 @@ function RegisterWasteModal({ onClose, onSuccess }: { onClose: () => void; onSuc
               <button
                 key={r}
                 onClick={() => setReason(r)}
-                className={`px-2.5 py-2 rounded-xl text-[11px] font-bold transition-all ${
+                className={`px-2.5 py-2 rounded-xl text-[12px] font-bold transition-all ${
                   reason === r
                     ? "text-[var(--brand-fg)] bg-[var(--brand)]"
                     : "text-white/70 bg-white/5 border border-white/10 hover:bg-white/10"
@@ -363,7 +362,7 @@ function RegisterWasteModal({ onClose, onSuccess }: { onClose: () => void; onSuc
 
         {/* Detalle */}
         <section className="mb-5">
-          <label className="text-[10px] font-semibold tracking-[0.14em] text-white/40 uppercase mb-1.5 block">
+          <label className="text-[12px] font-semibold text-tx-sec mb-1.5 block">
             Nota (opcional)
           </label>
           <textarea
@@ -376,7 +375,7 @@ function RegisterWasteModal({ onClose, onSuccess }: { onClose: () => void; onSuc
         </section>
 
         {err && (
-          <div className="mb-4 p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-200 text-[12px] font-semibold">
+          <div className="mb-4 p-3 rounded-xl bg-danger-soft border border-danger text-danger text-[12px] font-semibold">
             {err}
           </div>
         )}

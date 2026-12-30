@@ -49,7 +49,7 @@ export default function TPVInstallPrompt() {
         <h3 className="text-xs font-bold text-white tracking-wide">
           Instalar TPV en esta PC
         </h3>
-        <p className="text-[11px] text-white/50 leading-tight mt-0.5">
+        <p className="text-[12px] text-tx-sec leading-tight mt-0.5">
           Abre en pantalla completa y opera 100% offline.
         </p>
       </div>
@@ -62,7 +62,7 @@ export default function TPVInstallPrompt() {
       </button>
       <button
         onClick={() => setDismissed(true)}
-        className="text-white/40 hover:text-white/80 p-1 shrink-0"
+        className="text-tx-sec hover:text-white/80 p-1 shrink-0"
         aria-label="Cerrar aviso de instalación"
       >
         <X size={14} />

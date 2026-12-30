@@ -1,12 +1,12 @@
 "use client";
 import React, { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Trash2, ShoppingCart, User, UtensilsCrossed, MapPin, Phone, Home, Receipt, Save, Zap, Users } from "lucide-react";
+import { Armchair, MapPin, Phone, Trash2, User } from "lucide-react";
 import TicketLine from "@/components/pos/TicketLine";
-import PaymentModal, { type PaymentTip } from "@/components/pos/PaymentModal";
+import PaymentModal, { transferAccountFrom, type PaymentCharge, type PaymentResult } from "@/components/pos/PaymentModal";
+import { paymentSettings } from "@/lib/payment-settings";
 import TablePickerModal, { type TableLite } from "@/components/pos/TablePickerModal";
 import GuestCountModal from "@/components/pos/GuestCountModal";
-import ConfirmModal from "@/components/pos/ConfirmModal";
 import ManagerOverrideModal from "@/components/ManagerOverrideModal";
 import OrderTypeToggle from "@/components/pos/OrderTypeToggle";
 import BodyPortal from "@/components/ui/BodyPortal";
@@ -20,7 +20,9 @@ import { useKitchenConfig, usePrinters, useFullTicketConfig, useReceiptIdentity,
 import { useDualScreen } from "@/hooks/useDualScreen";
 import type { CartSnapshot } from "@/lib/dual-screen/channel";
 import { hapticMedium, hapticSuccess, hapticError } from "@/lib/haptics";
-import { requestControlText } from "@/lib/request-control-text";
+import { confirmDialog, requestControlText } from "@/lib/dialogs";
+import { money } from "@/lib/format";
+import { TouchButton } from "@/components/ui/TouchButton";
 import api from "@/lib/api";
 import { apiOrQueue } from "@/lib/offline";
 import { getLocalOrders, loadOrder } from "@/lib/order-repository";
@@ -29,7 +31,8 @@ import { toast } from "sonner";
 import {
   printKitchenTickets,
   printCustomerReceipt,
-  printSplitReceipts,
+  receiptItemPricing,
+  printSplitReceipts, printEqualSplitReceipts, openDrawerForCash,
   comboKitchenDetail,
   type TicketItem,
 } from "@/lib/printer-tcp";
@@ -170,15 +173,6 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
   const [overrideOpen, setOverrideOpen] = useState(false);
   const overrideItemRef = React.useRef<any | null>(null);
 
-  // Confirmación in-app para anular líneas/extras ya enviados. Reemplaza
-  // window.confirm(): en la APK el confirm nativo bloquea el hilo / no siempre
-  // se muestra, y el cajero veía la app "trabada" sin que se abriera nada.
-  const [confirmState, setConfirmState] = useState<
-    | { kind: "void-item"; item: any; label: string }
-    | { kind: "void-modifier"; item: any; modRowId: string; modLabel: string; label: string }
-    | null
-  >(null);
-
   // Ejecuta el DELETE de una línea ya enviada + post-acciones (ticket de
   // anulación, recarga, toast). Si el backend lo rechaza por falta de permiso
   // (cancel_items), abre el modal de PIN de supervisor para autorizar en el
@@ -212,20 +206,26 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
     void printVoidTicket(item);
   };
 
-  // Abre la confirmación in-app (ver confirmState). El borrado real ocurre en
-  // performRemovePreviousItem cuando el cajero confirma en el modal.
-  const removePreviousItem = (item: any) => {
+  const removePreviousItem = async (item: any) => {
     const label = item.menuItem?.name || item.name || "este producto";
-    setConfirmState({ kind: "void-item", item, label });
+    const ok = await confirmDialog({
+      title: `¿Anular ${label}?`,
+      message: "Se quita de la cuenta y cocina recibe un ticket de anulación.",
+      confirmLabel: "Anular",
+      danger: true,
+    });
+    if (ok) await performRemovePreviousItem(item);
   };
 
   // Quitar UN solo extra de un producto ya en la cuenta (aún no servido/cobrado).
   // No anula el producto: el backend resta el cobro del extra y recalcula totales.
-  const removePreviousItemModifier = (item: any, modRowId: string) => {
+  const removePreviousItemModifier = async (item: any, modRowId: string) => {
     const mod = (item.modifiers || []).find((m: any) => m.id === modRowId);
     const modLabel = mod?.modifier?.name || mod?.name || "extra";
     const label = item.menuItem?.name || item.name || "producto";
-    setConfirmState({ kind: "void-modifier", item, modRowId, modLabel, label });
+    if (await confirmDialog({ title: `¿Quitar ${modLabel}?`, message: `Se quita de ${label} y se descuenta de la cuenta.`, confirmLabel: "Quitar", danger: true })) {
+      await performRemovePreviousItemModifier(item, modRowId, modLabel);
+    }
   };
 
   // Ejecuta el DELETE del extra tras confirmar. Recarga el historial (rápido) y
@@ -245,7 +245,7 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
 
   const changePreviousItemQty = async (item: any, delta: number) => {
     const nextQty = (item.quantity || 1) + delta;
-    if (nextQty < 1) { removePreviousItem(item); return; }
+    if (nextQty < 1) { await removePreviousItem(item); return; }
     try {
       await api.put(`/api/orders/items/${item.id}`, { quantity: nextQty });
       await reloadPreviousItems();
@@ -271,27 +271,6 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
   // están presentes; caso contrario default [10,15,20] por consistencia
   // con el printer service y el schema de Restaurant.
   const tpvConfig = useTpvConfig();
-  const tipSuggestions = useMemo<number[]>(() => {
-    const raw = (tpvConfig?.extra as Record<string, unknown> | undefined)?.tipSuggestions;
-    if (Array.isArray(raw)) {
-      const nums = raw
-        .map((n) => Number(n))
-        .filter((n) => Number.isFinite(n) && n > 0 && n <= 50);
-      if (nums.length > 0) return nums;
-    }
-    if (typeof raw === "string") {
-      try {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          const nums = parsed
-            .map((n: unknown) => Number(n))
-            .filter((n: number) => Number.isFinite(n) && n > 0 && n <= 50);
-          if (nums.length > 0) return nums;
-        }
-      } catch { /* ignore */ }
-    }
-    return [10, 15, 20];
-  }, [tpvConfig]);
 
   const {
     getActiveTicket,
@@ -305,6 +284,13 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
 
   const ticket = getActiveTicket();
   const hasItems = ticket.items.length > 0;
+  // En tablet chica caben tres renglones: al agregar, la lista baja al nuevo.
+  const listRef = React.useRef<HTMLDivElement>(null);
+  const lineCountRef = React.useRef(ticket.items.length);
+  React.useEffect(() => {
+    if (ticket.items.length > lineCountRef.current) listRef.current?.scrollTo?.({ top: listRef.current.scrollHeight });
+    lineCountRef.current = ticket.items.length;
+  }, [ticket.items.length]);
 
   // Búsqueda del cliente por teléfono (debounce 400ms). Best-effort: si falla
   // la red no rompe el flujo de cobro. Sólo autocompleta campos vacíos para no
@@ -356,13 +342,9 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
 
   // Badge "cliente frecuente" reutilizado en TAKEOUT y DELIVERY.
   const customerHintBadge = customerHint && customerHint.ordersCount > 0 ? (
-    <div className="flex items-center gap-1.5 px-1 text-[9px] font-semibold uppercase tracking-[0.16em] text-emerald-400/90">
-      <User size={11} className="shrink-0" />
-      <span>
-        Cliente frecuente · {customerHint.ordersCount}{" "}
-        {customerHint.ordersCount === 1 ? "pedido" : "pedidos"}
-      </span>
-    </div>
+    <p className="px-1 text-[13px] text-success">
+      Cliente frecuente · {customerHint.ordersCount} {customerHint.ordersCount === 1 ? "pedido" : "pedidos"}
+    </p>
   ) : null;
 
   const historySubtotal = useMemo(() =>
@@ -378,11 +360,9 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
   // orden cargada con items (si no, no hay envío que mostrar).
   const deliveryFee = previousItems.length > 0 ? orderDeliveryFee : 0;
   const total = subtotal - ticket.discount - (activeOrderId ? orderPromoDiscount : 0) + deliveryFee;
-  // Desglose fiscal MX: precios mostrados llevan IVA incluido. La base se toma
-  // del monto realmente cobrado (total, ya con descuento y envío), igual que el
-  // recibo (ivaBreakdown(total)); subtotal sin IVA = total / 1.16.
-  const subtotalSinIva = total / (1 + IVA_RATE);
-  const ivaAmount = total - subtotalSinIva;
+  // Desglose fiscal MX: los precios llevan IVA incluido y la base es lo que
+  // realmente se cobra (con descuento y envío), igual que en el recibo.
+  const ivaAmount = total - total / (1 + IVA_RATE);
 
   // ── Doble pantalla (pantalla de cliente) ──────────────────────────────
   // Empuja el carrito en vivo al segundo monitor. No-op si está apagado.
@@ -640,14 +620,11 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
           // La mesa ya tiene una cuenta abierta. NO encimamos: confirmamos.
           const ex = res.conflict.existingOrder || {};
           const mesa = ticket.tableName || ticket.table || "";
-          const proceed =
-            typeof window !== "undefined" &&
-            window.confirm(
-              `La mesa ${mesa} ya tiene la cuenta ${ex.orderNumber ?? ""} abierta` +
-                (ex.total != null ? ` ($${ex.total})` : "") +
-                `.\n\n¿Agregar estos productos a esa cuenta?\n\n` +
-                `Cancela para elegir otra mesa o cobrar la cuenta que ya existe.`,
-            );
+          const proceed = await confirmDialog({
+            title: `${mesa || "La mesa"} ya tiene una cuenta abierta`,
+            message: `Es la #${ex.orderNumber ?? ""}${ex.total != null ? ` por ${money(ex.total)}` : ""}. ¿Agregas estos productos a esa cuenta?`,
+            confirmLabel: "Agregar",
+          });
           if (!proceed) {
             toast.info("Operación cancelada — la cuenta existente no se tocó");
             return;
@@ -705,7 +682,7 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
           });
           if (printResult.failed.length > 0) {
             toast.warning(
-              `Pedido guardado, pero la comanda no imprimio: ${
+              `Pedido guardado, pero la comanda no se imprimió: ${
                 printResult.failed[0]?.error || "No hay una impresora disponible"
               }`,
             );
@@ -717,7 +694,7 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
         } catch (printError) {
           const message =
             printError instanceof Error ? printError.message : "Error de impresion";
-          toast.warning(`Pedido guardado, pero la comanda no imprimio: ${message}`);
+          toast.warning(`Pedido guardado, pero la comanda no se imprimió: ${message}`);
         }
       })();
 
@@ -747,16 +724,32 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
     }
   };
 
-  const handleProcessPayment = async (
-    method: string,
-    tip?: PaymentTip,
-    driverId?: string | null,
-    printReceipt?: boolean,
-    account?: { employeeId: string; discountPct: number | null } | null,
-    payments?: { method: string; amount: number }[],
-  ) => {
-    if (!historyReady || (ticket.items.length === 0 && previousItems.length === 0)) return;
-    if (processing) return; // evita doble cobro / ronda duplicada por doble-tap
+  // Recibo del último cobro, para la pantalla de cambio.
+  const printPaidReceiptRef = React.useRef<
+    (() => Promise<{ ok: number; failed: Array<{ name: string; error: string }> }>) | null
+  >(null);
+  const handlePrintPaidReceipt = async () => {
+    const res = await printPaidReceiptRef.current?.();
+    if (!res || (res.ok > 0 && res.failed.length === 0)) return;
+    const reason = res.failed[0]?.error || "no hay impresora de caja activa";
+    toast.error("No se pudo imprimir el ticket: " + reason);
+    throw new Error(reason);
+  };
+
+  // Deja el ticket en blanco para la siguiente venta.
+  const resetTicket = () => {
+    clearActiveItems();
+    clearActiveOrder();
+    setPreviousItems([]); setOrderDeliveryFee(0);
+    updateTicket({ name: "", address: "", phone: "", discount: 0 });
+  };
+
+  // null = el cobro no se registró (ya se avisó por qué).
+  const handleProcessPayment = async ({
+    method, tip, driverId, printReceipt, account, payments, split, overrideToken,
+  }: PaymentCharge): Promise<PaymentResult | null> => {
+    if (!historyReady || (ticket.items.length === 0 && previousItems.length === 0)) return null;
+    if (processing) return null; // evita doble cobro / ronda duplicada por doble-tap
     setProcessing(true);
     try {
       // Cobro "a cuenta de empleado": la orden se crea SIN pagar y se cierra con
@@ -765,17 +758,24 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
       let discountReason = ticket.discountReason;
       if (ticket.discount > 0 && (!discountReason || discountReason.trim().length < 5)) {
         const reason = await requestControlText("Motivo del descuento de este ticket:");
-        if (!reason) return;
+        if (!reason) return null;
         discountReason = reason;
         updateTicket({ discountReason: reason });
       }
       const isEmployeeAccount = method === "EMPLOYEE_ACCOUNT";
       if (isEmployeeAccount) {
-        if (!account?.employeeId) { toast.error("Selecciona un empleado"); return; }
+        if (!account?.employeeId) { toast.error("Selecciona un empleado"); return null; }
         if (typeof navigator !== "undefined" && !navigator.onLine) {
           toast.error("El cobro a cuenta de empleado requiere conexión");
-          return;
+          return null;
         }
+      }
+      // Autorizado con PIN: el permiso viaja en cada paso de ESTE cobro y ninguno
+      // puede quedarse en cola (el permiso caduca).
+      const authorized = { overrideToken };
+      if (overrideToken !== undefined && typeof navigator !== "undefined" && !navigator.onLine) {
+        toast.error("La cortesía autorizada con PIN requiere conexión");
+        return null;
       }
       const tipAmount = tip?.amount ?? 0;
       // Datos del cliente plegados en el propio cobro: antes iban en un
@@ -795,9 +795,12 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
       // `{ payments, tip }` y la orden queda MIXED; el servidor re-valida el
       // cuadre. Sin renglones, sigue el método único de siempre.
       const isMixed = method === "MIXED" && Array.isArray(payments) && payments.length > 0;
-      const payBody: Record<string, unknown> = isMixed
-        ? { payments, tip: tipAmount, ...detailsPayload }
-        : { paymentMethod: method, ...detailsPayload };
+      const tipPayload = isMixed || tipAmount > 0 ? { tip: tipAmount } : {};
+      const payBody: Record<string, unknown> = {
+        ...(isMixed ? { payments } : { paymentMethod: method }),
+        ...tipPayload,
+        ...detailsPayload,
+      };
       const itemsPayload = buildItemsPayload();
       const printItems = buildTicketItems();
 
@@ -818,11 +821,11 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
             "POST",
             `/api/orders/${activeOrderId}/items`,
             { items: itemsPayload },
-            localOrderOptions(),
+            { ...localOrderOptions(), ...authorized },
           );
           if (!addRes.ok) {
             toast.error("Error al enviar ronda: " + (addRes.error || ""));
-            return;
+            return null;
           }
           queued = queued || addRes.queued;
           order = addRes.data;
@@ -836,10 +839,11 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
             "PUT",
             `/api/orders/${activeOrderId}/discount`,
             { type: "fixed", value: ticket.discount, reason: discountReason },
+            authorized,
           );
           if (!discountRes.ok) {
             toast.error("No se pudo guardar el descuento: " + (discountRes.error || ""));
-            return;
+            return null;
           }
           queued = queued || discountRes.queued;
           if (discountRes.data) order = { ...order, ...discountRes.data };
@@ -866,12 +870,10 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
           status: isEmployeeAccount ? "CONFIRMED" : "DELIVERED",
           // Cobro mixto al crear-y-pagar: el backend valida el cuadre y crea un
           // payment_transactions por método dentro de la misma transacción.
-          ...(isMixed ? { payments, tip: tipAmount } : {}),
-          notes: tip && tip.percent > 0
-            ? `Propina ${tip.percent}% ($${tipAmount.toFixed(2)})`
-            : undefined,
+          ...(isMixed ? { payments } : {}),
+          ...tipPayload,
         };
-        const createRes = await apiOrQueue<any>("order", "POST", "/api/orders/tpv", orderData, localOrderOptions());
+        const createRes = await apiOrQueue<any>("order", "POST", "/api/orders/tpv", orderData, { ...localOrderOptions(), ...authorized });
 
         if (
           !createRes.ok &&
@@ -884,28 +886,25 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
           // productos a ESA cuenta y cobramos el total junto.
           const ex = createRes.conflict.existingOrder || {};
           const mesa = ticket.tableName || ticket.table || "";
-          const proceed =
-            typeof window !== "undefined" &&
-            window.confirm(
-              `La mesa ${mesa} ya tiene la cuenta ${ex.orderNumber ?? ""} abierta` +
-                (ex.total != null ? ` ($${ex.total})` : "") +
-                `.\n\n¿Agregar estos productos a esa cuenta y cobrarla completa?\n\n` +
-                `Cancela para revisar la cuenta existente antes de cobrar.`,
-            );
+          const proceed = await confirmDialog({
+            title: `${mesa || "La mesa"} ya tiene una cuenta abierta`,
+            message: `Es la #${ex.orderNumber ?? ""}${ex.total != null ? ` por ${money(ex.total)}` : ""}. ¿Agregas estos productos y la cobras completa?`,
+            confirmLabel: "Agregar y cobrar",
+          });
           if (!proceed) {
             toast.info("Cobro cancelado — la cuenta existente no se tocó");
-            return;
+            return null;
           }
           const addRes = await apiOrQueue<any>(
             "order",
             "POST",
             `/api/orders/${ex.id}/items`,
             { items: itemsPayload },
-            localOrderOptions(),
+            { ...localOrderOptions(), ...authorized },
           );
           if (!addRes.ok) {
             toast.error("Error al agregar a la cuenta: " + (addRes.error || ""));
-            return;
+            return null;
           }
           if (ticket.discount > 0) {
             const discRes = await apiOrQueue<any>(
@@ -913,10 +912,11 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
               "PUT",
               `/api/orders/${ex.id}/discount`,
               { type: "fixed", value: ticket.discount, reason: discountReason },
+              authorized,
             );
             if (!discRes.ok) {
               toast.error("No se pudo guardar el descuento: " + (discRes.error || ""));
-              return;
+              return null;
             }
           }
           queued = queued || addRes.queued;
@@ -927,7 +927,7 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
         } else {
           if (!createRes.ok) {
             toast.error("Error al crear orden: " + (createRes.error || ""));
-            return;
+            return null;
           }
           queued = queued || createRes.queued;
           order = createRes.data;
@@ -945,7 +945,7 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
         // servidor para aplicar el descuento y generar el EmployeeCharge.
         if (!payableOrderId || queued) {
           toast.error("No se pudo cargar a cuenta (sin conexión o sin orden)");
-          return;
+          return null;
         }
         try {
           const { data } = await api.post(`/api/orders/${payableOrderId}/charge-to-employee`, {
@@ -955,7 +955,7 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
           if (data?.order) order = { ...order, ...data.order };
         } catch (e: any) {
           toast.error("No se pudo cargar a cuenta: " + (e?.response?.data?.error || e?.message || "fallo"));
-          return;
+          return null;
         }
       } else {
         // El create de orden nueva ya marca PAID cuando manda status=DELIVERED +
@@ -969,10 +969,11 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
             "PUT",
             `/api/orders/${payableOrderId}/payment`,
             payBody,
+            authorized,
           );
           if (!payRes.ok) {
             toast.error("Error al cobrar: " + (payRes.error || ""));
-            return;
+            return null;
           }
           queued = queued || payRes.queued;
           if (payRes.data) order = { ...order, ...payRes.data };
@@ -1041,8 +1042,7 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
         paymentMethod: method,
         // Cobro mixto: el recibo imprime el desglose por método bajo "Pago".
         paymentBreakdown: isMixed ? payments : undefined,
-        tipPercent: tip?.percent ?? 0,
-        tipAmount,
+        tip: tipAmount,
         paid: true, // el recibo se imprime al cobrar → orden pagada
       };
       const guests = ticket.numberOfGuests ?? 0;
@@ -1065,43 +1065,37 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
       // El recibo de cuenta solo se imprime si el cajero activó el toggle
       // "Imprimir ticket" en la pantalla de cobro (default apagado). La comanda
       // de cocina no depende de esto (va sola más abajo si hay items nuevos).
-      if (printReceipt) {
-        if (isDineInSplit) {
-          printSplitReceipts(
-            printers,
-            { ...receiptIdentity, ...ticketContext, ...totals, ...receiptExtras, items: receiptItems },
-            guests,
-          ).catch(() => {});
-        } else {
-          printCustomerReceipt(printers, {
-            ...receiptIdentity,
-            ...ticketContext,
-            ...totals,
-            ...receiptExtras,
-            items: receiptItems,
-          }).catch(() => {});
-        }
-      }
+      const receipt = { ...receiptIdentity, ...ticketContext, ...totals, ...receiptExtras, items: receiptItems };
+      // Se guarda para poder imprimirlo desde la pantalla de cambio, cuando el
+      // ticket ya se limpió.
+      printPaidReceiptRef.current = () => {
+        if (split?.kind === "EQUAL") return printEqualSplitReceipts(printers, receipt, split.amounts.length, split);
+        if (split) return printSplitReceipts(printers, receipt, split.amounts.length, split);
+        return isDineInSplit
+          ? printSplitReceipts(printers, receipt, guests)
+          : printCustomerReceipt(printers, receipt);
+      };
+      if (printReceipt) void handlePrintPaidReceipt().catch(() => {});
 
-      toast.success(
-        queued ? "Cobro en cola · se registrara al volver la red" : "Cobro procesado",
-      );
+      if (!isEmployeeAccount) openDrawerForCash(printers, method, payments);
+
+      if (queued) toast.success("Cobro en cola · se registrará al volver la red");
+      // En efectivo ya lo dice la pantalla de cambio.
+      else if (method !== "CASH") toast.success("Cobro procesado");
 
       // Limpieza post-pago — reset completo para que la próxima venta
       // arranque en limpio (items, orden activa, rondas, cliente y descuento).
-      clearActiveItems();
-      clearActiveOrder();
-      setPreviousItems([]); setOrderDeliveryFee(0);
-      updateTicket({ name: "", address: "", phone: "", discount: 0 });
-      setShowPayment(false);
+      resetTicket();
 
       // Comanda de cocina (solo si había items nuevos) — sigue automática.
       if (printItems.length > 0) {
         printKitchenTickets(printers, { ...ticketContext, items: printItems, config: kitchenConfig ?? undefined })
           .catch(() => { /* silencio */ });
       }
+      return { total: totals.total };
     } catch (error: any) {
       toast.error("Error al cobrar: " + (error.response?.data?.error || error.message));
+      return null;
     } finally {
       setProcessing(false);
     }
@@ -1111,10 +1105,7 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
   const orderItemsToTicketItems = (items: any[]): TicketItem[] => {
     return items.map(it => ({
       name: it.menuItem?.name || it.name,
-      quantity: it.quantity,
-      weightKg: it.weightKg != null ? Number(it.weightKg) : null,
-      unit: it.menuItem?.unit ?? it.unit ?? null,
-      price: it.price,
+      ...receiptItemPricing(it),
       notes: it.notes,
       seatNumber: it.seatNumber ?? null,
       kitchenDetail: comboKitchenDetail(it.menuItem),
@@ -1136,14 +1127,19 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
   // activa (activeOrderId) y las rondas anteriores cargadas; si no, el
   // subtotal "fantasma" y la orden del backend seguían pegados y la próxima
   // venta se metía a la misma orden.
-  const handleClearTicket = () => {
+  const handleClearTicket = async () => {
     // Vaciar el ticket es destructivo (borra la comanda en construcción).
     // Si hay algo cargado, pedir confirmación para evitar perderlo por un
     // tap accidental en el basurero.
     const hasSomething = ticket.items.length > 0 || previousItems.length > 0;
-    if (hasSomething && !window.confirm("¿Vaciar el ticket? Se quitarán todos los productos de esta cuenta.")) {
-      return;
-    }
+    if (hasSomething && !(await confirmDialog({
+      title: "¿Vaciar el ticket?",
+      message: activeOrderId
+        ? "Se descartan los productos nuevos. La cuenta guardada no cambia."
+        : "Se quitan todos los productos.",
+      confirmLabel: "Vaciar",
+      danger: true,
+    }))) return;
     clearActiveItems();
     clearActiveOrder();
     setPreviousItems([]); setOrderDeliveryFee(0);
@@ -1160,136 +1156,66 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
 
   return (
     <aside
-      className="w-full h-full min-h-0 bg-[var(--bg)] flex flex-col relative z-20 overflow-hidden"
+      className="relative z-20 flex h-full min-h-0 w-full flex-col overflow-hidden bg-surf-0 text-tx-pri"
     >
-      {/* HEADER DEL TICKET */}
-      <div className="flex shrink-0 flex-col gap-2.5 border-b border-white/10 bg-[var(--bg)] p-3">
+      <div className="flex shrink-0 flex-col gap-2 border-b border-bd p-3">
         <OrderTypeToggle
           active={ticket.type}
           // Marketplace: el tipo (domicilio/recoger) lo eligió el cliente; solo se muestra el suyo.
           onChange={(type) => { if (!itemsLocked) updateTicket({ type }); }}
           allowedTypes={itemsLocked ? [ticket.type] : tpvConfig.allowedOrderTypes}
         />
-        <div className="flex items-center justify-between">
-          <h2 className="min-w-0 flex-1 truncate text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-400">
-            {activeTicketName || "Orden en curso"}
+        {activeOrderId && (
+          <h2 className="truncate px-1 text-[15px] font-semibold">
+            Cuenta {activeOrderNumber ? `#${String(activeOrderNumber).replace(/^#/, "")}` : "abierta"}{activeTicketName && ` · ${activeTicketName}`}
           </h2>
-          <span className="rounded-md border border-[var(--brand)] bg-[var(--brand-soft)] px-2 py-1 text-[9px] font-semibold uppercase tracking-widest text-[var(--brand)]">
-            ID: {String(ticket.id).slice(-4)}
-          </span>
-        </div>
+        )}
 
         <div className="flex gap-2">
-          {ticket.type !== "DINE_IN" ? (
-            <div className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-lg border border-white/10 bg-[var(--surface-1)] px-3 transition-all focus-within:border-[var(--brand)]">
-              <User size={15} className="text-zinc-600 shrink-0" />
-              <input
-                placeholder="Nombre del cliente..."
-                className="bg-transparent border-none outline-none text-xs font-bold text-white w-full placeholder:text-zinc-600 placeholder:font-bold tracking-tight"
-                value={ticket.name || ""}
-                onChange={(e) => useTicketStore.getState().updateTicket({ name: e.target.value })}
-              />
-            </div>
-          ) : (
+          {ticket.type === "DINE_IN" ? (
             <button
               type="button"
               onClick={() => setEditingGuests(true)}
-              className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-lg border border-white/10 bg-[var(--surface-1)] px-3 text-zinc-400 transition-all active:scale-[0.98] active:border-[var(--brand)]"
-              aria-label="Editar comensales"
+              className="flex h-[48px] min-w-0 flex-1 items-center gap-2 rounded-md border border-bd-strong bg-surf-2 px-3 text-left active:bg-surf-hover"
+              aria-label="Cambiar número de personas"
             >
-              <MapPin size={15} className="text-emerald-400/70 shrink-0" />
-              <span className="text-[11px] font-semibold uppercase tracking-[0.14em] truncate">
-                {ticket.tableName || ticket.table || "Sin mesa"}
-              </span>
-              <span className="ml-auto flex items-center gap-1 text-[9px] font-bold text-zinc-500 shrink-0">
-                <Users size={12} />
-                {(ticket.numberOfGuests ?? 0) > 1
-                  ? `${ticket.numberOfGuests} pax`
-                  : "Comensales"}
+              <Armchair size={18} className="shrink-0 text-tx-sec" aria-hidden />
+              <span className="min-w-0 flex-1 truncate text-[16px] font-semibold">{ticket.tableName || ticket.table || "Sin mesa"}</span>
+              <span className="shrink-0 text-[14px] text-tx-sec">
+                {(ticket.numberOfGuests ?? 0) > 1 ? `${ticket.numberOfGuests} personas` : "1 persona"}
               </span>
             </button>
+          ) : (
+            <TicketField icon={User} label="Nombre del cliente" placeholder="Cliente" value={ticket.name} onChange={(name) => updateTicket({ name })} />
           )}
-          <button
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[var(--surface-1)] text-zinc-500 transition-all active:scale-95 active:border-red-500/20 active:bg-red-500/10 active:text-red-500"
-            onClick={handleClearTicket}
-            aria-label="Limpiar ticket"
-          >
-            <Trash2 size={16} />
-          </button>
+          {ticket.type !== "DINE_IN" && (
+            <TicketField
+              icon={Phone} label="Teléfono del cliente" placeholder="Teléfono" inputMode="tel" value={ticket.phone}
+              required={ticket.type === "DELIVERY"} onChange={(phone) => updateTicket({ phone })}
+            />
+          )}
+          <TouchButton onClick={() => void handleClearTicket()} aria-label="Vaciar ticket" disabled={!cartHasItems && !activeOrderId} className="flex w-[48px] shrink-0 items-center justify-center">
+            <Trash2 size={18} aria-hidden />
+          </TouchButton>
         </div>
-
-        {/* TAKEOUT: teléfono opcional → activa el registro/autocompletado. */}
-        {ticket.type === "TAKEOUT" && (
-          <div className="flex flex-col gap-2">
-            <div className="flex h-10 flex-1 items-center gap-2 rounded-lg border border-white/10 bg-[var(--surface-1)] px-3 transition-all focus-within:border-[var(--brand)]">
-              <Phone size={15} className="text-zinc-600 shrink-0" />
-              <input
-                placeholder="Teléfono (opcional)..."
-                inputMode="tel"
-                className="bg-transparent border-none outline-none text-xs font-bold text-white w-full placeholder:text-zinc-600 placeholder:font-bold tracking-tight tabular-nums"
-                value={ticket.phone || ""}
-                onChange={(e) => useTicketStore.getState().updateTicket({ phone: e.target.value })}
-              />
-            </div>
-            {customerHintBadge}
-          </div>
-        )}
-
-        {/* BUG-24: campos requeridos para DELIVERY. */}
         {ticket.type === "DELIVERY" && (
-          <div className="flex flex-col gap-2">
-            <div className="flex h-10 flex-1 items-center gap-2 rounded-lg border border-white/10 bg-[var(--surface-1)] px-3 transition-all focus-within:border-[var(--brand)]">
-              <Home size={15} className="text-zinc-600 shrink-0" />
-              <input
-                placeholder="Dirección..."
-                className="bg-transparent border-none outline-none text-xs font-bold text-white w-full placeholder:text-zinc-600 placeholder:font-bold tracking-tight"
-                value={ticket.address || ""}
-                onChange={(e) => useTicketStore.getState().updateTicket({ address: e.target.value })}
-              />
-              {!ticket.address?.trim() && (
-                <span className="text-[8px] font-semibold tracking-[0.14em] uppercase text-[var(--warning)] shrink-0">
-                  Req
-                </span>
-              )}
-            </div>
-            <div className="flex h-10 flex-1 items-center gap-2 rounded-lg border border-white/10 bg-[var(--surface-1)] px-3 transition-all focus-within:border-[var(--brand)]">
-              <Phone size={15} className="text-zinc-600 shrink-0" />
-              <input
-                placeholder="Teléfono..."
-                inputMode="tel"
-                className="bg-transparent border-none outline-none text-xs font-bold text-white w-full placeholder:text-zinc-600 placeholder:font-bold tracking-tight tabular-nums"
-                value={ticket.phone || ""}
-                onChange={(e) => useTicketStore.getState().updateTicket({ phone: e.target.value })}
-              />
-              {!ticket.phone?.trim() && (
-                <span className="text-[8px] font-semibold tracking-[0.14em] uppercase text-[var(--warning)] shrink-0">
-                  Req
-                </span>
-              )}
-            </div>
-            {customerHintBadge}
-          </div>
+          <TicketField icon={MapPin} label="Dirección de entrega" placeholder="Dirección de entrega" required value={ticket.address} onChange={(address) => updateTicket({ address })} />
         )}
+        {ticket.type !== "DINE_IN" && customerHintBadge}
       </div>
 
       {/* LISTA DE ITEMS — área scrollable que ocupa lo que sobre entre
           header y bloque de totales/acciones (siempre fijo abajo). */}
-      <div className="min-h-0 flex-1 overflow-y-auto bg-[var(--bg)] px-3 py-2 scrollbar-hide">
+      <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3">
         {itemsLocked && (
-          <p role="note" className="mb-3 rounded-lg border border-[var(--brand)]/30 bg-[var(--brand-soft)] px-3 py-2 text-[11px] font-semibold text-[var(--brand)]">
+          <p role="note" className="my-2 rounded-md border border-bd-strong bg-surf-2 px-3 py-2 text-[14px]">
             Pedido del marketplace: solo lectura. Sus productos los fijó la compra del cliente.
           </p>
         )}
         {/* Historial de rondas anteriores si existe activeOrderId */}
         {previousItems.length > 0 && (
-          <div className="space-y-2 mb-4">
-            <div className="flex items-center gap-3">
-              <div className="h-[1px] flex-1 bg-white/5" />
-              <span className="text-[9px] font-semibold uppercase tracking-[0.14em] text-zinc-600">
-                Rondas anteriores
-              </span>
-              <div className="h-[1px] flex-1 bg-white/5" />
-            </div>
+          <div>
+            <h3 className="pt-3 text-[14px] font-semibold text-tx-sec">Ya enviado a cocina</h3>
             {/* Rondas anteriores: editables (nota, cantidad, quitar) mientras la
                 orden no esté pagada/cerrada. El backend valida ese estado y el
                 rol; si rechaza, mostramos el motivo en un toast. Al quitar una
@@ -1320,26 +1246,15 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
               ))}
             </div>
             {ticket.items.length > 0 && (
-              <div className="flex items-center gap-3">
-                <div className="h-[1px] flex-1 bg-[var(--brand-soft)]" />
-                <span className="text-[9px] font-semibold uppercase tracking-[0.14em] text-[var(--brand)]">
-                  Nueva ronda
-                </span>
-                <div className="h-[1px] flex-1 bg-[var(--brand-soft)]" />
-              </div>
+              <h3 className="border-t border-bd-strong pt-3 text-[14px] font-semibold">Por enviar</h3>
             )}
           </div>
         )}
 
         {ticket.items.length === 0 && previousItems.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center gap-4 text-center">
-            <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.03] text-zinc-500">
-              <ShoppingCart size={34} />
-            </div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-zinc-500">
-              Ticket vacío
-            </p>
-          </div>
+          <p className="flex h-full items-center justify-center text-center text-[15px] text-tx-sec">
+            Toca un producto para agregarlo
+          </p>
         ) : (
           ticket.items.map((item, idx) => (
             <TicketLine
@@ -1361,133 +1276,46 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
         )}
       </div>
 
-      {/* FOOTER DEL TICKET — fijo al fondo. Incluye bloque de totales
-          (e-commerce style) + CTA primario + acciones secundarias. */}
-      <div className="relative mt-auto shrink-0 overflow-hidden border-t border-white/10 bg-[var(--surface-1)]">
-        {/* BLOQUE DE TOTALES — Subtotal, IVA (16%), Descuento, Total.
-            Estilo e-commerce: rows alineadas con valores tabulares. */}
-        <div className="relative z-10 flex flex-col gap-1.5 border-b border-white/10 bg-[var(--surface-2)] px-4 py-3">
-          <div className="flex justify-between items-baseline text-[11px]">
-            <span className="font-bold uppercase tracking-[0.15em] text-zinc-500">
-              Subtotal
-            </span>
-            <span className="font-bold text-zinc-300 mono tabular-nums">
-              ${subtotalSinIva.toFixed(2)}
-            </span>
-          </div>
-          <div className="flex justify-between items-baseline text-[11px]">
-            <span className="font-bold uppercase tracking-[0.15em] text-zinc-500">
-              IVA 16%
-            </span>
-            <span className="font-bold text-zinc-300 mono tabular-nums">
-              ${ivaAmount.toFixed(2)}
-            </span>
-          </div>
-          {ticket.discount > 0 && (
-            <div className="flex justify-between items-baseline text-[11px]">
-              <span className="font-bold uppercase tracking-[0.15em] text-emerald-400/80">
-                Descuento
-              </span>
-              <span className="font-bold text-emerald-400 mono tabular-nums">
-                −${ticket.discount.toFixed(2)}
-              </span>
+      <div className="flex shrink-0 flex-col gap-2 border-t border-bd-strong bg-surf-1 p-3">
+        <dl className="px-1 text-[14px] text-tx-sec">
+          {[
+            { label: "Descuento", amount: -ticket.discount },
+            { label: "Promoción", amount: activeOrderId ? -orderPromoDiscount : 0 },
+            { label: "Envío", amount: deliveryFee },
+          ].filter((row) => row.amount !== 0).map((row) => (
+            <div key={row.label} className="flex justify-between">
+              <dt>{row.label}</dt><dd className="tabular-nums">{money(row.amount)}</dd>
             </div>
-          )}
-          {deliveryFee > 0 && (
-            <div className="flex justify-between items-baseline text-[11px]">
-              <span className="font-bold uppercase tracking-[0.15em] text-zinc-500">
-                Envío
-              </span>
-              <span className="font-bold text-zinc-300 mono tabular-nums">
-                +${deliveryFee.toFixed(2)}
-              </span>
-            </div>
-          )}
-          <div className="mt-0.5 flex items-baseline justify-between border-t border-white/10 pt-1.5">
-            <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-400">
-              Total
-            </span>
-            <span className="mono text-2xl font-black leading-none tabular-nums text-[var(--brand)]">
-              ${total.toFixed(2)}
-            </span>
+          ))}
+          <div className="flex items-baseline justify-between gap-2">
+            <dt><span className="text-[16px] font-semibold text-tx-pri">Total</span> · IVA {money(ivaAmount)}</dt>
+            <dd className="font-display text-[28px] font-bold leading-none text-tx-pri">{money(total)}</dd>
           </div>
-        </div>
+        </dl>
 
-        <div className="relative z-10 flex flex-col gap-2 p-4 pt-3">
-          {/* FOOTER CONDICIONAL — flat, alto contraste.
-              · Vacío:        [ Tickets Abiertos ]  ·  [ Cobrar ] (off)
-              · Con producto: [ Guardar Orden ]     ·  [ Cobrar ] (verde) */}
-          <div className="flex gap-2 h-12">
-            {/* BOTÓN IZQUIERDO (secundario) — "Guardar Orden" cuando hay
-                productos nuevos O una cuenta activa abierta (para que el
-                cajero pueda cerrar/volver aun sin agregar nada). */}
-            {hasItems || activeOrderId ? (
-              <button
-                onClick={handleSendToKitchen}
-                disabled={processing}
-                className="flex-1 rounded-xl bg-[var(--brand-soft)] border border-[var(--brand)] text-[11px] font-bold uppercase tracking-widest text-[var(--brand)] active:bg-[var(--brand-soft)] transition-transform duration-100 active:scale-[0.97] flex items-center justify-center gap-1.5 disabled:opacity-40"
-              >
-                <Save size={16} strokeWidth={2.5} /> Guardar Orden
-              </button>
-            ) : (
-              <button
-                onClick={() => {
-                  import("@/store/useUIStore").then(({ useUIStore }) => {
-                    useUIStore.getState().setIsOrdersOpen(true);
-                  });
-                }}
-                className="flex-1 rounded-xl bg-surface-2 border border-border text-[11px] font-bold uppercase tracking-widest text-zinc-300 active:text-white active:bg-zinc-800 transition-transform duration-100 active:scale-[0.97] flex items-center justify-center gap-1.5"
-              >
-                <Receipt size={16} strokeWidth={2.5} /> Tickets Abiertos
-              </button>
-            )}
+        <div className="flex gap-2">
+          {/* El botón dice lo que hace: con productos nuevos, guardar también
+              manda la comanda; sin ellos solo guarda los datos y sale. */}
+          {hasItems ? (
+            <TouchButton size="lg" tone={isLoanMode ? "primary" : "neutral"} onClick={handleSendToKitchen} disabled={processing} className="flex-1 leading-tight">
+              {processing && isLoanMode ? "Enviando…" : "Enviar a cocina"}
+            </TouchButton>
+          ) : activeOrderId ? (
+            <TouchButton size="lg" onClick={handleSendToKitchen} disabled={processing} className="flex-1 leading-tight">Guardar y salir</TouchButton>
+          ) : (
+            <TouchButton size="lg" onClick={() => router.push("/pos/order-type")} className="flex-1 leading-tight">Cuentas abiertas</TouchButton>
+          )}
 
-            {/* BOTÓN DERECHO (acción principal) */}
-            {chargeBlocked && isShiftOpen ? (
-              // Marketplace por aceptar o ya pagado en línea: no se cobra en caja.
-              <span
-                role="note"
-                className="flex-[2] rounded-xl border border-white/10 text-[11px] font-black tracking-[0.15em] uppercase flex items-center justify-center text-zinc-400"
-              >
-                {chargeBlocked}
-              </span>
-            ) : isLoanMode ? (
-              <button
-                onClick={handleSendToKitchen}
-                disabled={processing || !hasItems}
-                className="flex-[2] rounded-xl text-[12px] font-black tracking-[0.15em] uppercase flex items-center justify-center gap-2 transition-transform duration-100 active:scale-[0.97] disabled:opacity-40 disabled:grayscale bg-[var(--brand)] text-[var(--brand-fg)]"
-              >
-                <UtensilsCrossed size={14} strokeWidth={2.5} />
-                {processing ? "Enviando..." : "Cocina"}
-              </button>
-            ) : (
-              <button
-                onClick={isShiftOpen ? handleOpenPayment : onOpenShift}
-                disabled={processing || !cartHasItems || !historyReady}
-                title={
-                  ticket.type === "DELIVERY" && isShiftOpen
-                    ? !ticket.address?.trim() && !ticket.phone?.trim()
-                      ? "Falta dirección y teléfono del cliente"
-                      : !ticket.address?.trim()
-                        ? "Falta dirección de entrega"
-                        : !ticket.phone?.trim()
-                          ? "Falta teléfono del cliente"
-                          : undefined
-                    : ticket.type === "DINE_IN" && isShiftOpen && !ticket.tableId
-                      ? "Asigna una mesa antes de cobrar"
-                      : undefined
-                }
-                className={`flex-[2] rounded-xl text-[12px] font-black tracking-[0.15em] uppercase flex items-center justify-center gap-2 transition-transform duration-100 active:scale-[0.97] disabled:opacity-40 disabled:grayscale ${
-                  isShiftOpen
-                    ? "bg-[var(--brand)] text-[var(--brand-fg)] active:bg-[var(--brand-active)]"
-                    : "bg-red-500 text-white active:bg-red-600"
-                }`}
-              >
-                {isShiftOpen && <Zap size={15} strokeWidth={2.5} />}
-                {processing ? "Cargando..." : isShiftOpen ? "Cobrar" : "Turno"}
-              </button>
-            )}
-          </div>
+          {chargeBlocked && isShiftOpen ? (
+            // Marketplace por aceptar o ya pagado en línea: no se cobra en caja.
+            <span role="note" className="flex h-[60px] flex-[1.6] items-center justify-center text-center text-[15px] font-semibold text-tx-sec">{chargeBlocked}</span>
+          ) : isLoanMode ? null : isShiftOpen ? (
+            <TouchButton size="lg" tone="primary" onClick={handleOpenPayment} disabled={processing || !cartHasItems || !historyReady} className="flex-[1.6] !text-[18px] !font-bold">
+              {processing ? "Cargando…" : "Cobrar"}
+            </TouchButton>
+          ) : (
+            <TouchButton size="lg" tone="danger" onClick={onOpenShift} className="flex-[1.6]">Abrir turno para cobrar</TouchButton>
+          )}
         </div>
 
         {/* Modales del ticket → portal a <body>. Este <aside> es z-20 y crea su
@@ -1499,7 +1327,11 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
           isOpen={showPayment && !isLoanMode}
           orderId={activeOrderId}
           onClose={() => setShowPayment(false)}
-          orderNumber={String(ticket.id)}
+          // También llega aquí un pago confirmado por Mercado Pago, que no pasa por
+          // onConfirm: sin limpiar, la cuenta ya pagada seguía cargada.
+          onFinish={() => { resetTicket(); setShowPayment(false); }}
+          orderNumber={activeOrderNumber}
+          tableName={ticket.tableName || ticket.table || undefined}
           orderType={ticket.type}
           total={total}
           discount={ticket.discount}
@@ -1509,13 +1341,13 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
             updateTicket({ discount: amount, discountType: type, discountReason: reason });
             toast.success(
               amount > 0
-                ? `Descuento aplicado: $${amount.toFixed(2)}${
+                ? `Descuento aplicado: ${money(amount)}${
                     type === "percent" ? ` (${value}%)` : ""
                   }`
                 : "Descuento eliminado",
             );
           }}
-          tipSuggestions={tipSuggestions}
+          settings={paymentSettings(tpvConfig.extra)}
           items={[
             ...previousItems.map((i) => ({
               name: i.menuItem?.name || i.name,
@@ -1530,9 +1362,14 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
               seatNumber: i.seatNumber ?? null,
             })),
           ]}
-          onConfirm={handleProcessPayment}
+          onConfirm={async (charge) => {
+            const result = await handleProcessPayment(charge);
+            if (!result) throw new Error("cobro no registrado");
+            return result;
+          }}
+          onPrintReceipt={handlePrintPaidReceipt}
           employeeAccountEnabled={tpvConfig.employeeAccountEnabled}
-          showReceiptToggle
+          transferAccount={transferAccountFrom(receiptConfig)}
         />
 
         <TablePickerModal
@@ -1586,32 +1423,6 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
           }}
         />
 
-        {/* Confirmación in-app de anulación (reemplaza window.confirm, que en la
-            APK bloqueaba/no se mostraba). Al confirmar dispara el DELETE; si el
-            cajero no tiene `cancel_items`, performRemovePreviousItem abre luego
-            el modal de PIN de supervisor. */}
-        <ConfirmModal
-          isOpen={confirmState != null}
-          danger
-          title={confirmState?.kind === "void-modifier" ? "Quitar extra" : "Anular producto"}
-          message={
-            confirmState?.kind === "void-modifier"
-              ? `¿Quitar "${confirmState.modLabel}" de "${confirmState.label}"?`
-              : confirmState?.kind === "void-item"
-                ? `¿Anular "${confirmState.label}"? Se quitará de la cuenta y se imprimirá un ticket de anulación en cocina.`
-                : ""
-          }
-          confirmLabel={confirmState?.kind === "void-modifier" ? "Quitar" : "Anular"}
-          onClose={() => setConfirmState(null)}
-          onConfirm={() => {
-            const s = confirmState;
-            setConfirmState(null);
-            if (!s) return;
-            if (s.kind === "void-item") void performRemovePreviousItem(s.item);
-            else void performRemovePreviousItemModifier(s.item, s.modRowId, s.modLabel);
-          }}
-        />
-
         {/* Autorización de supervisor para anular un producto ya enviado a
             cocina cuando el cajero/mesero no tiene `cancel_items`. Al validar el
             PIN se emite un override token y se reintenta el DELETE. */}
@@ -1630,5 +1441,33 @@ export default function SidebarTicket({ onOpenShift, isShiftOpen = true, isLoanM
 
       </div>
     </aside>
+  );
+}
+
+/** Dato del cliente en el encabezado del ticket. */
+function TicketField({ icon: Icon, label, placeholder, value, onChange, required, inputMode }: {
+  icon: React.ElementType;
+  label: string;
+  placeholder: string;
+  value?: string;
+  onChange: (value: string) => void;
+  /** Domicilio: avisa mientras falte. */
+  required?: boolean;
+  inputMode?: "tel";
+}) {
+  const missing = required && !value?.trim();
+  return (
+    <label className={`flex h-[48px] min-w-0 flex-1 shrink-0 items-center gap-2 rounded-md border bg-surf-2 px-3 focus-within:border-[var(--brand)] ${missing ? "border-[var(--warning)]" : "border-bd-strong"}`}>
+      <Icon size={18} className="shrink-0 text-tx-sec" aria-hidden />
+      <input
+        aria-label={label}
+        aria-required={required}
+        placeholder={placeholder}
+        inputMode={inputMode}
+        value={value || ""}
+        onChange={(e) => onChange(e.target.value)}
+        className="h-full w-full min-w-0 bg-transparent text-[16px] text-tx-pri outline-none placeholder:text-tx-sec"
+      />
+    </label>
   );
 }

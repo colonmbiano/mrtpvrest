@@ -59,20 +59,15 @@ const authenticate = async (req, res, next) => {
       return next();
     }
 
-    // Caso 2: usuario humano. Buscar como User o Employee.
+    // Caso 2: usuario humano. Buscar como User y Employee en paralelo para
+    // evitar dos viajes secuenciales a la BD en cada petición del TPV.
     // Resolución de identidad: cross-tenant por diseño → bypass del guard.
-    let user = await runWithBypass(() => prisma.user.findUnique({
-      where: { id },
-      select: { id: true, name: true, email: true, role: true, isActive: true, restaurantId: true, tenantId: true },
-    }));
-
-    if (!user) {
-      // Intentar buscar como empleado si no es usuario.
-      // Cargamos location → restaurant para resolver tenantId/restaurantId del empleado,
-      // ya que Employee no tiene esos campos en su tabla. Esto garantiza que
-      // requireTenantAccess encuentre `req.user.tenantId` aunque el JWT antiguo
-      // no lo incluyera explícitamente.
-      const emp = await runWithBypass(() => prisma.employee.findUnique({
+    const [foundUser, foundEmp] = await runWithBypass(() => Promise.all([
+      prisma.user.findUnique({
+        where: { id },
+        select: { id: true, name: true, email: true, role: true, isActive: true, restaurantId: true, tenantId: true },
+      }),
+      prisma.employee.findUnique({
         where: { id },
         select: {
           id: true,
@@ -102,13 +97,15 @@ const authenticate = async (req, res, next) => {
             },
           },
         },
-      }));
-      if (emp) {
-        const restaurantId = emp.location?.restaurantId ?? payload.restaurantId ?? null;
-        const tenantId     = emp.location?.restaurant?.tenantId ?? payload.tenantId ?? null;
-        const { location, ...empBase } = emp;
-        user = { ...empBase, restaurantId, tenantId, email: null, isEmployee: true };
-      }
+      }),
+    ]));
+
+    let user = foundUser;
+    if (!user && foundEmp) {
+      const restaurantId = foundEmp.location?.restaurantId ?? payload.restaurantId ?? null;
+      const tenantId     = foundEmp.location?.restaurant?.tenantId ?? payload.tenantId ?? null;
+      const { location, ...empBase } = foundEmp;
+      user = { ...empBase, restaurantId, tenantId, email: null, isEmployee: true };
     }
 
     if (!user) {

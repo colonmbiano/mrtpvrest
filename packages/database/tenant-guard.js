@@ -117,6 +117,9 @@ const SCOPED_MODELS = new Set([
   'RetailPriceListItem',
   'RetailFitment',
   'RetailCrossRef',
+  'RetailCustomer',
+  'RetailCreditEntry',
+  'RetailSaleReturn',
 ]);
 
 const SCOPE_FIELD = 'restaurantId';

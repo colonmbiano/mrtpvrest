@@ -1,5 +1,6 @@
 "use client";
 import { useAuthStore } from "@/store/authStore";
+import { roleLabel } from "@/lib/roles";
 
 interface UserBadgeProps {
   /** Si `true`, muestra avatar + nombre + rol. Si `false`, solo avatar. */
@@ -25,21 +26,21 @@ export default function UserBadge({ expanded = true, className = "" }: UserBadge
 
   return (
     <div
-      className={`inline-flex items-center gap-2 bg-white/5 border border-white/10 backdrop-blur-md px-2 py-1.5 rounded-full ${className}`}
+      className={`inline-flex items-center gap-2 rounded-full border border-bd bg-surf-1 px-2 py-1.5 ${className}`}
     >
       <div
-        className="w-7 h-7 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-[11px] flex items-center justify-center font-black shrink-0"
+        className="flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-full bg-surf-3 text-[14px] font-bold text-tx-pri"
         aria-hidden
       >
         {initial}
       </div>
       {expanded && (
         <div className="flex flex-col leading-tight pr-2 min-w-0">
-          <span className="text-[11px] font-black text-white truncate max-w-[160px]">
+          <span className="max-w-[160px] truncate text-[14px] font-semibold text-tx-pri">
             {employee.name}
           </span>
-          <span className="text-[9px] font-black tracking-[0.2em] text-[var(--brand)] uppercase">
-            {employee.role}
+          <span className="text-[12px] text-tx-sec">
+            {roleLabel(employee.role)}
           </span>
         </div>
       )}

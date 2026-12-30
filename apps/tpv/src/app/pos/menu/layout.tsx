@@ -1,10 +1,12 @@
 "use client";
+import { money } from "@/lib/format";
 import React, { useState, useEffect, useCallback, useRef } from "react";
-import { Home, Search, ShoppingCart, UtensilsCrossed } from "lucide-react";
-import OrdersDrawer from "@/components/pos/OrdersDrawer";
+import { Home, Search, X } from "lucide-react";
 import ReprintKitchenModal from "@/components/pos/ReprintKitchenModal";
 import SplitOrderModal, { type SplitSelection } from "@/components/pos/SplitOrderModal";
-import PaymentModal from "@/components/pos/PaymentModal";
+import PaymentModal, { transferAccountFrom, type PaymentCharge, type PaymentResult } from "@/components/pos/PaymentModal";
+import { paymentSettings } from "@/lib/payment-settings";
+import { orderTotalWithTip } from "@/lib/order-tip";
 import { useTPVAuth } from "@/hooks/useTPVAuth";
 import { useTpvConfig } from "@/hooks/useTpvConfig";
 import { usePrinters, useReceiptIdentity, useKitchenConfig, useFullTicketConfig, buildReceiptIdentityFields } from "@/hooks/usePrinters";
@@ -20,22 +22,21 @@ import { useRouter } from "next/navigation";
 import { useTicketStore } from "@/store/ticketStore";
 import { useActiveOrderStore } from "@/store/activeOrderStore";
 import { buildOrderItemsPayload, comboPartsFromOrderItem } from "@/lib/modifiers";
-import { requestControlText } from "@/lib/request-control-text";
+import { textDialog } from "@/lib/dialogs";
 import api from "@/lib/api";
-import { loadOpenOrders, loadOrder, mergeLocalPaidOrders, waitForOfflineHydration } from "@/lib/order-repository";
+import { loadOpenOrders, loadOrder } from "@/lib/order-repository";
 import { localItemsFromCart } from "@/lib/local-order-model";
-import {
-  readPaidTicketsCache,
-  writePaidTicketsCache,
-  type PaidTicketLite,
-} from "@/lib/paid-tickets-cache";
 import { apiOrQueue, syncOfflineQueue } from "@/lib/offline";
 import useOfflineStore from "@/store/useOfflineStore";
 import {
   printCustomerReceipt,
+  receiptItemPricing,
+  receiptItemLineTotal,
   printSplitReceipts,
   printEqualSplitReceipts,
+  openDrawerForCash,
   printKitchenTickets,
+  canPrintKitchenHere,
   openCashDrawer,
   comboKitchenDetail,
   type TicketItem,
@@ -44,22 +45,18 @@ import {
 
 import SidebarTicket from "@/components/pos/SidebarTicket";
 import TopActionsDropdown from "@/components/pos/TopActionsDropdown";
-import { CATALOG_REFRESH_EVENT } from "@/lib/catalog-helpers";
+import { CATALOG_REFRESH_EVENT, itemsLabel } from "@/lib/catalog-helpers";
+import { TouchButton } from "@/components/ui/TouchButton";
 import CatalogSettingsSheet from "@/components/modals/CatalogSettingsSheet";
 import VoiceOrderDictation from "@/components/pos/VoiceOrderDictation";
 import { useUIStore } from "@/store/useUIStore";
 import ShiftModal from "@/components/admin/ShiftModal";
-import NotificationsPanel from "@/components/pos/NotificationsPanel";
-import WebOrdersPanel from "@/components/pos/WebOrdersPanel";
 import { useNotifications } from "@/hooks/useNotifications";
 import { useKeepAwake } from "@/hooks/useKeepAwake";
 import MergeTableModal from "@/components/pos/MergeTableModal";
 import MoveTableModal from "@/components/pos/MoveTableModal";
-import AdminPinGuardModal from "@/components/AdminPinGuardModal";
-import PurchasesExpensesModal from "@/components/pos/PurchasesExpensesModal";
 import ChangeOrderTypeModal from "@/components/pos/ChangeOrderTypeModal";
-import { ORDER_TYPE_BADGE as ORDER_TYPE_LABEL } from "@/lib/orderTypes";
-import { ONLINE_SOURCES, chargeBlockedLabel, isMarketplaceOrder, itemsLocked, kitchenPrintReady } from "@/lib/webOrders";
+import { ONLINE_SOURCES, kitchenPrintReady } from "@/lib/webOrders";
 
 const ACTIVE_STATUSES = new Set([
   "PENDING",
@@ -81,25 +78,9 @@ const ACTIVE_STATUSES = new Set([
 // (packages/wa-orders) aparezcan en el panel "Pedidos Web" y el cajero los
 // confirme antes de cocina; el marketplace, para que el comercio los acepte.
 
-function timeAgo(iso: string): string {
-  const ms = Date.now() - new Date(iso).getTime();
-  const m = Math.max(0, Math.floor(ms / 60000));
-  if (m < 1) return "ahora";
-  if (m < 60) return `${m} min`;
-  const h = Math.floor(m / 60);
-  return `${h}h`;
-}
-
 export default function CashierLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const mounted = useHydrated();
-  const [askingAdminPin, setAskingAdminPin] = useState(false);
-  const [showOrders, setShowOrders] = useState(false);
-  const [showNotifs, setShowNotifs] = useState(false);
-  const [showWebOrders, setShowWebOrders] = useState(false);
-  const [acceptingWebId, setAcceptingWebId] = useState<string | null>(null);
-  const [rejectingWebId, setRejectingWebId] = useState<string | null>(null);
-  const [showExpenses, setShowExpenses] = useState(false);
   const [showCatalogSettings, setShowCatalogSettings] = useState(false);
   const [mobileView, setMobileView] = useState<"menu" | "ticket">("menu");
 
@@ -124,9 +105,7 @@ export default function CashierLayout({ children }: { children: React.ReactNode 
   // al cliente, evita que la tablet apague la pantalla cada minuto.
   useKeepAwake(true);
 
-  const isOrdersOpen = useUIStore((s) => s.isOrdersOpen);
   const activeTicket = useTicketStore((s) => s.getActiveTicket());
-  const updateTicket = useTicketStore((s) => s.updateTicket);
   const editingIndex = useTicketStore((s) => s.editingIndex);
 
   // Al re-editar un item del carrito en móvil, el configurador vive en el
@@ -152,13 +131,6 @@ export default function CashierLayout({ children }: { children: React.ReactNode 
   );
 
   const [openOrders, setOpenOrders] = useState<any[]>([]);
-  // Pestaña Abiertas/Cobradas del drawer de tickets + datos del modo "Cobradas".
-  const [ordersMode, setOrdersMode] = useState<"open" | "paid">("open");
-  const [paidOrders, setPaidOrders] = useState<PaidTicketLite[]>([]);
-  const [paidLoading, setPaidLoading] = useState(false);
-  const [deliveryDrivers, setDeliveryDrivers] = useState<
-    { id: string; name: string; isAvailable?: boolean }[]
-  >([]);
   const [payOrder, setPayOrder] = useState<any | null>(null);
   // Overlay "Preparando cobro…" que cubre el catálogo/ticket entre el tap en
   // "Cobrar" y la apertura del PaymentModal. Arranca ENCENDIDO si entramos desde
@@ -168,6 +140,8 @@ export default function CashierLayout({ children }: { children: React.ReactNode 
   const [chargingIntent, setChargingIntent] = useState(
     () => useActiveOrderStore.getState().pendingAction === "pay",
   );
+  // Se entró desde inicio solo para cobrar esta cuenta.
+  const openedToChargeRef = useRef(false);
   const [reprintKitchenOrder, setReprintKitchenOrder] = useState<any | null>(null);
   const [changeTypeOrder, setChangeTypeOrder] = useState<any | null>(null);
   const [moveOrder, setMoveOrder] = useState<any | null>(null);
@@ -205,54 +179,6 @@ export default function CashierLayout({ children }: { children: React.ReactNode 
   useEffect(() => {
     refreshOpenOrdersRef.current = fetchOpenOrders;
   }, [fetchOpenOrders]);
-
-  // Tickets COBRADOS del último mes (pestaña "Cobradas"). Local-first: pinta el
-  // cache al instante (stale-while-revalidate) y revalida contra el backend.
-  // El backend (scope=paid) manda payload ligero sin items; el detalle completo
-  // para reimprimir el recibo se baja on-demand por id en handleReprintOrder.
-  const fetchPaidOrders = useCallback(async () => {
-    await waitForOfflineHydration();
-    const cached = mergeLocalPaidOrders(readPaidTicketsCache());
-    if (cached.length) setPaidOrders(cached);
-    setPaidLoading(cached.length === 0);
-    try {
-      const { data } = await api.get("/api/orders/admin?scope=paid");
-      const list = Array.isArray(data) ? data : [];
-      const lite: PaidTicketLite[] = list.map((o: any) => ({
-        id: o.id,
-        orderNumber: o.orderNumber || `#${String(o.id).slice(-6).toUpperCase()}`,
-        customerName:
-          o.ticketName || o.customerName || o.user?.name || "Público general",
-        orderType: o.orderType || null,
-        total: Number(o.total ?? 0),
-        paidAt: o.paidAt || null,
-        createdAt: o.createdAt || null,
-        paymentMethod: o.paymentMethod || null,
-      }));
-      setPaidOrders(mergeLocalPaidOrders(lite));
-      writePaidTicketsCache(lite);
-    } catch (err) {
-      console.error("Error cargando tickets cobrados:", err);
-    } finally {
-      setPaidLoading(false);
-    }
-  }, []);
-
-  // Repartidores activos para asignar desde el drawer de tickets abiertos.
-  // GET /api/delivery devuelve los empleados DELIVERY activos de la sucursal.
-  const fetchDeliveryDrivers = useCallback(async () => {
-    try {
-      const { data } = await api.get("/api/delivery");
-      const list = Array.isArray(data) ? data : [];
-      setDeliveryDrivers(
-        list
-          .filter((d: any) => d.isActive !== false)
-          .map((d: any) => ({ id: d.id, name: d.name, isAvailable: d.isAvailable })),
-      );
-    } catch (err) {
-      console.error("Error cargando repartidores:", err);
-    }
-  }, []);
 
   useEffect(() => {
     if (!mounted || isLocked) return;
@@ -298,256 +224,82 @@ export default function CashierLayout({ children }: { children: React.ReactNode 
     return () => { cancelled = true; clearInterval(id); };
   }, [mounted, isLocked, fetchShift]);
 
-  // Abre el cajón monedero tras un cobro que MUEVE efectivo (pago en efectivo,
-  // o mixto con una parte en efectivo). Best-effort y silencioso: si no hay
-  // impresora CASHIER con IP no interrumpe el cobro (a diferencia del botón
-  // manual del dropdown, que sí reporta el error). El cajón va físicamente
-  // conectado a la impresora de mostrador; con tarjeta/transferencia no se
-  // dispara para no abrirlo sin necesidad.
-  const openDrawerForCashPayment = (
-    method: string,
-    payments?: { method: string; amount: number }[],
-  ) => {
-    const isCash = (m?: string | null) => m === "CASH" || m === "CASH_ON_DELIVERY";
-    const involvesCash =
-      isCash(method) ||
-      (method === "MIXED" && Array.isArray(payments) && payments.some((p) => isCash(p.method)));
-    if (!involvesCash) return;
-    void openCashDrawer(printers).catch(() => {});
-  };
-
-  const handleConfirmDrawerPayment = async (
-    method: string,
-    tip?: { percent: number; amount: number },
-    driverId?: string | null,
-    _printReceipt?: boolean,
-    account?: { employeeId: string; discountPct: number | null } | null,
-    payments?: { method: string; amount: number }[],
-  ) => {
-    if (!payOrder) return;
+  const handleConfirmPayment = async (charge: PaymentCharge): Promise<PaymentResult> => {
+    if (!payOrder) throw new Error("sin cuenta");
+    const { method, tip, driverId, account, payments, split, overrideToken } = charge;
 
     // Cobro "a cuenta de empleado": no entra a caja; el backend aplica el
     // descuento de empleado y genera el cargo que se descuenta de la raya.
     // Requiere conexión (resolución server-side del descuento + módulo nómina).
-    if (method === "EMPLOYEE_ACCOUNT") {
-      if (!account?.employeeId) {
-        toast.error("Selecciona un empleado");
-        throw new Error("empleado requerido");
-      }
+    if (account) {
       try {
-        await api.post(`/api/orders/${payOrder.id}/charge-to-employee`, {
-          employeeId: account.employeeId,
-          discountPct: account.discountPct,
-        });
+        await api.post(`/api/orders/${payOrder.id}/charge-to-employee`, account);
         toast.success("Cargado a la cuenta del empleado");
+        return {};
       } catch (e: any) {
         toast.error(
           "No se pudo cargar a cuenta: " +
             (e?.response?.data?.error || e?.message || "fallo"),
         );
-        // Propagamos para que el PaymentModal se quede en el formulario (no
-        // pase a la pantalla de "cambio/finalizar") y permita reintentar.
-        throw e instanceof Error ? e : new Error("cargo a cuenta falló");
+        throw e; // el cobro sigue abierto para reintentar
       }
-      // Éxito: NO navegamos aquí. El PaymentModal muestra la pantalla de
-      // confirmación (cambio + Imprimir/Finalizar); finishPayment() limpia y
-      // vuelve a inicio cuando el cajero toca "Finalizar".
-      return;
     }
 
-    // Cobro mixto: manda los renglones por método (+ propina) para que el
-    // backend valide el cuadre y guarde el desglose; el servidor re-valida.
-    const isMixed = method === "MIXED" && Array.isArray(payments) && payments.length > 0;
-    const payBody = isMixed
-      ? { payments, tip: tip?.amount ?? 0, ...(driverId ? { deliveryDriverId: driverId } : {}) }
-      : { paymentMethod: method, ...(driverId ? { deliveryDriverId: driverId } : {}) };
-    const res = await apiOrQueue(
+    const tipAmount = tip?.amount ?? 0;
+    const res = await apiOrQueue<any>(
       "payment",
       "PUT",
       `/api/orders/${payOrder.id}/payment`,
-      payBody
+      {
+        ...(payments ? { payments } : { paymentMethod: method }),
+        ...(payments || tipAmount > 0 ? { tip: tipAmount } : {}),
+        ...(driverId ? { deliveryDriverId: driverId } : {}),
+      },
+      { overrideToken },
     );
     if (!res.ok) {
       toast.error("Error al cobrar: " + (res.error || ""));
-      // Propagamos para que el modal no avance a la pantalla de cambio.
       throw new Error(res.error || "cobro falló");
     }
-    toast.success(res.queued ? "Cobro en cola · se registrará al volver la red" : "Cobro procesado");
-    // Cobro en efectivo/mixto → abrir el cajón (best-effort, no bloquea). Se
-    // dispara ya, antes de la pantalla de cambio, para que el cajero pueda
-    // guardar el efectivo y sacar el cambio.
-    openDrawerForCashPayment(method, payments);
-    // Éxito: NO limpiamos ni navegamos aquí. El PaymentModal pasa a la pantalla
-    // de "cambio a dar" con los botones Imprimir ticket / Finalizar; el cierre
-    // real (limpiar contexto + volver a inicio) ocurre en finishPayment().
+    if (res.queued) toast.success("Cobro en cola · se registrará al volver la red");
+    // En efectivo ya lo dice la pantalla de cambio.
+    else if (method !== "CASH") toast.success("Cobro procesado");
+    openDrawerForCash(printers, method, payments);
+
+    // El recibo sale DESPUÉS de registrar el cobro (antes, al dividir, se
+    // imprimía primero y un fallo dejaba tickets pagados de una cuenta abierta).
+    const paidOrder = { ...payOrder, tip: tipAmount };
+    printPaidReceiptRef.current = () =>
+      handleReprintOrder(paidOrder, { paid: true, paymentMethod: method, payments, split });
+    if (charge.printReceipt) void printPaidReceiptRef.current();
+    return {};
   };
 
-  // Cierre del cobro tras la pantalla de confirmación (botón "Finalizar" del
-  // PaymentModal). La cuenta ya quedó cerrada (PAID + DELIVERED): la sacamos del
-  // contexto activo y volvemos a inicio — mismo patrón que eliminar/mover.
-  const finishPayment = () => {
+  // Recibo del último cobro, para la pantalla de cambio.
+  const printPaidReceiptRef = useRef<(() => Promise<void>) | null>(null);
+
+  // Suelta la cuenta del contexto activo y vuelve a inicio.
+  const releaseAccount = () => {
     setPayOrder(null);
     useActiveOrderStore.getState().clear();
     useTicketStore.getState().clearActiveItems();
-    fetchOpenOrders();
+    useTicketStore.getState().updateTicket({
+      tableId: "", tableName: "", table: "", numberOfGuests: null, activeSeat: null,
+      name: "", address: "", phone: "", discount: 0,
+    });
     router.replace("/pos/order-type");
   };
 
-  // Imprime el recibo YA PAGADO de la orden recién cobrada, desde el botón
-  // "Imprimir ticket" de la pantalla de cambio. Reusa handleReprintOrder pero
-  // fuerza paid=true y el método elegido (el snapshot local de payOrder todavía
-  // no refleja el PAID, así el ticket no sale como "pendiente de cobro").
-  const handlePrintPaidReceipt = async (paidMethod: string) => {
-    if (!payOrder) return;
-    await handleReprintOrder(payOrder, { paid: true, paymentMethod: paidMethod });
+  const finishPayment = () => {
+    releaseAccount();
+    fetchOpenOrders();
   };
 
-  // FASE 12 · COBRO + IMPRESIÓN DE CUENTA DIVIDIDA (E2E)
-  //
-  // Lifecycle:
-  //   1. Toast loading "Imprimiendo N tickets..."
-  //   2. Se construye un ReceiptInput común con items + totales y se
-  //      enrutan los N tickets a impresoras CASHIER vía printer-tcp:
-  //        - EQUAL  → printEqualSplitReceipts(printers, input, parts)
-  //        - BY_SEAT → printSplitReceipts(printers, input, parts)
-  //   3. Toast loading "Registrando cobro..."
-  //      Se cierra la orden con PUT /:id/payment (single transaction —
-  //      el backend actual no expone multi-payment, pero los N tickets
-  //      ya quedaron impresos para conciliación física en caja).
-  //   4. Toast final con éxito / parcial / fallo según el resultado.
-  //
-  // Nota: la impresión es CASHIER por construcción (printer-tcp filtra
-  // por type='CASHIER' en dispatchToStations). Los printerGroupIds son
-  // un concepto KITCHEN — no aplican aquí.
-  const handleConfirmSplit = async (
-    method: string,
-    plan: {
-      kind: "EQUAL" | "BY_SEAT";
-      parts: number;
-      perPart?: number;
-      bySeat?: { seatNumber: number | null; subtotal: number }[];
-    }
-  ) => {
-    if (!payOrder) return;
-
-    const partsLabel = `${plan.parts} parte${plan.parts === 1 ? "" : "s"}`;
-    const toastId = toast.loading(`Imprimiendo ${partsLabel}...`);
-
-    try {
-      // Reusamos el helper existente para mapear items raw → TicketItem.
-      // Este flujo no necesita printerGroupIds (esos son para cocina).
-      const items: TicketItem[] = orderItemsToTicketItems(payOrder.items || []);
-
-      const subtotalCalc = items.reduce(
-        (acc, it) =>
-          acc +
-          it.price * it.quantity +
-          (it.modifiers || []).reduce(
-            (m, mod) => m + (mod.priceAdd || 0) * it.quantity,
-            0
-          ),
-        0
-      );
-
-      const orderNum =
-        payOrder.orderNumber || String(payOrder.id).slice(-6).toUpperCase();
-      const receiptInput: ReceiptInput = {
-        ...buildReceiptIdentityFields(ticketConfig, { businessName, businessFooter }, restaurantName, orderNum),
-        orderNumber: orderNum,
-        orderType: payOrder.orderType || null,
-        tableNumber: payOrder.table?.name || payOrder.tableNumber || null,
-        customerName: payOrder.customerName || payOrder.user?.name || null,
-        customerPhone: payOrder.customerPhone || null,
-        numberOfGuests: payOrder.numberOfGuests ?? null,
-        cashierName: currentEmployee?.name || null,
-        terminalName: terminalName || null,
-        items,
-        subtotal: Number(payOrder.subtotal ?? subtotalCalc),
-        discount: Number(payOrder.discount ?? 0),
-        promoDiscount: Number(payOrder.promoDiscount ?? 0),
-        tax: Number(payOrder.tax ?? 0),
-        tip: Number(payOrder.tip ?? 0),
-        // Envío (DELIVERY): el backend ya lo sumó al total; aquí se DESGLOSA
-        // como renglón "Envío:" para que productos + envío − descuento = TOTAL.
-        deliveryFee: Number(payOrder.deliveryFee ?? 0),
-        total: Number(payOrder.total ?? subtotalCalc),
-        paymentMethod: method,
-        paid: true, // se está cobrando ahora → recibo pagado
-      };
-
-      // Dispatch a CASHIER printers según el plan.
-      const printRes =
-        plan.kind === "EQUAL"
-          ? await printEqualSplitReceipts(printers, receiptInput, plan.parts)
-          : await printSplitReceipts(printers, receiptInput, plan.parts);
-
-      // Cerrar orden en el backend (single PUT — la arquitectura actual
-      // no acepta múltiples PaymentTransactions; se documenta para
-      // follow-up cuando exista POST /:id/payment-transactions).
-      // Si estamos offline, el cobro se encola; los tickets físicos ya
-      // se imprimieron arriba, así que el cajero tiene papel para
-      // conciliar al volver la red.
-      toast.loading("Registrando cobro...", { id: toastId });
-      const payRes = await apiOrQueue(
-        "payment",
-        "PUT",
-        `/api/orders/${payOrder.id}/payment`,
-        { paymentMethod: method }
-      );
-      if (!payRes.ok) {
-        toast.error(`Error en el cobro: ${payRes.error || "fallo"}`, { id: toastId });
-        return;
-      }
-
-      // Cobro dividido en efectivo/mixto → abrir el cajón (best-effort).
-      openDrawerForCashPayment(method);
-
-      // Mensaje final compuesto según el outcome de impresión.
-      const ticketsOk = printRes.tickets || 0;
-      const ticketsFailed = printRes.failed.length;
-      const cobroLabel = payRes.queued ? "Cobro en cola" : "Cobro registrado";
-
-      if (ticketsOk === plan.parts && ticketsFailed === 0) {
-        toast.success(
-          `${cobroLabel} · ${ticketsOk} ticket${
-            ticketsOk === 1 ? "" : "s"
-          } impresos en caja`,
-          { id: toastId }
-        );
-      } else if (ticketsOk > 0) {
-        toast.warning(
-          `${cobroLabel} · ${ticketsOk}/${plan.parts} ticket${
-            plan.parts === 1 ? "" : "s"
-          } impresos${
-            ticketsFailed > 0 ? ` · ${ticketsFailed} fallaron` : ""
-          }`,
-          { id: toastId }
-        );
-      } else {
-        toast.warning(
-          `${cobroLabel} · sin impresoras CASHIER activas (${
-            printRes.failed[0]?.error || "sin destinos"
-          })`,
-          { id: toastId }
-        );
-      }
-
-      // Igual que el cobro simple: la cuenta quedó cerrada, limpiamos el
-      // contexto activo y volvemos a inicio para no dejar al cajero en el
-      // editor con la cuenta ya pagada.
-      setPayOrder(null);
-      useActiveOrderStore.getState().clear();
-      useTicketStore.getState().clearActiveItems();
-      fetchOpenOrders();
-      router.replace("/pos/order-type");
-    } catch (err: any) {
-      toast.error(
-        `Error en el cobro dividido: ${
-          err?.response?.data?.error || err?.message || "fallo desconocido"
-        }`,
-        { id: toastId }
-      );
-    }
+  // Salir sin cobrar regresa a donde se tocó "Cobrar": si fue en inicio, a inicio
+  // (antes dejaba al cajero en el catálogo con esa cuenta cargada).
+  const cancelPayment = () => {
+    if (openedToChargeRef.current) releaseAccount();
+    else setPayOrder(null);
   };
 
   // Carga la orden completa (con items, descuentos, etc.) para usar en
@@ -559,45 +311,6 @@ export default function CashierLayout({ children }: { children: React.ReactNode 
     } catch {
       return o;
     }
-  };
-
-  const openOrderInCatalog = useCallback((o: any) => {
-    const isDineIn = o.orderType === "DINE_IN";
-    const tableName =
-      o.table?.name || (o.tableNumber != null ? String(o.tableNumber) : "");
-
-    useTicketStore.getState().updateTicket({
-      type: o.orderType || "TAKEOUT",
-      tableId: o.tableId || o.table?.id || "",
-      tableName,
-      table: tableName,
-      numberOfGuests: o.numberOfGuests ?? null,
-      activeSeat: isDineIn ? 1 : null,
-      items: [],
-      name: o.customerName || o.user?.name || "",
-      phone: o.customerPhone || "",
-      address: o.deliveryAddress || "",
-      discount: Number(o.discount ?? 0),
-    });
-    useActiveOrderStore.getState().setActiveOrder(
-      o.id,
-      o.tableId || o.table?.id || "",
-      o.orderNumber ?? null,
-    );
-    // Marketplace: solo lectura y, si toca, sin cobro en caja.
-    useActiveOrderStore.getState().setOrderLock({ itemsLocked: itemsLocked(o), chargeBlocked: chargeBlockedLabel(o) });
-    setShowOrders(false);
-    setShowWebOrders(false);
-    setMobileView("menu");
-    useUIStore.getState().setIsOrdersOpen(false);
-  }, []);
-
-  const handleOpenOrderInCatalog = async (o: any) => {
-    const full = await fetchFullOrder(o);
-    openOrderInCatalog(full);
-    toast.success(itemsLocked(full)
-      ? "Pedido del marketplace abierto en solo lectura: se puede ver e imprimir"
-      : "Ticket abierto: agrega productos o usa el menú para reimprimir");
   };
 
   const handleOpenPayment = async (o: any) => {
@@ -616,8 +329,6 @@ export default function CashierLayout({ children }: { children: React.ReactNode 
         return;
       }
       if (full.paymentStatus === 'PAID') { toast.error('Esta cuenta ya fue cobrada'); return; }
-      setShowOrders(false);
-      useUIStore.getState().setIsOrdersOpen(false);
       setPayOrder(full);
     } finally {
       setChargingIntent(false);
@@ -660,8 +371,7 @@ export default function CashierLayout({ children }: { children: React.ReactNode 
         itemOverride.length > 0 ? itemOverride : categoryDefault;
       return {
         name: it.name || it.menuItem?.name || "Producto",
-        quantity: Number(it.quantity ?? 1),
-        price: Number(it.unitPrice ?? it.price ?? 0),
+        ...receiptItemPricing(it),
         notes: it.notes || null,
         seatNumber: typeof it.seatNumber === "number" ? it.seatNumber : null,
         kitchenDetail: comboKitchenDetail(it.menuItem),
@@ -699,6 +409,14 @@ export default function CashierLayout({ children }: { children: React.ReactNode 
       if (src && !ONLINE_SOURCES.has(src)) return;
       if (printedWebOrders.current.has(key)) return;
       printedWebOrders.current.add(key);
+      // true solo si ESTA tablet ganó el reclamo: si luego falla la impresión
+      // hay que liberarlo para que el reintento (o la otra caja) la mande.
+      let claimedHere = false;
+      const releaseClaim = () => {
+        if (!claimedHere) return;
+        claimedHere = false;
+        api.post(`/api/orders/${id}/release-kitchen-print`, roundId ? { roundId } : undefined).catch(() => {});
+      };
       try {
         // Siempre pedimos el detalle: el payload del socket no trae los
         // printerGroups/categorías que necesita el ruteo a cocina.
@@ -724,6 +442,16 @@ export default function CashierLayout({ children }: { children: React.ReactNode 
           printedWebOrders.current.delete(key);
           return;
         }
+        const folio = full.orderNumber ? `#${full.orderNumber}` : "";
+        const what = roundId ? `Ronda QR de la cuenta ${folio}` : `Pedido web ${folio}`;
+        // Sin impresora de cocina alcanzable desde esta tablet (p.ej. la de
+        // cocina es Bluetooth vinculada a otra): NO reclamar, para que la
+        // imprima la tablet que sí puede. Fuera del dedupe por si cambia.
+        if (!(await canPrintKitchenHere(printers))) {
+          printedWebOrders.current.delete(key);
+          toast.info(`${what} recibido — lo imprime la tablet con la impresora de cocina`);
+          return;
+        }
         // IMPRIME-UNA-VEZ (server-side): si hay varias tablets con la caja
         // abierta, solo la primera que reclama imprime; las demás reciben
         // claimed:false y se saltan. Fail-open: si el reclamo falla por red,
@@ -732,11 +460,10 @@ export default function CashierLayout({ children }: { children: React.ReactNode 
         try {
           const claim = await api.post(`/api/orders/${id}/claim-kitchen-print`, roundId ? { roundId } : undefined);
           mayPrint = claim?.data?.claimed !== false;
+          claimedHere = claim?.data?.claimed === true;
         } catch {
           mayPrint = true;
         }
-        const folio = full.orderNumber ? `#${full.orderNumber}` : "";
-        const what = roundId ? `Ronda QR de la cuenta ${folio}` : `Pedido web ${folio}`;
         if (!mayPrint) {
           toast.info(`${what} lo imprime otra caja`);
           return; // otra pantalla se encarga; el id queda marcado, no se reintenta aquí
@@ -760,10 +487,12 @@ export default function CashierLayout({ children }: { children: React.ReactNode 
         } else {
           // Permitir reintento (manual o por re-evento) si la impresora falló.
           printedWebOrders.current.delete(key);
+          releaseClaim();
           toast.warning(`${what} recibido — no se pudo imprimir, revisa la impresora`);
         }
       } catch {
         printedWebOrders.current.delete(key);
+        releaseClaim();
       }
     };
   }, [printers, kitchenConfig]);
@@ -775,23 +504,17 @@ export default function CashierLayout({ children }: { children: React.ReactNode 
   // stations:[CASHIER]) y manda solo a las impresoras de mostrador.
   const handleReprintOrder = async (
     o: any,
-    opts?: { paid?: boolean; paymentMethod?: string },
+    opts?: Pick<PaymentCharge, "payments" | "split"> & { paid?: boolean; paymentMethod?: string },
   ) => {
     try {
       const full = o.items ? o : await fetchFullOrder(o);
       const items = orderItemsToTicketItems(full.items || []);
       const subtotalCalc = items.reduce(
-        (acc, it) =>
-          acc +
-          it.price * it.quantity +
-          (it.modifiers || []).reduce(
-            (m, mod) => m + (mod.priceAdd || 0) * it.quantity,
-            0
-          ),
-        0
+        (acc, it) => acc + receiptItemLineTotal(it),
+        0,
       );
       const fullOrderNum = full.orderNumber || String(full.id).slice(-6).toUpperCase();
-      const res = await printCustomerReceipt(printers, {
+      const receipt: ReceiptInput = {
         ...buildReceiptIdentityFields(ticketConfig, { businessName, businessFooter }, restaurantName, fullOrderNum),
         orderNumber: fullOrderNum,
         orderType: full.orderType || null,
@@ -813,13 +536,20 @@ export default function CashierLayout({ children }: { children: React.ReactNode 
         tip: Number(full.tip ?? 0),
         // Envío (DELIVERY): desglosado como renglón "Envío:" (ya viene en total).
         deliveryFee: Number(full.deliveryFee ?? 0),
-        total: Number(full.total ?? subtotalCalc),
+        total: orderTotalWithTip({ ...full, subtotal: full.subtotal ?? subtotalCalc, total: full.total ?? subtotalCalc }),
         paymentMethod: opts?.paymentMethod ?? full.paymentMethod ?? null,
+        paymentBreakdown: opts?.payments ?? null,
         // Reimpresión de la cuenta: "Pendiente de cobro" si aún no está pagada.
         // El caller puede forzar paid=true (recibo recién cobrado, cuyo snapshot
         // local aún no trae el estado PAID).
         paid: opts?.paid ?? full.paymentStatus === "PAID",
-      });
+      };
+      const split = opts?.split;
+      const res = !split
+        ? await printCustomerReceipt(printers, receipt)
+        : split.kind === "EQUAL"
+          ? await printEqualSplitReceipts(printers, receipt, split.amounts.length, split)
+          : await printSplitReceipts(printers, receipt, split.amounts.length, split);
 
       if (res.ok > 0 && res.failed.length === 0) {
         toast.success(
@@ -954,7 +684,7 @@ export default function CashierLayout({ children }: { children: React.ReactNode 
       );
       toast.success(
         Number(data?.discount ?? 0) > 0
-          ? `Descuento aplicado: $${Number(data.discount).toFixed(2)}`
+          ? `Descuento aplicado: ${money(Number(data.discount))}`
           : "Descuento eliminado",
       );
     } catch (err: any) {
@@ -970,8 +700,8 @@ export default function CashierLayout({ children }: { children: React.ReactNode 
     const order = await getActiveOrderForAction();
     if (!order) return;
     const currentName = order.ticketName || "";
-    const nextName = window.prompt("Nombre del ticket", currentName);
-    if (nextName === null || nextName.trim() === currentName) return;
+    const nextName = await textDialog({ title: "Nombre de la cuenta", initial: currentName, placeholder: "Por ejemplo: Terraza, familia López", maxLength: 60 });
+    if (nextName === null || nextName === currentName) return;
     try {
       await api.patch(`/api/orders/${order.id}/name`, {
         ticketName: nextName.trim(),
@@ -1021,21 +751,24 @@ export default function CashierLayout({ children }: { children: React.ReactNode 
     const order = await getActiveOrderForAction();
     if (!order) return;
     const label = order.orderNumber || String(order.id).slice(-6).toUpperCase();
-    if (!window.confirm(`¿Eliminar el ticket #${label}? Esta acción no se puede deshacer.`)) {
-      return;
-    }
-    const reason = (await requestControlText("Motivo de la cancelación (mínimo 5 caracteres):"))?.trim();
-    if (!reason || reason.length < 5) return;
+    const reason = await textDialog({
+      title: `Cancelar la cuenta #${label}`,
+      description: "No se puede deshacer. Escribe el motivo; queda registrado con tu usuario.",
+      placeholder: "Mínimo 5 letras",
+      minLength: 5,
+      submitLabel: "Cancelar cuenta",
+    });
+    if (!reason) return;
     try {
       await api.put(`/api/orders/${order.id}/status`, { status: "CANCELLED", reason });
       useActiveOrderStore.getState().clear();
       useTicketStore.getState().clearActiveItems();
       await fetchOpenOrders();
-      toast.success("Ticket eliminado");
+      toast.success("Cuenta cancelada");
       router.replace("/pos/order-type");
     } catch (err: any) {
       toast.error(
-        "No se pudo eliminar: " +
+        "No se pudo cancelar: " +
           (err?.response?.data?.error || err?.message || "fallo desconocido"),
       );
     }
@@ -1069,7 +802,7 @@ export default function CashierLayout({ children }: { children: React.ReactNode 
     // Diferido a microtask: estas acciones disparan setState (PaymentModal /
     // toasts) y no deben correr síncronas dentro del effect.
     queueMicrotask(() => {
-      if (action === "pay") void handleChargeActiveOrder();
+      if (action === "pay") { openedToChargeRef.current = true; void handleChargeActiveOrder(); }
       else if (action === "print") void handleReprintActiveReceipt();
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1110,333 +843,6 @@ export default function CashierLayout({ children }: { children: React.ReactNode 
           (err?.response?.data?.error || err?.message || "fallo desconocido"),
       );
       throw err;
-    }
-  };
-
-  // Tras desbloquear, /pos/order-type ya es la pantalla canónica de elección
-  // de tipo. Reabrir el modal aquí causaba un loop infinito al hidratarse
-  // Zustand (B3). Mantenemos solo el botón "Tickets abiertos" del drawer.
-
-  useEffect(() => {
-    if (!showOrders) return;
-    let cancelled = false;
-    // Arranque diferido (ver impresoras): evita set-state-in-effect.
-    queueMicrotask(() => {
-      if (cancelled) return;
-      fetchOpenOrders();
-      fetchDeliveryDrivers();
-    });
-    return () => { cancelled = true; };
-  }, [showOrders, fetchOpenOrders, fetchDeliveryDrivers]);
-
-  // Al cambiar a la pestaña "Cobradas" (con el drawer abierto) se carga el
-  // último mes. No se pollea: es histórico, basta con refrescar al entrar.
-  const drawerVisible = isOrdersOpen || showOrders;
-  useEffect(() => {
-    if (!drawerVisible || ordersMode !== "paid") return;
-    let cancelled = false;
-    queueMicrotask(() => { if (!cancelled) fetchPaidOrders(); });
-    return () => { cancelled = true; };
-  }, [drawerVisible, ordersMode, fetchPaidOrders]);
-
-  // Auto-abrir el drawer cuando llegamos desde el atajo "Tickets Abiertos"
-  // del Panel de Operación (/pos/order-type → /pos/menu?orders=1). Se lee
-  // de window.location para evitar la dependencia de useSearchParams
-  // (requiere Suspense en static export).
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const params = new URLSearchParams(window.location.search);
-    if (params.get("orders") !== "1") return;
-    let cancelled = false;
-    // Diferido a microtask (ver impresoras): setShowOrders ya no corre
-    // sincrónicamente en el effect (set-state-in-effect).
-    queueMicrotask(() => {
-      if (cancelled) return;
-      setShowOrders(true);
-      // Limpia el query param para que un refresh manual no lo reabra.
-      window.history.replaceState({}, "", window.location.pathname);
-    });
-    return () => { cancelled = true; };
-  }, []);
-
-  const drawerOrders = openOrders.map((o: any) => ({
-    id: o.id,
-    orderNumber: o.orderNumber || `#${String(o.id).slice(-6).toUpperCase()}`,
-    customerName: o.ticketName || o.customerName || o.user?.name || "Público general",
-    type: ORDER_TYPE_LABEL[o.orderType] || o.orderType || "ORDEN",
-    status: o.status,
-    total: Number(o.total ?? 0),
-    time: timeAgo(o.createdAt),
-    createdAt: o.createdAt,
-    itemsCount: Array.isArray(o.items) ? o.items.length : 0,
-    driver: o.deliveryDriverName || undefined,
-    needsDriver: o.orderType === "DELIVERY" && !o.deliveryDriverId,
-    takenBy: o.createdByName || undefined,
-    chargeBlocked: chargeBlockedLabel(o),
-    itemsLocked: itemsLocked(o),
-  }));
-
-  // Tickets cobrados → shape del drawer. El "createdAt" del tile muestra la
-  // hora de COBRO (paidAt) para esta pestaña; itemsCount es 0 (payload ligero,
-  // sin items) y se sustituye por el chip de método de pago en el drawer.
-  const drawerPaidOrders = paidOrders.map((p) => ({
-    id: p.id,
-    orderNumber: p.orderNumber,
-    customerName: p.customerName,
-    type: ORDER_TYPE_LABEL[p.orderType || ""] || p.orderType || "ORDEN",
-    status: "PAID",
-    total: p.total,
-    time: timeAgo(p.paidAt || p.createdAt || new Date().toISOString()),
-    createdAt: p.paidAt || p.createdAt || undefined,
-    itemsCount: 0,
-    paymentMethod: p.paymentMethod,
-  }));
-
-  // Pedidos de la tienda en línea (source ONLINE/STORE) para la pestaña web.
-  // Salen del mismo openOrders ya polleado, así que sobreviven a un reinicio
-  // del TPV (el backend es la fuente de verdad, no solo la notificación).
-  const webOrders = openOrders.filter((o: any) =>
-    ONLINE_SOURCES.has(String(o.source || "").toUpperCase()),
-  );
-  const webOrdersData = webOrders.map((o: any) => ({
-    id: o.id,
-    orderNumber: o.orderNumber || `#${String(o.id).slice(-6).toUpperCase()}`,
-    customerName: o.customerName || o.user?.name || "Cliente",
-    customerPhone: o.customerPhone || null,
-    source: o.source || null,
-    orderType: o.orderType || "TAKEOUT",
-    status: o.status,
-    total: Number(o.total ?? 0),
-    createdAt: o.createdAt,
-    itemsCount: Array.isArray(o.items) ? o.items.length : 0,
-    address: o.deliveryAddress || o.address?.street || null,
-    // Para que el cajero sepa de un vistazo si ya entró el dinero (pago en
-    // línea PAID) o hay que cobrarlo (contra entrega / pendiente).
-    paymentStatus: o.paymentStatus || null,
-    paymentMethod: o.paymentMethod || null,
-    cashCollected: o.cashCollected === true,
-    tableName: o.table?.name || (o.tableNumber != null ? String(o.tableNumber) : null),
-    awaitingTableConfirmation: o.awaitingTableConfirmation === true,
-  }));
-
-  const canMergeOpenOrders = currentEmployee?.role
-    ? ["ADMIN", "SUPER_ADMIN", "OWNER", "MANAGER", "CASHIER"].includes(
-        currentEmployee.role,
-      )
-    : false;
-
-  // Corregir el método de pago de un ticket YA cobrado (pestaña "Cobradas").
-  // Mismo gate que el backend (requirePermission('reopen_table')): roles
-  // privilegiados pasan sin permiso explícito, el resto necesita reopen_table.
-  const canCorrectPayment =
-    (currentEmployee?.role
-      ? ["ADMIN", "SUPER_ADMIN", "OWNER", "MANAGER"].includes(
-          currentEmployee.role,
-        )
-      : false) || !!currentEmployee?.permissions?.includes("reopen_table");
-
-  const handleCorrectPaymentMethod = useCallback(
-    async (o: { id: string }, method: string) => {
-      const reason = (await requestControlText("Motivo del cambio de método de pago (mínimo 5 caracteres):"))?.trim();
-      if (!reason || reason.length < 5) return;
-      try {
-        const { data } = await api.put(
-          `/api/orders/${o.id}/correct-payment-method`,
-          { paymentMethod: method, reason },
-        );
-        // Refleja el cambio en el cache local de cobrados (la fila y el chip de
-        // método se actualizan al instante; el picker excluye el nuevo método).
-        setPaidOrders((prev) => {
-          const next = prev.map((p) =>
-            p.id === o.id ? { ...p, paymentMethod: method } : p,
-          );
-          writePaidTicketsCache(next);
-          return next;
-        });
-        const label =
-          method === "CASH"
-            ? "Efectivo"
-            : method === "TRANSFER"
-              ? "Transferencia"
-              : method === "CARD"
-                ? "Tarjeta"
-                : method;
-        toast.success(`Método corregido a ${label}`);
-        if (data?.cashAdjusted === "locked") {
-          toast.warning(
-            "El corte del repartidor ya estaba cerrado; la caja no se ajustó automáticamente.",
-          );
-        }
-      } catch (err: any) {
-        toast.error(
-          err?.response?.data?.error || "No se pudo corregir el método de pago",
-        );
-        throw err;
-      }
-    },
-    [],
-  );
-
-  // Reembolsar un ticket YA cobrado (pestaña "Cobradas"), total o parcial, por
-  // un error de cobro. Mismo gate que corregir el método (reopen_table). El
-  // backend valida el monto server-side y cuadra la caja (cajón / repartidor).
-  const handleRefund = useCallback(
-    async (
-      o: { id: string; total?: number },
-      payload: { amount?: number; reason: string },
-    ) => {
-      try {
-        const { data } = await api.post(`/api/orders/${o.id}/refund`, {
-          amount: payload.amount,
-          reason: payload.reason,
-        });
-        const type = data?.refund?.type;
-        const amt = data?.refund?.amount;
-        const amtLabel = amt != null ? `: $${Number(amt).toFixed(2)}` : "";
-        // Reembolso TOTAL ⇒ ya no es una venta cobrada, sale de la lista.
-        // Parcial ⇒ se conserva (sigue cobrada por el saldo restante).
-        setPaidOrders((prev) => {
-          const next =
-            type === "FULL" ? prev.filter((p) => p.id !== o.id) : prev;
-          writePaidTicketsCache(next);
-          return next;
-        });
-        toast.success(
-          `Reembolso ${type === "PARTIAL" ? "parcial" : "total"} procesado${amtLabel}`,
-        );
-        if (data?.shiftAdjusted === "no_open_shift") {
-          toast.warning(
-            "No hay turno de caja abierto; el efectivo del reembolso no se descontó del corte automáticamente.",
-          );
-        }
-      } catch (err: any) {
-        toast.error(
-          err?.response?.data?.error || "No se pudo procesar el reembolso",
-        );
-        throw err;
-      }
-    },
-    [],
-  );
-
-  const handleMergeOpenOrders = useCallback(
-    async (
-      targetOrder: { id: string; orderNumber: string },
-      sourceOrders: { id: string }[],
-    ) => {
-      let mergedCount = 0;
-      try {
-        for (const sourceOrder of sourceOrders) {
-          await api.post(`/api/orders/${sourceOrder.id}/merge/${targetOrder.id}`);
-          mergedCount += 1;
-        }
-        toast.success(
-          `${sourceOrders.length + 1} tickets unidos en #${targetOrder.orderNumber}`,
-        );
-      } catch (err: any) {
-        const detail =
-          err?.response?.data?.error || err?.message || "fallo desconocido";
-        toast.error(
-          mergedCount > 0
-            ? `${mergedCount} cuenta${mergedCount === 1 ? "" : "s"} unida${
-                mergedCount === 1 ? "" : "s"
-              }; no se pudo terminar: ${detail}`
-            : `No se pudieron juntar los tickets: ${detail}`,
-        );
-        throw err;
-      } finally {
-        await fetchOpenOrders();
-      }
-    },
-    [fetchOpenOrders],
-  );
-
-  // Asigna un repartidor a TODOS los tickets seleccionados en el drawer.
-  // Reutiliza PUT /api/delivery/assign (un request por pedido), que además
-  // mueve cada orden a ON_THE_WAY y notifica al repartidor por socket.
-  const handleAssignDriverToOrders = useCallback(
-    async (
-      ordersToAssign: { id: string }[],
-      driverId: string,
-    ) => {
-      let assigned = 0;
-      const errors: string[] = [];
-      for (const order of ordersToAssign) {
-        try {
-          await api.put("/api/delivery/assign", { orderId: order.id, driverId });
-          assigned += 1;
-        } catch (err: any) {
-          const detail =
-            err?.response?.data?.error || err?.message || "fallo desconocido";
-          errors.push(detail);
-        }
-      }
-      const driverName =
-        deliveryDrivers.find((d) => d.id === driverId)?.name || "repartidor";
-      if (assigned > 0) {
-        toast.success(
-          `${assigned} pedido${assigned === 1 ? "" : "s"} enviado${
-            assigned === 1 ? "" : "s"
-          } a ${driverName}`,
-        );
-      }
-      if (errors.length > 0) {
-        toast.error(
-          assigned > 0
-            ? `${errors.length} pedido${errors.length === 1 ? "" : "s"} no se pudieron asignar (${errors[0]})`
-            : `No se pudo asignar repartidor: ${errors[0]}`,
-        );
-      }
-      await fetchOpenOrders();
-    },
-    [deliveryDrivers, fetchOpenOrders],
-  );
-
-  // Enviar (reimprimir) a cocina la comanda de los tickets seleccionados en
-  // el drawer, sin abrirlos. Best-effort por pedido; isReprint para que
-  // cocina no prepare doble. Reusa orderItemsToTicketItems (printerGroups).
-  const handleSendOrdersToKitchen = async (
-    ordersToSend: { id: string }[],
-  ) => {
-    const t = toast.loading(`Enviando ${ordersToSend.length} a cocina...`);
-    let sent = 0;
-    let failed = 0;
-    for (const o of ordersToSend) {
-      try {
-        const full = await fetchFullOrder(o);
-        const items = orderItemsToTicketItems(full.items || []);
-        if (items.length === 0) {
-          failed += 1;
-          continue;
-        }
-        const res = await printKitchenTickets(printers, {
-          orderNumber:
-            full.orderNumber || String(full.id).slice(-6).toUpperCase(),
-          orderType: full.orderType || null,
-          tableNumber: full.table?.name || full.tableNumber || null,
-          customerName: full.customerName || full.user?.name || null,
-          items,
-          isReprint: true,
-          config: kitchenConfig ?? undefined,
-        });
-        if (res.ok > 0) sent += 1;
-        else failed += 1;
-      } catch {
-        failed += 1;
-      }
-    }
-    if (failed === 0) {
-      toast.success(
-        `${sent} comanda${sent === 1 ? "" : "s"} enviada${
-          sent === 1 ? "" : "s"
-        } a cocina`,
-        { id: t },
-      );
-    } else {
-      toast.warning(
-        `${sent} enviada${sent === 1 ? "" : "s"} - ${failed} fallaron`,
-        { id: t },
-      );
     }
   };
 
@@ -1513,113 +919,10 @@ export default function CashierLayout({ children }: { children: React.ReactNode 
     }
   }, []);
 
-  // Aceptar un pedido web: PENDING / PENDING_MERCHANT → CONFIRMED. Tras
-  // confirmar, refrescamos el listado para que salga de "nuevos por aceptar" y
-  // el badge baje. Un pedido del marketplace imprime su comanda en este momento.
-  const handleAcceptWebOrder = useCallback(
-    async (id: string) => {
-      setAcceptingWebId(id);
-      try {
-        await api.put(`/api/orders/${id}/status`, { status: "CONFIRMED" });
-        const fromMarketplace = isMarketplaceOrder(openOrders.find((o: any) => o.id === id));
-        toast.success(fromMarketplace ? "Pedido del marketplace aceptado" : "Pedido web aceptado");
-        if (fromMarketplace) autoPrintWebOrderRef.current?.({ id, source: "MARKETPLACE" });
-        fetchOpenOrders();
-      } catch (err: any) {
-        toast.error(
-          "Error al aceptar: " +
-            (err?.response?.data?.error || err?.message || "fallo desconocido"),
-        );
-      } finally {
-        setAcceptingWebId(null);
-      }
-    },
-    [fetchOpenOrders, openOrders],
-  );
-
-  // Rechazar un pedido por aceptar → CANCELLED. Del marketplace (PENDING_MERCHANT):
-  // el backend avisa al cliente y un pago en línea ya cobrado se reembolsa aparte.
-  // De mesa por QR que nadie espera en el local (PENDING): el backend no libera la
-  // mesa (nunca la ocupó).
-  const handleRejectWebOrder = useCallback(
-    async (id: string) => {
-      const fromMarketplace = isMarketplaceOrder(openOrders.find((o: any) => o.id === id));
-      if (fromMarketplace && !confirm("¿Rechazar este pedido del marketplace? Se avisará al cliente.")) return;
-      const reason = (await requestControlText("Motivo del rechazo (mínimo 5 caracteres):"))?.trim();
-      if (!reason || reason.length < 5) return;
-      setRejectingWebId(id);
-      try {
-        await api.put(`/api/orders/${id}/status`, { status: "CANCELLED", reason });
-        toast.success(fromMarketplace ? "Pedido del marketplace rechazado" : "Pedido de mesa rechazado");
-        fetchOpenOrders();
-      } catch (err: any) {
-        toast.error(
-          "Error al rechazar: " +
-            (err?.response?.data?.error || err?.message || "fallo desconocido"),
-        );
-      } finally {
-        setRejectingWebId(null);
-      }
-    },
-    [fetchOpenOrders, openOrders],
-  );
-
-  // Los pedidos web también entran directo al catálogo para continuar la
-  // cuenta y usar las acciones del ticket activo.
-  const handleShowWebDetail = async (id: string) => {
-    const o = openOrders.find((x: any) => x.id === id);
-    if (!o) return;
-    await handleOpenOrderInCatalog(o);
-  };
-
   if (!mounted) return <div className="h-[100dvh] w-full bg-surf-0" />;
 
   return (
     <div className="flex h-[100dvh] w-full bg-surf-0 overflow-hidden font-sans text-tx-pri">
-      {/* SIDE RAIL ELIMINADO */}
-
-
-      <PurchasesExpensesModal
-        isOpen={showExpenses}
-        onClose={() => setShowExpenses(false)}
-      />
-
-      <AdminPinGuardModal
-        isOpen={askingAdminPin}
-        onClose={() => setAskingAdminPin(false)}
-        onSuccess={() => router.push("/admin")}
-      />
-
-      <OrdersDrawer
-        isOpen={isOrdersOpen || showOrders}
-        onClose={() => {
-          setShowOrders(false);
-          useUIStore.getState().setIsOrdersOpen(false);
-          // Volver a "Abiertas" al cerrar: la próxima apertura arranca en el
-          // modo operativo por defecto, no en el histórico de cobrados.
-          setOrdersMode("open");
-        }}
-        mode={ordersMode}
-        onModeChange={setOrdersMode}
-        paidLoading={paidLoading}
-        orders={ordersMode === "paid" ? drawerPaidOrders : drawerOrders}
-        onShowDetail={handleOpenOrderInCatalog}
-        onConfirmPayment={handleOpenPaymentGuarded}
-        onReprintOrder={handleReprintOrder}
-        hideMoney={isLoanMode || ordersMode === "paid"}
-        canMergeOrders={canMergeOpenOrders && !isLoanMode && ordersMode === "open"}
-        onMergeOrders={handleMergeOpenOrders}
-        canAssignDriver={canMergeOpenOrders && !isLoanMode && ordersMode === "open"}
-        drivers={deliveryDrivers}
-        onAssignDriver={handleAssignDriverToOrders}
-        canSendToKitchen={ordersMode === "open"}
-        onSendToKitchen={handleSendOrdersToKitchen}
-        canCorrectPaymentMethod={canCorrectPayment && ordersMode === "paid"}
-        onCorrectPaymentMethod={handleCorrectPaymentMethod}
-        canRefund={canCorrectPayment && ordersMode === "paid"}
-        onRefund={handleRefund}
-      />
-
       {reprintKitchenOrder && (
         <ReprintKitchenModal
           isOpen={!!reprintKitchenOrder}
@@ -1750,23 +1053,6 @@ export default function CashierLayout({ children }: { children: React.ReactNode 
         />
       )}
 
-      <NotificationsPanel
-        isOpen={showNotifs}
-        onClose={() => setShowNotifs(false)}
-      />
-
-      <WebOrdersPanel
-        isOpen={showWebOrders}
-        onClose={() => setShowWebOrders(false)}
-        orders={webOrdersData}
-        hideMoney={isLoanMode}
-        acceptingId={acceptingWebId}
-        onAccept={handleAcceptWebOrder}
-        rejectingId={rejectingWebId}
-        onReject={handleRejectWebOrder}
-        onShowDetail={handleShowWebDetail}
-      />
-
       {showCatalogSettings && (
         <CatalogSettingsSheet onClose={() => setShowCatalogSettings(false)} />
       )}
@@ -1782,7 +1068,7 @@ export default function CashierLayout({ children }: { children: React.ReactNode 
           aria-live="polite"
         >
           <div className="h-10 w-10 animate-spin rounded-full border-[3px] border-[var(--brand)] border-t-transparent" />
-          <p className="text-[12px] font-bold uppercase tracking-[0.22em] text-tx-mut">
+          <p className="text-[16px] text-tx-sec">
             Preparando cobro…
           </p>
         </div>
@@ -1792,7 +1078,7 @@ export default function CashierLayout({ children }: { children: React.ReactNode 
         <PaymentModal
           isOpen={!!payOrder}
           orderId={payOrder.id}
-          onClose={() => setPayOrder(null)}
+          onClose={cancelPayment}
           orderNumber={payOrder.orderNumber || String(payOrder.id).slice(-6).toUpperCase()}
           tableName={payOrder.table?.name || payOrder.tableNumber || undefined}
           total={Number(payOrder.total ?? 0)}
@@ -1806,11 +1092,15 @@ export default function CashierLayout({ children }: { children: React.ReactNode 
             seatNumber:
               typeof i.seatNumber === "number" ? i.seatNumber : null,
           }))}
-          onConfirm={handleConfirmDrawerPayment}
-          onConfirmSplit={handleConfirmSplit}
+          onConfirm={handleConfirmPayment}
           onFinish={finishPayment}
-          onPrintReceipt={handlePrintPaidReceipt}
+          onPrintReceipt={() => printPaidReceiptRef.current?.()}
+          orderType={payOrder.orderType}
+          // En una cuenta ya enviada el repartidor puede asignarse después.
+          driver={payOrder.deliveryDriverId ? "assigned" : "optional"}
+          settings={paymentSettings(tpvConfig.extra)}
           employeeAccountEnabled={tpvConfig.employeeAccountEnabled}
+          transferAccount={transferAccountFrom(ticketConfig)}
         />
       )}
 
@@ -1826,26 +1116,13 @@ export default function CashierLayout({ children }: { children: React.ReactNode 
         >
           {/* FASE 6 · BANNER MODO PRÉSTAMO */}
           {isLoanMode && (
-            <div
-              className="shrink-0 px-5 py-2 flex items-center justify-center gap-3 border-b border-[var(--brand)]"
-              style={{
-                background:
-                  "linear-gradient(90deg, var(--brand-glow) 0%, var(--brand-soft) 50%, var(--brand-glow) 100%)",
-                fontFamily: "'Outfit', system-ui, sans-serif",
-              }}
-            >
-              <span className="text-[10px] font-semibold tracking-[0.25em] text-[var(--brand)] uppercase">
-                Modo préstamo
-              </span>
-              <span className="text-[11px] font-bold text-white/80 truncate">
-                {currentEmployee?.name || "Mesero"} · funciones de pago
-                deshabilitadas
-              </span>
-            </div>
+            <p role="note" className="shrink-0 border-b border-bd bg-surf-2 px-4 py-2 text-center text-[14px] text-tx-sec">
+              {currentEmployee?.name || "Mesero"}: puedes tomar pedidos y mandarlos a cocina. Cobra la caja.
+            </p>
           )}
 
           {/* TOP BAR: busqueda rapida + cuentas frecuentes. */}
-          <header className="z-10 flex h-14 shrink-0 items-center gap-2 border-b border-bd bg-surf-1 px-3">
+          <header className="z-10 flex h-[64px] shrink-0 items-center gap-2 border-b border-bd bg-surf-1 px-3">
             <div className="flex shrink-0 items-center gap-2">
               {/* La navegación vive en el Panel de Inicio (menú único). Desde el
                   catálogo solo se regresa al Panel con este botón. */}
@@ -1865,55 +1142,32 @@ export default function CashierLayout({ children }: { children: React.ReactNode 
                 }}
                 aria-label="Volver al inicio"
                 title="Inicio"
-                className="flex h-10 items-center gap-2 rounded-xl border border-bd bg-surf-2 px-3 text-tx-pri transition-all active:scale-95 hover:border-iris-500 hover:text-iris-500"
+                className="flex h-[48px] items-center gap-2 rounded-md border border-bd-strong bg-surf-2 px-3 text-[15px] font-semibold text-tx-pri active:bg-surf-hover"
               >
-                <Home size={18} />
-                <span className="text-[11px] font-semibold uppercase tracking-[0.1em]">Inicio</span>
+                <Home size={18} aria-hidden />
+                <span className="hidden sm:inline">Inicio</span>
               </button>
             </div>
 
-            <label className="relative min-w-[220px] flex-1">
-              <Search
-                size={20}
-                className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-tx-mut"
-              />
+            <label className="flex h-[48px] min-w-0 flex-1 items-center gap-2 rounded-md border border-bd-strong bg-surf-2 pl-3 focus-within:border-[var(--brand)]">
+              <Search size={18} className="shrink-0 text-tx-sec" aria-hidden />
               <input
                 value={searchQuery}
                 onChange={(event) => setSearchQuery(event.target.value)}
-                placeholder="Buscar producto..."
-                className="h-11 w-full rounded-lg border-2 border-bd bg-surf-2 pl-11 pr-4 text-[16px] font-black text-tx-pri outline-none placeholder:text-tx-mut focus:border-iris-500"
+                aria-label="Buscar producto"
+                placeholder="Buscar producto"
+                className="h-full min-w-0 flex-1 bg-transparent text-[16px] text-tx-pri outline-none placeholder:text-tx-sec"
               />
+              {searchQuery && (
+                <button type="button" onClick={() => setSearchQuery("")} aria-label="Borrar búsqueda" className="flex h-[46px] w-[46px] shrink-0 items-center justify-center text-tx-sec">
+                  <X size={20} aria-hidden />
+                </button>
+              )}
             </label>
-
-            <div className="hidden shrink-0 gap-2 lg:flex">
-              {[
-                ["Mostrador", "TAKEOUT"],
-                ["Mesa", "DINE_IN"],
-                ["Domicilio", "DELIVERY"],
-              ].map(([label, type]) => {
-                const active = activeTicket.type === type;
-                return (
-                  <button
-                    key={type}
-                    type="button"
-                    onClick={() => updateTicket({ type: type as typeof activeTicket.type })}
-                    className={`h-11 min-w-[94px] rounded-lg border-2 px-3 text-[11px] font-semibold uppercase focus:outline-none focus:ring-2 focus:ring-iris-500 ${
-                      active
-                        ? "border-iris-500 bg-iris-soft text-iris-500"
-                        : "border-bd bg-surf-2 text-tx-sec active:bg-surf-3"
-                    }`}
-                  >
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
 
             <div className="flex items-center gap-3 shrink-0">
               {showVoiceOrderDictation && <VoiceOrderDictation />}
               <TopActionsDropdown
-                onClearTicket={() => useTicketStore.getState().clearActiveItems()}
-                hasItems={itemCount > 0}
                 hasActiveOrder={!!activeOrderId}
                 onOpenDrawer={handleOpenCashDrawer}
                 onReprintKitchen={handleReprintActiveKitchen}
@@ -1923,7 +1177,6 @@ export default function CashierLayout({ children }: { children: React.ReactNode 
                 onMoveOrder={handleMoveActiveOrder}
                 onSplitOrder={handleSplitActiveOrder}
                 onDeleteOrder={handleDeleteActiveOrder}
-                onChargeOrder={handleChargeActiveOrder}
                 onSync={handleSyncNow}
                 onOpenCatalogSettings={() => setShowCatalogSettings(true)}
               />
@@ -1934,12 +1187,22 @@ export default function CashierLayout({ children }: { children: React.ReactNode 
           <main className="flex-1 overflow-hidden flex flex-col min-h-0">
             {children}
           </main>
+          {/* Celular: el ticket está en otra vista. Barra propia, no flotante:
+              el botón flotante caía encima de los productos y de Cobrar. */}
+          <div className="shrink-0 border-t border-bd bg-surf-1 p-2 md:hidden">
+            <TouchButton tone={itemCount > 0 ? "primary" : "neutral"} onClick={() => setMobileView("ticket")} className="w-full">
+              Ver ticket{itemCount > 0 && ` · ${itemsLabel(itemCount)}`}
+            </TouchButton>
+          </div>
         </div>
 
         {/* TICKET LATERAL — col-span-1 (25%) */}
         <div
-          className={`${mobileView === "ticket" ? "flex" : "hidden"} relative z-20 min-h-0 w-full md:flex`}
+          className={`${mobileView === "ticket" ? "flex" : "hidden"} relative z-20 min-h-0 w-full flex-col md:flex`}
         >
+          <div className="shrink-0 bg-surf-0 px-3 pt-3 md:hidden">
+            <TouchButton onClick={() => setMobileView("menu")} className="w-full">Agregar productos</TouchButton>
+          </div>
           <SidebarTicket onOpenShift={() => setShowShift(true)} isShiftOpen={!!shiftOpen} isLoanMode={isLoanMode} />
         </div>
       </div>
@@ -1962,26 +1225,6 @@ export default function CashierLayout({ children }: { children: React.ReactNode 
           }}
         />
       )}
-
-      {/* MOBILE FAB: TOGGLE MENU/TICKET */}
-      <button
-        onClick={() => setMobileView(mobileView === "menu" ? "ticket" : "menu")}
-        className="fixed bottom-6 right-6 z-50 flex h-16 w-16 items-center justify-center rounded-lg bg-iris-500 text-iris-fg active:brightness-90 md:hidden"
-        aria-label={mobileView === "menu" ? "Ver ticket" : "Ver menú"}
-      >
-        {mobileView === "menu" ? (
-          <div className="relative">
-            <ShoppingCart size={24} />
-            {itemCount > 0 && (
-              <span className="absolute -top-2 -right-2 min-w-[20px] h-[20px] px-1 rounded-full bg-surface-0 text-brand text-[10px] font-semibold flex items-center justify-center mono border border-brand/20">
-                {itemCount}
-              </span>
-            )}
-          </div>
-        ) : (
-          <UtensilsCrossed size={24} />
-        )}
-      </button>
     </div>
   );
 }

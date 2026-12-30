@@ -23,14 +23,14 @@ const TYPE_CONFIG: Record<
   NotifType,
   { icon: React.ElementType; color: string; bg: string }
 > = {
-  order_new:       { icon: ShoppingBag, color: "#5e6ad2", bg: "rgba(94,106,210,0.12)" },
-  order_kiosk:     { icon: Monitor,     color: "#f59e0b", bg: "rgba(245,158,11,0.12)" },
-  order_ready:     { icon: ChefHat,     color: "#10b981", bg: "rgba(16,185,129,0.12)" },
-  order_delivered: { icon: Truck,       color: "#10b981", bg: "rgba(16,185,129,0.12)" },
-  order_paid:      { icon: CreditCard,  color: "#10b981", bg: "rgba(16,185,129,0.12)" },
-  order_updated:   { icon: RefreshCw,   color: "#8a8f98", bg: "rgba(138,143,152,0.12)" },
-  table_pending:   { icon: Armchair,    color: "#f59e0b", bg: "rgba(245,158,11,0.12)" },
-  waiter_call:     { icon: Bell,        color: "#f43f5e", bg: "rgba(244,63,94,0.12)" },
+  order_new:       { icon: ShoppingBag, color: "var(--info)", bg: "var(--info-soft)" },
+  order_kiosk:     { icon: Monitor,     color: "var(--warning)", bg: "var(--warning-soft)" },
+  order_ready:     { icon: ChefHat,     color: "var(--success)", bg: "var(--success-soft)" },
+  order_delivered: { icon: Truck,       color: "var(--success)", bg: "var(--success-soft)" },
+  order_paid:      { icon: CreditCard,  color: "var(--success)", bg: "var(--success-soft)" },
+  order_updated:   { icon: RefreshCw,   color: "var(--text-secondary)", bg: "var(--surface-3)" },
+  table_pending:   { icon: Armchair,    color: "var(--warning)", bg: "var(--warning-soft)" },
+  waiter_call:     { icon: Bell,        color: "var(--danger)", bg: "var(--danger-soft)" },
 };
 
 // ─── Componente principal ─────────────────────────────────────────────────────
@@ -109,7 +109,7 @@ export default function NotificationsPanel({
               <p className="text-sm font-bold" style={{ color: "var(--text-primary)" }}>
                 Notificaciones
               </p>
-              <p className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+              <p className="text-[12px]" style={{ color: "var(--text-secondary)" }}>
                 {unreadCount > 0
                   ? `${unreadCount} sin leer`
                   : notifications.length === 0
@@ -125,7 +125,7 @@ export default function NotificationsPanel({
                 onClick={clear}
                 title="Limpiar todo"
                 className="w-8 h-8 rounded-lg flex items-center justify-center transition-all"
-                style={{ color: "var(--text-muted)" }}
+                style={{ color: "var(--text-secondary)" }}
                 onMouseEnter={(e) => { e.currentTarget.style.background = "var(--surface-2)"; }}
                 onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}
               >
@@ -134,8 +134,8 @@ export default function NotificationsPanel({
             )}
             <button
               onClick={onClose}
-              className="w-8 h-8 rounded-lg flex items-center justify-center transition-all"
-              style={{ color: "var(--text-muted)" }}
+              aria-label="Cerrar" className="h-11 w-11 rounded-lg flex items-center justify-center transition-all"
+              style={{ color: "var(--text-secondary)" }}
               onMouseEnter={(e) => { e.currentTarget.style.background = "var(--surface-2)"; }}
               onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}
             >
@@ -211,15 +211,15 @@ function NotifItem({ notif, onRead }: { notif: Notification; onRead: () => void 
             {notif.title}
           </p>
           <span
-            className="text-[10px] shrink-0 mt-0.5 tabular-nums"
-            style={{ color: "var(--text-muted)" }}
+            className="text-[12px] shrink-0 mt-0.5 tabular-nums"
+            style={{ color: "var(--text-secondary)" }}
           >
             {timeAgo(notif.createdAt)}
           </span>
         </div>
         <p
-          className="text-[11px] mt-0.5 leading-snug line-clamp-2"
-          style={{ color: "var(--text-muted)" }}
+          className="text-[12px] mt-0.5 leading-snug line-clamp-2"
+          style={{ color: "var(--text-secondary)" }}
         >
           {notif.body}
         </p>
@@ -244,13 +244,13 @@ function EmptyState() {
         className="w-16 h-16 rounded-2xl flex items-center justify-center"
         style={{ background: "var(--surface-2)" }}
       >
-        <Bell size={28} style={{ color: "var(--text-muted)" }} />
+        <Bell size={28} style={{ color: "var(--text-secondary)" }} />
       </div>
       <div>
         <p className="text-sm font-semibold" style={{ color: "var(--text-secondary)" }}>
           Sin notificaciones
         </p>
-        <p className="text-[11px] mt-1" style={{ color: "var(--text-muted)" }}>
+        <p className="text-[12px] mt-1" style={{ color: "var(--text-secondary)" }}>
           Los pedidos en línea, entregas y<br />cambios de estado aparecerán aquí.
         </p>
       </div>

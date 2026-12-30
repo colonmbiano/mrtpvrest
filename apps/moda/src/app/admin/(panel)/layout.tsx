@@ -14,7 +14,9 @@ export default function PanelLayout({ children }: { children: React.ReactNode })
 
   useEffect(() => {
     if (!isAdminAuthed()) {
-      router.replace("/admin/login");
+      // Conserva a dónde iba (p. ej. el alta con ?nuevo=<código> desde la caja).
+      const next = window.location.pathname + window.location.search;
+      router.replace(`/admin/login/?next=${encodeURIComponent(next)}`);
       return;
     }
     setReady(true);
@@ -37,17 +39,17 @@ export default function PanelLayout({ children }: { children: React.ReactNode })
 
         {drawer && (
           <div className="fixed inset-0 z-50 lg:hidden">
-            <div className="absolute inset-0 bg-black/50" onClick={() => setDrawer(false)} />
+            <div className="absolute inset-0 a-fade bg-black/50" onClick={() => setDrawer(false)} />
             <div className="absolute left-0 top-0 h-full">
               <AdminSidebar onNavigate={() => setDrawer(false)} />
-              <button type="button" onClick={() => setDrawer(false)} aria-label="Cerrar menú" className="absolute right-3 top-4 grid h-9 w-9 place-items-center rounded-lg text-[#94a3b8]">
+              <button type="button" onClick={() => setDrawer(false)} aria-label="Cerrar menú" className="absolute right-2 top-5 grid h-11 w-11 place-items-center rounded-xl text-[#aab7cb]">
                 <X size={18} />
               </button>
             </div>
           </div>
         )}
 
-        <main className="px-4 py-5 md:px-7 md:py-7 lg:pl-[296px] lg:pr-7">{children}</main>
+        <main className="a-fade px-4 py-5 md:px-7 md:py-6 lg:pl-[296px] lg:pr-7">{children}</main>
       </div>
     </DrawerContext.Provider>
   );

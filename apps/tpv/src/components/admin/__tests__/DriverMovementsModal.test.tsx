@@ -13,7 +13,7 @@ beforeEach(() => {
 
 function show(canCut = true) {
   return render(<DriverMovementsModal driver={{ id: "polo", name: "Polo" }}
-    onClose={jest.fn()} onRefresh={jest.fn()} accent="#ff9900" canCut={canCut} />);
+    onClose={jest.fn()} onRefresh={jest.fn()} canCut={canCut} />);
 }
 
 test("solo hay una asignación de fondos; compras desde caja no usa Ingreso", async () => {

@@ -25,6 +25,7 @@
 // y MARKETPLACE_MP_NOTIFICATION_URL (https, el webhook v1); sin ellos ONLINE se rechaza (409).
 
 const { computeOpenState } = require('../utils/storeHours');
+const { itemPromoActive } = require('./promo-window');
 const { activePromoPrice, APPROVED_MERCHANT } = require('./marketplace-catalog');
 const { createQuoteService } = require('./marketplace-quote');
 const { createMarketplaceOrderOrchestrator, MarketplaceOrderOrchestratorError } = require('./marketplace-order-orchestrator');
@@ -102,7 +103,7 @@ const STORE_TASK_PREFIX = 'store:';
 // acceptsOnline(restaurantId): opcional; agrega ONLINE a los métodos de pago públicos del comercio.
 // networkPresence(): opcional; devuelve el presenceStore de la red (G1) para el seguimiento.
 // networkDispatch: la red de repartidores está encendida; solo entonces se respeta una política de red.
-function createMarketplaceV1Adapters({ prisma, commissionBps = null, deliveryEnabled = false, acceptsOnline = null,
+function createMarketplaceV1Adapters({ prisma, commissionBps = null, deliveryEnabled = false, acceptsOnline = null, acceptsCardBrick = null,
   networkPresence = null, networkDispatch = false, maxDeliveryKm = 5, now = () => new Date() } = {}) {
   const merchantScope = where => ({ ...where, isActive: true, ...APPROVED_MERCHANT });
   // Sucursal de la orden: la primera sucursal activa del restaurante (ver merchants.resolve).
@@ -146,7 +147,7 @@ function createMarketplaceV1Adapters({ prisma, commissionBps = null, deliveryEna
         const unit = activePromoPrice(row, promoConfig || null, at) ?? row.price;
         const unitPriceCents = cents(unit);
         return { merchantId: row.restaurantId, menuItemId: row.id, name: row.name,
-          published: sellable(row, merchantId) && unitPriceCents > 0,
+          published: sellable(row, merchantId) && (!row.isPromo || itemPromoActive(row, promoConfig, at)) && unitPriceCents > 0,
           available: row.isAvailable === true, unitPriceCents, ...optionsOf(row) };
       });
     },
@@ -157,7 +158,7 @@ function createMarketplaceV1Adapters({ prisma, commissionBps = null, deliveryEna
     return Promise.all([
       prisma.menuItem.findMany({ where: { restaurantId: merchantId, ...where },
         select: { id: true, restaurantId: true, categoryId: true, name: true, description: true, price: true, isPromo: true,
-          promoPrice: true, promoStartTime: true, promoEndTime: true, isAvailable: true, availableOnline: true,
+          promoPrice: true, promoStartTime: true, promoEndTime: true, activeDays: true, isAvailable: true, availableOnline: true,
           soldByWeight: true, isCombo: true, category: { select: { isActive: true, restaurantId: true } },
           variants: { select: { id: true, name: true, price: true, isAvailable: true, sortOrder: true },
             orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }] },
@@ -228,6 +229,7 @@ function createMarketplaceV1Adapters({ prisma, commissionBps = null, deliveryEna
       if (!row) return null;
       const merchant = publicMerchant(row, now());
       if (acceptsOnline && await acceptsOnline(row.id)) merchant.paymentMethods.push('ONLINE');
+      if (acceptsCardBrick && await acceptsCardBrick(row.id)) merchant.paymentMethods.push('CARD_BRICK');
       return merchant;
     },
     async findMerchantCatalog(merchantId) {
@@ -239,7 +241,7 @@ function createMarketplaceV1Adapters({ prisma, commissionBps = null, deliveryEna
       const at = now();
       return {
         categories: categories.map(category => ({ id: category.id, name: category.name, isActive: category.isActive, position: category.sortOrder })),
-        items: items.filter(row => sellable(row, merchantId)).map(row => {
+        items: items.filter(row => sellable(row, merchantId) && (!row.isPromo || itemPromoActive(row, promoConfig, at))).map(row => {
           const promo = activePromoPrice(row, promoConfig || null, at);
           return { id: row.id, categoryId: row.categoryId, name: row.name, description: row.description,
             unitPriceCents: cents(row.price), promoActive: promo != null, promoPriceCents: promo == null ? null : cents(promo),
@@ -469,7 +471,7 @@ function createMarketplaceV1Services({ prisma, env = process.env, now = () => ne
   // Aviso inmediato a la caja (order:new) cuando una orden queda por aceptar; los routers pasan io.
   const notifyMerchant = createMerchantOrderNotifier({ prisma, ...(logger ? { logger } : {}) });
   const payments = config.onlinePayments
-    ? createMarketplaceV1Payments({ prisma, notificationUrl: config.notificationUrl, now, logger, notifyMerchant,
+    ? createMarketplaceV1Payments({ prisma, notificationUrl: config.notificationUrl, now, logger, notifyMerchant, env,
       ...(getGateway ? { getGateway } : {}) })
     : null;
   const onlineUnavailable = message => new MarketplaceOrderOrchestratorError('ONLINE_PAYMENT_UNAVAILABLE', message, 409);
@@ -480,7 +482,8 @@ function createMarketplaceV1Services({ prisma, env = process.env, now = () => ne
     : null;
   const { addressBook, merchantsRepo, buyerOrders, favorites, ...adapters } = createMarketplaceV1Adapters({ prisma, commissionBps: config.commissionBps,
     deliveryEnabled: config.delivery, maxDeliveryKm: Number(env.MARKETPLACE_MAX_DELIVERY_KM) || 5,
-    acceptsOnline: payments ? id => payments.acceptsOnline(id) : null, networkPresence,
+    acceptsOnline: payments ? id => payments.acceptsOnline(id) : null,
+    acceptsCardBrick: payments ? id => payments.acceptsCardBrick(id) : null, networkPresence,
     networkDispatch: env.MARKETPLACE_NETWORK_ENABLED === 'true', now });
   // La clave de los PIN sale del mismo env que la bandera; sin ella la orden responde 503.
   const activePinKeyId = env.MARKETPLACE_PIN_KEY_ID || 'v1';
@@ -491,6 +494,7 @@ function createMarketplaceV1Services({ prisma, env = process.env, now = () => ne
     orderService: {
       // Mis pedidos: códigos de una orden activa para su cuenta (GET /orders/:id/codes).
       codesForAccount: args => orchestrator.codesForAccount(args),
+      submitCard: args => { if (!payments) throw onlineUnavailable('Pago directo no disponible'); return payments.submitCard(args); },
       // args.io (opcional): socket del servidor para el aviso a la caja; el orquestador lo ignora.
       async createOrder(args) {
         if (args?.body?.paymentMethod === 'ONLINE') {
@@ -499,8 +503,11 @@ function createMarketplaceV1Services({ prisma, env = process.env, now = () => ne
           // Antes de crear la orden: el comercio de la cotización debe tener Mercado Pago.
           const quote = typeof args.accountId === 'string' && typeof args.body.quoteId === 'string'
             ? await prisma.marketplaceQuote.findFirst({ where: { id: args.body.quoteId, accountId: args.accountId },
-              select: { merchantId: true } })
+              select: { merchantId: true, ...(args.body.checkoutMode === 'CARD_BRICK' ? { priceSnapshot: true } : {}) } })
             : null;
+          if (args.body.checkoutMode === 'CARD_BRICK' && (!quote || quote.priceSnapshot?.commissionCents !== 0 || !(await payments.acceptsCardBrick(quote.merchantId)))) {
+            throw onlineUnavailable('Pago directo con tarjeta no disponible para este comercio');
+          }
           if (quote && !(await payments.acceptsOnline(quote.merchantId))) {
             throw onlineUnavailable('Este comercio aún no acepta pago en línea; elige pagar en efectivo');
           }
@@ -511,6 +518,7 @@ function createMarketplaceV1Services({ prisma, env = process.env, now = () => ne
           await notifyMerchant({ io: args?.io, orderId: result.orderId, restaurantId: result.merchantId });
         }
         if (result.paymentMethod !== 'ONLINE' || !payments) return result;
+        if (result.checkoutMode === 'CARD_BRICK') return { ...result, cardCheckout: await payments.prepareCardCheckout({ orderId: result.orderId, restaurantId: result.merchantId }) };
         return { ...result, checkout: await payments.ensureCheckout({ orderId: result.orderId, restaurantId: result.merchantId }) };
       },
     },

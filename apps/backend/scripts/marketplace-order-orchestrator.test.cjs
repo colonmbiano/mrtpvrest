@@ -115,7 +115,10 @@ async function fixture(options = {}) {
       tx.counter = { async updateMany(args) { assert.equal(args.where.restaurantId, 'r1');
         if (!draft.counter) return { count: 0 }; draft.counter++; return { count: 1 }; },
       async findFirst() { return { value: draft.counter }; }, async create(args) { draft.counter = args.data.value; return { value: draft.counter }; } };
-      tx.order = { async count() { return draft.orders.length; }, async create(args) {
+      tx.order = { async count() { return draft.orders.length; },
+        async findMany(args) { return draft.orders.filter(order => order.restaurantId === args.where.restaurantId
+          && args.where.orderNumber.in.includes(order.orderNumber)).map(order => project(order, args.select)); },
+        async create(args) {
         await before('order.create', args);
         if (draft.orders.some(order => order.id === args.data.id || order.clientOrderId === args.data.clientOrderId)) {
           throw Object.assign(new Error('Duplicate order'), { code: 'P2002' });
@@ -162,7 +165,7 @@ async function fixture(options = {}) {
 function http(f, options = {}) {
   let handler;
   // GET / y GET /:id/codes (Mis pedidos) se prueban en __tests__/marketplace-v1-buyer-orders.test.js.
-  createRouter({ Router: () => ({ get(route) { assert.ok(['/', '/:id/codes'].includes(route)); }, post(route, fn) { assert.equal(route, '/'); handler = fn; } }), service: f?.service,
+  createRouter({ Router: () => ({ get(route) { assert.ok(['/', '/:id/codes'].includes(route)); }, post(route, fn) { assert.ok(['/', '/:id/card-payment/:merchantId'].includes(route)); if (route === '/') handler = fn; } }), service: f?.service,
     resolveAccount: () => ACCOUNT, ...options });
   return async ({ body = f?.input(), headers = { 'idempotency-key': KEY }, ...req } = {}) => {
     const res = { statusCode: 200, headers: {}, set(k, v) { this.headers[k.toLowerCase()] = v; return this; },
@@ -654,4 +657,28 @@ test('C4: el pedido guarda variante y modificadores cotizados; un modificador bo
   assert.equal(plain.name, 'Hamburguesa'); assert.equal(plain.price, 19.99);
   assert.equal(created.subtotal, 149.97);
   assert.deepEqual(order.items.find(item => item.modifiers).modifiers, [{ name: 'Queso', priceAdd: '15.00' }, { name: 'Tocino', priceAdd: '20.00' }]);
+});
+
+
+test('direct card mode remains immutable across order retries and is incompatible with cash', async () => {
+  const f = await fixture();
+  const first = await f.create({ checkoutMode: 'CARD_BRICK' });
+  assert.equal(first.checkoutMode, 'CARD_BRICK');
+  assert.equal(f.state.pipelines[0].settlement.orchestration.checkoutMode, 'CARD_BRICK');
+  const again = await f.create({ checkoutMode: 'CARD_BRICK' });
+  assert.equal(again.orderId, first.orderId);
+  await assert.rejects(f.create(), checkCode('IDEMPOTENCY_CONFLICT', 409));
+  const cash = await fixture();
+  await assert.rejects(cash.create({ checkoutMode: 'CARD_BRICK', paymentMethod: 'CASH' }), checkCode('INVALID_CHECKOUT_MODE', 422));
+});
+
+test('card payment route forwards the scoped order capability and hides internal failures', async () => {
+  let cardRoute; let submitted;
+  createRouter({ Router: () => ({ get() {}, post(route, handler) { if (route === '/:id/card-payment/:merchantId') cardRoute = handler; } }),
+    service: { async submitCard(args) { submitted = args; throw new Error('PRIVATE'); } } });
+  const body = { token: 'synthetic-card-token' };
+  const res = { statusCode: 200, set() { return this; }, status(n) { this.statusCode = n; return this; }, json(x) { this.body = x; return this; } };
+  await cardRoute({ params: { id: 'o1', merchantId: 'r1' }, headers: { 'x-marketplace-order-token': 'a'.repeat(64) }, body }, res);
+  assert.deepEqual(submitted, { orderId: 'o1', restaurantId: 'r1', trackingToken: 'a'.repeat(64), body });
+  assert.equal(res.statusCode, 503); assert.equal(JSON.stringify(res.body).includes('PRIVATE'), false);
 });

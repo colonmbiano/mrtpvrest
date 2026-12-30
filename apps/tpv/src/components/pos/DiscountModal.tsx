@@ -1,6 +1,8 @@
 "use client";
+import { money } from "@/lib/format";
 import React, { useState, useEffect } from "react";
-import { Tag, X, Percent, DollarSign } from "lucide-react";
+import BaseModal from "@/components/ui/BaseModal";
+import { TouchButton } from "@/components/ui/TouchButton";
 import ManagerOverrideModal from "@/components/ManagerOverrideModal";
 
 interface DiscountModalProps {
@@ -22,19 +24,8 @@ interface DiscountModalProps {
   onSecondary?: () => void;
 }
 
-/**
- * DiscountModal — Permite al cajero aplicar descuento al ticket activo.
- *
- * Flujo:
- *   1. Selecciona tipo (% o $) y monto.
- *   2. Si el rol no tiene `apply_discount`, abre ManagerOverrideModal
- *      para requerir PIN de supervisor (ADMIN/MANAGER con permiso).
- *   3. Tras autorización, llama onApply y cierra.
- *
- * El descuento se persiste en TicketData.discount/discountType del store
- * y viaja en el payload de la orden al backend (Order.discount). El
- * override queda registrado en useOfflineStore como evento de auditoría.
- */
+/** Descuento por porcentaje o monto, siempre con motivo. Quien no tiene el
+ *  permiso necesita el PIN de un supervisor. */
 export default function DiscountModal({
   isOpen,
   onClose,
@@ -70,8 +61,6 @@ export default function DiscountModal({
     return () => { cancelled = true; };
   }, [isOpen, initialType, initialValue]);
 
-  if (!isOpen) return null;
-
   const value = parseFloat(valueStr);
   // value >= 0: permitir 0 para QUITAR un descuento existente (editable).
   const valid = Number.isFinite(value) && value >= 0 &&
@@ -104,162 +93,68 @@ export default function DiscountModal({
     onClose();
   }
 
+  const reasonOk = reason.trim().length >= 5;
   return (
     <>
-      <div
-        className="fixed inset-0 z-[150] flex items-center justify-center p-4 sm:p-6"
-        style={{ fontFamily: "'Outfit', system-ui, sans-serif" }}
-      >
-        <div
-          className="absolute inset-0 bg-black/70 backdrop-blur-md"
-          onClick={onClose}
-        />
-
-        <div className="relative w-full max-w-md bg-[var(--bg)] border border-white/10 rounded-3xl shadow-2xl overflow-hidden flex flex-col">
-          <div className="p-5 border-b border-white/5 flex items-center gap-3 shrink-0">
-            <div className="w-12 h-12 rounded-2xl flex items-center justify-center bg-[var(--brand-soft)] text-[var(--brand)] border border-[var(--brand)] shrink-0">
-              <Tag size={20} />
-            </div>
-            <div className="flex-1 min-w-0">
-              <span className="text-[10px] font-semibold tracking-[0.25em] text-white/40 uppercase">
-                Aplicar descuento
-              </span>
-              <h3 className="text-lg font-black text-white truncate">
-                Subtotal ${subtotal.toFixed(2)}
-              </h3>
-            </div>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Cerrar"
-              className="w-12 h-12 min-h-[48px] rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center text-white/70 active:scale-95 transition-transform"
-            >
-              <X size={18} />
-            </button>
-          </div>
-
-          <div className="p-5 flex flex-col gap-5">
-            {/* TIPO */}
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => setType("percent")}
-                className={`min-h-[56px] h-14 rounded-2xl border flex items-center justify-center gap-2 active:scale-95 transition-transform ${
-                  type === "percent"
-                    ? "bg-[var(--brand)] border-[var(--brand)] text-[var(--brand-fg)]"
-                    : "bg-white/5 border-white/10 text-white/70"
-                }`}
-              >
-                <Percent size={16} />
-                <span className="font-semibold text-sm uppercase tracking-widest">
-                  Porcentaje
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setType("fixed")}
-                className={`min-h-[56px] h-14 rounded-2xl border flex items-center justify-center gap-2 active:scale-95 transition-transform ${
-                  type === "fixed"
-                    ? "bg-[var(--brand)] border-[var(--brand)] text-[var(--brand-fg)]"
-                    : "bg-white/5 border-white/10 text-white/70"
-                }`}
-              >
-                <DollarSign size={16} />
-                <span className="font-semibold text-sm uppercase tracking-widest">
-                  Monto
-                </span>
-              </button>
-            </div>
-
-            {/* INPUT */}
-            <div>
-              <label className="text-[10px] font-semibold tracking-[0.25em] text-white/40 uppercase">
-                {type === "percent" ? "% Descuento" : "$ Descuento"}
-              </label>
-              <input
-                type="number"
-                inputMode="decimal"
-                min={0}
-                step={type === "percent" ? 1 : 0.01}
-                value={valueStr}
-                onChange={(e) => {
-                  setValueStr(e.target.value);
-                  setError("");
-                }}
-                placeholder={type === "percent" ? "10" : "50.00"}
-                className="mt-2 w-full h-14 min-h-[56px] bg-white/5 border border-white/10 rounded-2xl px-4 text-2xl font-black tabular-nums text-white outline-none focus:border-[var(--brand)]"
-                autoFocus
-              />
-              {error && (
-                <p className="text-[11px] font-bold text-[var(--danger)] mt-2">
-                  {error}
-                </p>
-              )}
-            </div>
-
-            <label className="text-sm text-white/70">Motivo del descuento
-              <textarea aria-label="Motivo del descuento" maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} className="mt-2 w-full rounded-xl bg-white/5 border border-white/10 p-3 text-white" />
-            </label>
-            {/* PREVIEW */}
-            {valid && (
-              <div className="rounded-2xl bg-white/5 border border-white/10 p-4 space-y-2">
-                <div className="flex justify-between items-baseline text-[12px] font-bold text-white/50">
-                  <span>Subtotal</span>
-                  <span className="tabular-nums">${subtotal.toFixed(2)}</span>
-                </div>
-                <div className="flex justify-between items-baseline text-[12px] font-bold text-[var(--success)]">
-                  <span>Descuento</span>
-                  <span className="tabular-nums">− ${previewAmount.toFixed(2)}</span>
-                </div>
-                <div className="flex justify-between items-baseline pt-2 border-t border-white/10">
-                  <span className="text-[10px] font-semibold tracking-[0.25em] text-white/40 uppercase">
-                    Total
-                  </span>
-                  <span className="tabular-nums text-2xl font-black text-white">
-                    ${previewTotal.toFixed(2)}
-                  </span>
-                </div>
-              </div>
-            )}
-
-            {requiresOverride && (
-              <p className="text-[11px] font-bold text-[var(--warning)] leading-relaxed">
-                ⚠ Aplicar este descuento requiere autorización con PIN de
-                supervisor (ADMIN o MANAGER).
-              </p>
-            )}
-          </div>
-
-          <div className="p-5 border-t border-white/5 bg-white/[0.02] flex flex-col gap-3 shrink-0">
-            <div className="flex gap-3">
-              <button
-                type="button"
-                onClick={onClose}
-                className="flex-1 min-h-[56px] h-14 rounded-2xl bg-white/5 border border-white/10 text-white/70 font-semibold uppercase tracking-[0.15em] text-[11px] active:scale-95 transition-transform"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                disabled={!valid || reason.trim().length < 5}
-                onClick={handlePrimary}
-                className="flex-[2] min-h-[56px] h-14 rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] font-black uppercase tracking-[0.15em] text-[12px] flex items-center justify-center gap-2 active:scale-95 transition-transform shadow-[0_10px_30px_var(--brand-glow)] disabled:opacity-30 disabled:active:scale-100"
-              >
-                {requiresOverride ? "Solicitar PIN" : (primaryLabel ?? "Aplicar descuento")}
-              </button>
-            </div>
+      <BaseModal
+        open={isOpen}
+        onClose={onClose}
+        top
+        size="sm"
+        title="Descuento"
+        description={`Subtotal ${money(subtotal)}`}
+        footer={
+          <div className="flex flex-1 flex-col gap-2">
+            <TouchButton size="lg" tone="primary" disabled={!valid || !reasonOk} onClick={handlePrimary}>
+              {!valid ? "Escribe el descuento" : !reasonOk ? "Escribe el motivo" : requiresOverride ? "Pedir PIN de supervisor" : (primaryLabel ?? "Aplicar descuento")}
+            </TouchButton>
             {secondaryLabel && onSecondary && (
-              <button
-                type="button"
-                onClick={() => { onSecondary(); onClose(); }}
-                className="w-full min-h-[48px] h-12 rounded-2xl bg-transparent border border-white/10 text-white/50 font-semibold uppercase tracking-[0.15em] text-[11px] active:scale-95 transition-transform"
-              >
-                {secondaryLabel}
-              </button>
+              <TouchButton onClick={() => { onSecondary(); onClose(); }}>{secondaryLabel}</TouchButton>
             )}
           </div>
+        }
+      >
+        <div role="group" aria-label="Tipo de descuento" className="grid grid-cols-2 gap-2">
+          <TouchButton selected={type === "percent"} onClick={() => setType("percent")}>Porcentaje</TouchButton>
+          <TouchButton selected={type === "fixed"} onClick={() => setType("fixed")}>Monto en pesos</TouchButton>
         </div>
-      </div>
+        {type === "percent" && (
+          <div role="group" aria-label="Porcentajes comunes" className="mt-2 grid grid-cols-4 gap-2">
+            {[5, 10, 15, 20].map((pct) => (
+              <TouchButton key={pct} selected={value === pct} onClick={() => { setValueStr(String(pct)); setError(""); }} className="tabular-nums">{pct}%</TouchButton>
+            ))}
+          </div>
+        )}
+        <label className="mt-3 block text-[14px] text-tx-sec">
+          {type === "percent" ? "Porcentaje" : "Pesos"}
+          <input
+            type="number"
+            inputMode="decimal"
+            min={0}
+            step={type === "percent" ? 1 : 0.01}
+            value={valueStr}
+            onChange={(e) => { setValueStr(e.target.value); setError(""); }}
+            placeholder={type === "percent" ? "10" : "50.00"}
+            className="mt-1 h-[52px] w-full rounded-md border border-bd-strong bg-surf-2 px-4 text-[22px] font-bold tabular-nums text-tx-pri outline-none placeholder:text-tx-sec focus:border-[var(--brand)]"
+          />
+        </label>
+        {error && <p role="alert" className="mt-2 text-[14px] text-tx-pri">{error}</p>}
+        <label className="mt-3 block text-[14px] text-tx-sec">
+          Motivo del descuento
+          <input
+            aria-label="Motivo del descuento"
+            maxLength={500}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder="Mínimo 5 letras"
+            className="mt-1 h-[48px] w-full rounded-md border border-bd-strong bg-surf-2 px-3 text-[16px] text-tx-pri outline-none placeholder:text-tx-sec focus:border-[var(--brand)]"
+          />
+        </label>
+        <div className="mt-3 flex items-baseline justify-between text-[15px]">
+          <span className="tabular-nums text-tx-sec">−{money(previewAmount)}</span>
+          <span>Queda en <b className="text-[20px] tabular-nums">{money(previewTotal)}</b></span>
+        </div>
+      </BaseModal>
 
       <ManagerOverrideModal
         isOpen={showOverride}
