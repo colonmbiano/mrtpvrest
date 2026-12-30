@@ -1,3 +1,4 @@
+import { money } from "@/lib/format";
 import React, { useId } from 'react';
 import { parseWeightInput, type WeightUnit } from '../../../../../packages/config/weight-sale';
 export type WeightInput = { value: string; unit: WeightUnit };
@@ -6,7 +7,6 @@ export default function WeightSalePicker({ input, pricePerKg, minKg, onChange }:
 }) {
   const id = useId();
   const kg = parseWeightInput(input.value, input.unit, pricePerKg, minKg);
-  const money = (n: number) => `$${n.toFixed(2)}`;
   const valueFor = (weight: number, unit: WeightUnit) => String(unit === 'g' ? Math.round(weight * 1000) : unit === 'pesos' ? Number((weight * pricePerKg).toFixed(2)) : weight);
   return <section className="my-4 space-y-3 rounded-2xl border p-4">
     <h3 className="font-bold">Cantidad a granel</h3>

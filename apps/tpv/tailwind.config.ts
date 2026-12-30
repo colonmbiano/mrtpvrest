@@ -57,6 +57,11 @@ const config: Config = {
         border:  "var(--border)",
         muted:   "var(--text-muted)",
       },
+      // La raíz mide 13px: sin este piso, text-xs salía de 9.75px y text-sm de 11.4px.
+      fontSize: {
+        xs: ["max(12px, 0.75rem)", { lineHeight: "1.35" }],
+        sm: ["max(13px, 0.875rem)", { lineHeight: "1.4" }],
+      },
       borderRadius: {
         sm: "8px",
         md: "12px",

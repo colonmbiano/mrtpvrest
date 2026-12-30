@@ -1,5 +1,6 @@
 "use client";
 
+import { money } from "@/lib/format";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   Scissors, Wallet, Bike, ChevronDown, ChevronRight, RefreshCw,
@@ -29,8 +30,6 @@ type Row =
 type Filter = "ALL" | "shift" | "driver";
 
 /* ── Helpers ── */
-const fmtMoney = (n: number) =>
-  (n || 0).toLocaleString("es-MX", { style: "currency", currency: "MXN", minimumFractionDigits: 2 });
 const fmtDateTime = (iso: string) =>
   new Date(iso).toLocaleString("es-MX", { timeZone: "America/Mexico_City", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
 const cacheKey = (rid: string | null) => `tpv-cortes-cache-${rid || "default"}`;
@@ -154,7 +153,7 @@ export default function CortesPage() {
           <div className="flex items-center gap-3">
             {(offline || fromCache) && (
               <span
-                className="inline-flex items-center gap-2 rounded-xl px-3.5 py-2.5 text-[11px] font-semibold uppercase tracking-wider"
+                className="inline-flex items-center gap-2 rounded-xl px-3.5 py-2.5 text-[12px] font-semibold"
                 style={{
                   background: offline ? "var(--danger-soft)" : "var(--surface-2)",
                   color: offline ? "var(--danger)" : "var(--text-secondary)",
@@ -169,7 +168,7 @@ export default function CortesPage() {
             <button
               onClick={refresh}
               disabled={refreshing}
-              className="inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-semibold uppercase tracking-widest transition-all active:scale-95 disabled:opacity-50"
+              className="inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-semibold transition-all active:scale-95 disabled:opacity-50"
               style={{ background: "var(--brand)", color: "var(--brand-fg)", boxShadow: "0 8px 16px var(--brand-glow)" }}
             >
               <RefreshCw size={14} className={refreshing ? "animate-spin" : ""} /> Actualizar
@@ -191,14 +190,14 @@ export default function CortesPage() {
 
       {/* KPIs */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-8">
-        <Kpi icon={<ScrollText size={18} />} label="Cortes" value={String(kpi.count)} accent="#6366f1" />
-        <Kpi icon={<Wallet size={18} />} label="Ventas en caja" value={fmtMoney(kpi.ventasCaja)} accent="#10b981" />
-        <Kpi icon={<Bike size={18} />} label="Entregado repartidores" value={fmtMoney(kpi.entregadoRep)} accent="#f59e0b" />
+        <Kpi icon={<ScrollText size={18} />} label="Cortes" value={String(kpi.count)} accent="var(--info)" />
+        <Kpi icon={<Wallet size={18} />} label="Ventas en caja" value={money(kpi.ventasCaja)} accent="var(--success)" />
+        <Kpi icon={<Bike size={18} />} label="Entregado repartidores" value={money(kpi.entregadoRep)} accent="var(--warning)" />
         <Kpi
           icon={kpi.faltante < 0 ? <TrendingDown size={18} /> : <TrendingUp size={18} />}
           label="Faltantes / Sobrantes"
-          value={`${fmtMoney(kpi.faltante)} / ${fmtMoney(kpi.sobrante)}`}
-          accent={kpi.faltante < 0 ? "#ef4444" : "#10b981"}
+          value={`${money(kpi.faltante)} / ${money(kpi.sobrante)}`}
+          accent={kpi.faltante < 0 ? "var(--danger)" : "var(--success)"}
         />
       </section>
 
@@ -213,13 +212,13 @@ export default function CortesPage() {
       {loading && rows.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-24 opacity-60">
           <RefreshCw size={28} className="animate-spin mb-3" style={{ color: "var(--brand)" }} />
-          <span className="text-xs font-semibold uppercase tracking-widest text-tx-mut">Cargando cortes…</span>
+          <span className="text-xs font-semibold text-tx-sec">Cargando cortes…</span>
         </div>
       ) : rows.length === 0 ? (
         <AdminCard className="py-16 flex flex-col items-center text-center">
           <ScrollText size={36} className="mb-3 opacity-40" />
           <p className="text-base font-semibold">Sin cortes</p>
-          <p className="text-xs text-tx-mut mt-1">No hay cortes para este filtro en esta sucursal.</p>
+          <p className="text-xs text-tx-sec mt-1">No hay cortes para este filtro en esta sucursal.</p>
         </AdminCard>
       ) : (
         <div className="flex flex-col gap-3">
@@ -238,12 +237,12 @@ function Kpi({ icon, label, value, accent }: { icon: ReactNode; label: string; v
     <div className="rounded-2xl p-4 bg-surf-1 border border-border shadow-sm flex flex-col gap-2">
       <div className="flex items-center justify-between">
         <span className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0"
-          style={{ background: `${accent}1A`, border: `1px solid ${accent}40`, color: accent }}>
+          style={{ background: `color-mix(in srgb, ${accent} 10%, transparent)`, border: `1px solid color-mix(in srgb, ${accent} 30%, transparent)`, color: accent }}>
           {icon}
         </span>
       </div>
       <div className="text-xl font-black tabular-nums tracking-tight leading-none">{value}</div>
-      <div className="text-[10px] font-semibold uppercase tracking-widest text-tx-mut">{label}</div>
+      <div className="text-[12px] font-semibold text-tx-sec">{label}</div>
     </div>
   );
 }
@@ -251,33 +250,33 @@ function Kpi({ icon, label, value, accent }: { icon: ReactNode; label: string; v
 /* ── Tarjeta de corte (cajero o repartidor) — toque cómodo en tablet ── */
 function CorteCard({ row, open, onToggle }: { row: Row; open: boolean; onToggle: () => void }) {
   const isShift = row.kind === "shift";
-  const accent = isShift ? "#6366f1" : "#f59e0b";
+  const accent = isShift ? "var(--info)" : "var(--warning)";
   return (
     <AdminCard glass={false} className="overflow-hidden">
       <button onClick={onToggle} className="w-full flex items-center gap-4 p-5 min-h-[76px] text-left active:scale-[0.997] transition-transform">
         <span className="w-12 h-12 rounded-2xl flex items-center justify-center flex-shrink-0"
-          style={{ background: `${accent}1A`, border: `1px solid ${accent}40`, color: accent }}>
+          style={{ background: `color-mix(in srgb, ${accent} 10%, transparent)`, border: `1px solid color-mix(in srgb, ${accent} 30%, transparent)`, color: accent }}>
           {isShift ? <Wallet size={22} /> : <Bike size={22} />}
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <span className="text-base font-semibold tracking-tight truncate">{row.who}</span>
-            <span className="text-[9px] font-semibold uppercase tracking-widest px-2 py-0.5 rounded-md"
-              style={{ background: `${accent}1A`, color: accent }}>{isShift ? "Caja" : "Repartidor"}</span>
+            <span className="text-[12px] font-semibold px-2 py-0.5 rounded-md"
+              style={{ background: `color-mix(in srgb, ${accent} 10%, transparent)`, color: accent }}>{isShift ? "Caja" : "Repartidor"}</span>
             {isShift && (row.data as CashShift).isOpen && (
-              <span className="text-[9px] font-semibold uppercase tracking-widest px-2 py-0.5 rounded-md"
+              <span className="text-[12px] font-semibold px-2 py-0.5 rounded-md"
                 style={{ background: "var(--danger-soft)", color: "var(--danger)" }}>Abierto</span>
             )}
           </div>
-          <div className="text-xs font-medium text-tx-mut mt-0.5">{fmtDateTime(row.date)}</div>
+          <div className="text-xs font-medium text-tx-sec mt-0.5">{fmtDateTime(row.date)}</div>
         </div>
         <div className="text-right flex-shrink-0">
-          <div className="text-lg font-black tabular-nums leading-none">{fmtMoney(row.balance)}</div>
-          <div className="text-[9px] font-semibold uppercase tracking-widest text-tx-mut mt-1">{isShift ? "En caja" : "Entregado"}</div>
+          <div className="text-lg font-black tabular-nums leading-none">{money(row.balance)}</div>
+          <div className="text-[12px] font-semibold text-tx-sec mt-1">{isShift ? "En caja" : "Entregado"}</div>
         </div>
         {open
-          ? <ChevronDown size={20} className="text-tx-mut flex-shrink-0" />
-          : <ChevronRight size={20} className="text-tx-mut flex-shrink-0" />}
+          ? <ChevronDown size={20} className="text-tx-sec flex-shrink-0" />
+          : <ChevronRight size={20} className="text-tx-sec flex-shrink-0" />}
       </button>
 
       {open && (
@@ -292,7 +291,7 @@ function CorteCard({ row, open, onToggle }: { row: Row; open: boolean; onToggle:
 function Cell({ label, value, tone }: { label: string; value: string; tone?: "ok" | "err" }) {
   return (
     <div className="rounded-xl p-3 bg-surf-2 border border-border">
-      <div className="text-[9px] font-semibold uppercase tracking-widest text-tx-mut mb-1">{label}</div>
+      <div className="text-[12px] font-semibold text-tx-sec mb-1">{label}</div>
       <div className="text-base font-semibold tabular-nums"
         style={{ color: tone === "err" ? "var(--danger)" : tone === "ok" ? "var(--success)" : "var(--text-primary)" }}>
         {value}
@@ -306,17 +305,17 @@ function ShiftDetail({ s }: { s: CashShift }) {
   return (
     <div className="pt-5 flex flex-col gap-5">
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
-        <Cell label="Ventas" value={fmtMoney(s.totalSales)} />
-        <Cell label="Efectivo" value={fmtMoney(s.totalCash)} />
-        <Cell label="Tarjeta" value={fmtMoney(s.totalCard)} />
-        <Cell label="Transferencia" value={fmtMoney(s.totalTransfer)} />
-        <Cell label="Fondo inicial" value={fmtMoney(s.openingFloat)} />
-        <Cell label="Ingresos a caja" value={fmtMoney(s.totalCashIn)} />
-        <Cell label="Gastos" value={fmtMoney(s.totalExpenses)} />
+        <Cell label="Ventas" value={money(s.totalSales)} />
+        <Cell label="Efectivo" value={money(s.totalCash)} />
+        <Cell label="Tarjeta" value={money(s.totalCard)} />
+        <Cell label="Transferencia" value={money(s.totalTransfer)} />
+        <Cell label="Fondo inicial" value={money(s.openingFloat)} />
+        <Cell label="Ingresos a caja" value={money(s.totalCashIn)} />
+        <Cell label="Gastos" value={money(s.totalExpenses)} />
         <Cell label="Pedidos" value={String(s.ordersCount)} />
-        <Cell label="Efectivo esperado" value={s.expectedCash != null ? fmtMoney(s.expectedCash) : "—"} />
-        <Cell label="Efectivo contado" value={s.closingFloat != null ? fmtMoney(s.closingFloat) : "—"} />
-        {diff != null && <Cell label={diff < 0 ? "Faltante" : "Sobrante"} value={fmtMoney(diff)} tone={diff < 0 ? "err" : "ok"} />}
+        <Cell label="Efectivo esperado" value={s.expectedCash != null ? money(s.expectedCash) : "—"} />
+        <Cell label="Efectivo contado" value={s.closingFloat != null ? money(s.closingFloat) : "—"} />
+        {diff != null && <Cell label={diff < 0 ? "Faltante" : "Sobrante"} value={money(diff)} tone={diff < 0 ? "err" : "ok"} />}
       </div>
 
       {s.expenses.length > 0 && (
@@ -334,11 +333,11 @@ function DriverDetail({ c }: { c: DriverCut }) {
   return (
     <div className="pt-5 flex flex-col gap-5">
       <div className="grid grid-cols-2 md:grid-cols-3 gap-2.5">
-        <Cell label="Fondo de cambio" value={fmtMoney(c.totalFloat)} />
-        <Cell label="Cobrado" value={fmtMoney(c.totalIncome)} />
-        <Cell label="Gastos" value={fmtMoney(c.totalExpense)} />
-        <Cell label="Devoluciones" value={fmtMoney(c.totalReturn)} />
-        <Cell label="Balance entregado" value={fmtMoney(c.balance)} tone="ok" />
+        <Cell label="Fondo de cambio" value={money(c.totalFloat)} />
+        <Cell label="Cobrado" value={money(c.totalIncome)} />
+        <Cell label="Gastos" value={money(c.totalExpense)} />
+        <Cell label="Devoluciones" value={money(c.totalReturn)} />
+        <Cell label="Balance entregado" value={money(c.balance)} tone="ok" />
         <Cell label="Movimientos" value={String(c.movements)} />
       </div>
       {c.notes && <NoteBox>{c.notes}</NoteBox>}
@@ -349,15 +348,15 @@ function DriverDetail({ c }: { c: DriverCut }) {
 function Detail({ title, items }: { title: string; items: Array<{ id: string; description: string; amount: number; category: string }> }) {
   return (
     <div>
-      <div className="text-[10px] font-semibold uppercase tracking-widest text-tx-mut mb-2">{title}</div>
+      <div className="text-[12px] font-semibold text-tx-sec mb-2">{title}</div>
       <div className="rounded-xl bg-surf-2 border border-border divide-y divide-border/40">
         {items.map((it) => (
           <div key={it.id} className="flex items-center justify-between gap-3 px-4 py-3">
             <div className="flex items-center gap-2 min-w-0">
               <span className="text-sm font-medium text-tx-sec truncate">{it.description || "—"}</span>
-              <span className="text-[9px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded bg-surf-3 text-tx-mut flex-shrink-0">{it.category}</span>
+              <span className="text-[12px] font-semibold px-2 py-0.5 rounded bg-surf-3 text-tx-sec flex-shrink-0">{it.category}</span>
             </div>
-            <span className="text-sm font-semibold tabular-nums flex-shrink-0">{fmtMoney(it.amount)}</span>
+            <span className="text-sm font-semibold tabular-nums flex-shrink-0">{money(it.amount)}</span>
           </div>
         ))}
       </div>
@@ -368,7 +367,7 @@ function Detail({ title, items }: { title: string; items: Array<{ id: string; de
 function NoteBox({ children }: { children: ReactNode }) {
   return (
     <div className="rounded-xl bg-surf-2 border border-border px-4 py-3 text-sm text-tx-sec">
-      <span className="text-tx-mut">Nota: </span>{children}
+      <span className="text-tx-sec">Nota: </span>{children}
     </div>
   );
 }

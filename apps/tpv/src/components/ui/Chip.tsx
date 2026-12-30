@@ -9,7 +9,7 @@ interface ChipProps {
 }
 
 const Chip: React.FC<ChipProps> = ({ children, variant = "default", className = "", onClick }) => {
-  const baseStyles = "h-[26px] px-2.5 rounded-full inline-flex items-center justify-center font-sans font-bold text-[11px] uppercase tracking-wider transition-pos";
+  const baseStyles = "h-[26px] px-2.5 rounded-full inline-flex items-center justify-center font-sans font-bold text-[12px] transition-pos";
   
   const variants = {
     default: "bg-surf-2 text-tx-sec",

@@ -110,9 +110,9 @@ export default function NumpadPIN({
   });
 
   const digitClass =
-    "aspect-square w-full rounded-2xl border border-[var(--border)] bg-[var(--surface-1)] text-[var(--text-primary)] font-display font-semibold tabular-nums flex items-center justify-center active:scale-[0.98] active:bg-[var(--surface-2)] disabled:opacity-35 disabled:active:scale-100 transition-colors select-none focus-visible:ring-2 focus-visible:ring-[var(--brand)]";
+    "aspect-square w-full rounded-md border border-[var(--border)] bg-[var(--surface-1)] text-[var(--text-primary)] font-display font-semibold tabular-nums flex items-center justify-center active:scale-[0.98] active:bg-[var(--surface-2)] disabled:opacity-35 disabled:active:scale-100 transition-colors select-none focus-visible:ring-2 focus-visible:ring-[var(--brand)]";
   const utilityClass =
-    "aspect-square w-full rounded-2xl text-[var(--text-secondary)] font-black flex items-center justify-center active:scale-[0.98] active:bg-[var(--surface-2)] disabled:opacity-35 disabled:active:scale-100 transition-colors select-none focus-visible:ring-2 focus-visible:ring-[var(--brand)]";
+    "aspect-square w-full rounded-md text-[var(--text-secondary)] font-black flex items-center justify-center active:scale-[0.98] active:bg-[var(--surface-2)] disabled:opacity-35 disabled:active:scale-100 transition-colors select-none focus-visible:ring-2 focus-visible:ring-[var(--brand)]";
   const canSubmit = pin.length === maxDigits && !disabled;
 
   return (
@@ -136,7 +136,6 @@ export default function NumpadPIN({
                 height: "clamp(11px, 2.8vmin, 16px)",
                 background: filled ? "var(--brand)" : "var(--surface-1)",
                 borderColor: filled ? "var(--brand)" : "var(--border-strong)",
-                boxShadow: filled ? "0 0 16px var(--brand-glow)" : "none",
               }}
             />
           );
@@ -201,9 +200,9 @@ export default function NumpadPIN({
           type="button"
           onClick={() => void handleSubmit()}
           disabled={!canSubmit}
-          className="min-h-[42px] w-full rounded-lg bg-[var(--brand)] px-4 text-sm font-black uppercase tracking-[0.2em] text-[var(--brand-fg)] transition-colors active:scale-[0.99] disabled:bg-white/10 disabled:text-white/30 disabled:active:scale-100 focus-visible:ring-2 focus-visible:ring-[var(--brand)] sm:min-h-[48px]"
+          className="h-[52px] w-full rounded-md bg-[var(--brand)] px-4 text-[16px] font-bold text-[var(--brand-fg)] transition-colors active:bg-[var(--brand-active)] disabled:bg-surf-3 disabled:text-tx-sec focus-visible:ring-2 focus-visible:ring-[var(--brand)]"
         >
-          {disabled ? "Validando" : submitLabel}
+          {disabled ? "Validando…" : submitLabel}
         </button>
       )}
     </div>

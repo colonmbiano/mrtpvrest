@@ -1,5 +1,6 @@
 'use client';
 
+import { money } from "@/lib/format";
 import { useEffect, useMemo, useState } from 'react';
 import {
   CalendarRange, Share2, ArrowUpRight, ArrowDownRight,
@@ -20,8 +21,6 @@ interface Summary {
 interface DayPoint { date: string; revenue: number; orders: number }
 interface TopItem  { name: string; quantity: number; total: number }
 
-const fmtMoney = (n: number) =>
-  n.toLocaleString('es-MX', { style: 'currency', currency: 'MXN', minimumFractionDigits: 2 });
 const fmtCount = (n: number) => n.toLocaleString('es-MX');
 
 function periodToDays(p: Period) {
@@ -119,7 +118,7 @@ export default function ReportesPage() {
             <button className="inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-bold transition-all bg-surface-2 border border-border hover:bg-surface-hover shadow-sm active:scale-95">
               <Share2 size={14} /> PDF
             </button>
-            <button className="inline-flex items-center gap-2 rounded-xl px-6 py-2.5 text-xs font-black uppercase tracking-widest transition-all active:scale-95"
+            <button className="inline-flex items-center gap-2 rounded-xl px-6 py-2.5 text-xs font-black transition-all active:scale-95"
               style={{ background: 'var(--brand)', color: 'var(--brand-fg)', boxShadow: '0 8px 16px var(--brand-glow)' }}>
               Compartir
             </button>
@@ -132,7 +131,7 @@ export default function ReportesPage() {
         <KPICard
           icon={<TrendingUp size={18} />}
           label="Ventas Totales"
-          value={fmtMoney(summary?.totalRevenue ?? 0)}
+          value={money(summary?.totalRevenue ?? 0)}
           delta={revenueDelta}
           loading={loading}
           themeColor="#10b981"
@@ -140,7 +139,7 @@ export default function ReportesPage() {
         <KPICard
           icon={<Receipt size={18} />}
           label="Ticket Promedio"
-          value={fmtMoney(summary?.averageTicket ?? 0)}
+          value={money(summary?.averageTicket ?? 0)}
           delta={ticketDelta}
           loading={loading}
           themeColor="#f59e0b"
@@ -156,7 +155,7 @@ export default function ReportesPage() {
         <KPICard
           icon={<RotateCcw size={18} />}
           label="Devoluciones"
-          value={fmtMoney(summary?.totalDiscount ?? 0)}
+          value={money(summary?.totalDiscount ?? 0)}
           delta={refundDelta}
           inverted
           loading={loading}
@@ -170,21 +169,21 @@ export default function ReportesPage() {
         <div className="rounded-2xl p-8 flex flex-col gap-6 min-h-[460px] bg-surface-1 border border-border shadow-sm">
           <div className="flex items-start justify-between">
             <div className="flex flex-col gap-1">
-              <span className="text-[10px] font-semibold tracking-widest text-tx-mut uppercase">VENTAS POR DÍA</span>
+              <span className="text-[12px] font-semibold text-tx-sec">VENTAS POR DÍA</span>
               <h2 className="text-xl font-black tracking-tight">Tendencia de ingresos</h2>
             </div>
             <div className="flex items-center gap-4">
               <div className="flex flex-col items-end">
-                <span className="text-[10px] font-bold text-tx-mut uppercase tracking-wider">Pico de Ventas</span>
+                <span className="text-[12px] font-bold text-tx-sec">Pico de Ventas</span>
                 <span className="text-xl font-black tabular-nums" style={{ color: 'var(--brand)' }}>
-                  {peak ? fmtMoney(peak.revenue) : '—'}
+                  {peak ? money(peak.revenue) : '—'}
                 </span>
               </div>
               {peak && (
                 <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border"
                   style={{ background: 'var(--brand-soft)', border: '1px solid var(--brand-glow)', color: 'var(--brand)' }}>
                   <ArrowUpRight size={14} />
-                  <span className="text-[11px] font-semibold">
+                  <span className="text-[12px] font-semibold">
                     {dayLabel(peak.date)}
                   </span>
                 </div>
@@ -195,7 +194,7 @@ export default function ReportesPage() {
           {/* Bars */}
           <div className="flex-1 flex items-end gap-3 pt-6 min-h-[300px]">
             {byDay.length === 0 && !loading && (
-              <div className="w-full text-center text-sm text-tx-mut italic opacity-60">
+              <div className="w-full text-center text-sm text-tx-sec italic opacity-60">
                 Sin datos disponibles en este período.
               </div>
             )}
@@ -205,9 +204,9 @@ export default function ReportesPage() {
               return (
                 <div key={d.date} className="flex-1 h-full flex flex-col items-center gap-2 justify-end group">
                   <div className="relative w-full flex flex-col items-center group">
-                    <span className="absolute -top-7 text-[10px] font-semibold tabular-nums opacity-0 group-hover:opacity-100 transition-all transform -translate-y-1 group-hover:translate-y-0"
+                    <span className="absolute -top-7 text-[12px] font-semibold tabular-nums opacity-0 group-hover:opacity-100 transition-all transform -translate-y-1 group-hover:translate-y-0"
                       style={{ color: isPeak ? 'var(--brand)' : 'var(--text-secondary)' }}>
-                      {fmtMoney(d.revenue).replace('$', '')}
+                      {money(d.revenue).replace('$', '')}
                     </span>
                     <div className="w-full rounded-t-xl transition-all duration-500 ease-out shadow-sm group-hover:shadow-lg"
                       style={{
@@ -216,7 +215,7 @@ export default function ReportesPage() {
                         opacity: isPeak ? 1 : 0.8,
                       }} />
                   </div>
-                  <span className="text-[10px] font-bold text-tx-mut uppercase tracking-tighter">
+                  <span className="text-[12px] font-bold text-tx-sec tracking-tighter">
                     {dayLabel(d.date).split(' ')[1]}
                   </span>
                 </div>
@@ -229,10 +228,10 @@ export default function ReportesPage() {
         <aside className="rounded-2xl flex flex-col overflow-hidden bg-surface-1 border border-border shadow-sm">
           <div className="flex items-center justify-between px-6 py-5 border-b border-border bg-surface-2/50">
             <div className="flex flex-col">
-              <span className="text-[10px] font-semibold tracking-widest text-tx-mut uppercase">RANKING</span>
+              <span className="text-[12px] font-semibold text-tx-sec">RANKING</span>
               <h3 className="text-base font-semibold tracking-tight">Top Productos</h3>
             </div>
-            <span className="inline-flex items-center px-3 py-1 rounded-xl text-[10px] font-semibold uppercase tracking-widest bg-surface-3 text-tx-sec">
+            <span className="inline-flex items-center px-3 py-1 rounded-xl text-[12px] font-semibold bg-surface-3 text-tx-sec">
               {period === '7D' ? '7 Días' : period === '30D' ? '30 Días' : 'Año'}
             </span>
           </div>
@@ -250,19 +249,19 @@ export default function ReportesPage() {
                   <div className="w-9 h-9 rounded-xl flex items-center justify-center text-xs font-semibold shadow-sm transition-transform group-hover:scale-110"
                     style={{
                       background: idx < 3 ? 'var(--brand-soft)' : 'var(--surface-2)',
-                      color: idx < 3 ? 'var(--brand)' : 'var(--text-muted)',
+                      color: idx < 3 ? 'var(--brand)' : 'var(--text-secondary)',
                       border: `1px solid ${idx < 3 ? 'var(--brand-glow)' : 'var(--border)'}`,
                     }}>
                     {idx + 1}
                   </div>
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-semibold text-tx-pri truncate">{it.name}</p>
-                    <p className="text-[10px] font-bold text-tx-mut uppercase tracking-widest">
+                    <p className="text-[12px] font-bold text-tx-sec">
                       {fmtCount(it.quantity)} Vendidos
                     </p>
                   </div>
                   <span className="text-sm font-semibold tabular-nums" style={{ color: 'var(--success)' }}>
-                    {fmtMoney(it.total)}
+                    {money(it.total)}
                   </span>
                 </div>
               );
@@ -271,10 +270,10 @@ export default function ReportesPage() {
 
           <div className="px-6 py-5 bg-surface-2/50 border-t border-border flex items-center justify-between">
             <div className="flex flex-col">
-              <span className="text-[9px] font-semibold text-tx-mut uppercase tracking-widest">Total SKU</span>
+              <span className="text-[12px] font-semibold text-tx-sec">Total SKU</span>
               <span className="text-sm font-semibold">{topItems.length}</span>
             </div>
-            <button className="inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-[10px] font-black uppercase tracking-widest transition-all active:scale-95 shadow-md"
+            <button className="inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-[12px] font-black transition-all active:scale-95 shadow-md"
               style={{ background: 'var(--brand)', color: 'var(--brand-fg)' }}>
               Ver Todos →
             </button>
@@ -295,7 +294,7 @@ export default function ReportesPage() {
 function KPICard({ icon, label, value, delta, inverted = false, loading, themeColor }:
   { icon: React.ReactNode; label: string; value: string; delta: number; inverted?: boolean; loading?: boolean; themeColor: string }) {
   const positive = inverted ? delta < 0 : delta > 0;
-  const color = positive ? 'var(--success)' : delta === 0 ? 'var(--text-muted)' : 'var(--danger)';
+  const color = positive ? 'var(--success)' : delta === 0 ? 'var(--text-secondary)' : 'var(--danger)';
   return (
     <div className="rounded-2xl p-6 flex flex-col gap-4 bg-surface-1 border border-border shadow-sm hover:shadow-md transition-all group">
       <div className="flex items-center justify-between">
@@ -304,7 +303,7 @@ function KPICard({ icon, label, value, delta, inverted = false, loading, themeCo
           {icon}
         </div>
         {!loading && (
-          <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-semibold tabular-nums transition-all"
+          <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12px] font-semibold tabular-nums transition-all"
             style={{ background: `${color}15`, color }}>
             {positive ? <ArrowUpRight size={12} /> : <ArrowDownRight size={12} />}
             {Math.abs(delta).toFixed(1)}%
@@ -312,7 +311,7 @@ function KPICard({ icon, label, value, delta, inverted = false, loading, themeCo
         )}
       </div>
       <div className="flex flex-col gap-1">
-        <span className="text-[10px] font-semibold tracking-widest text-tx-mut uppercase">
+        <span className="text-[12px] font-semibold text-tx-sec">
           {label}
         </span>
         <span className="text-2xl font-black tabular-nums tracking-tight text-tx-pri">

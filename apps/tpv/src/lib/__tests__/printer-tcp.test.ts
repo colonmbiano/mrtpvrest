@@ -32,6 +32,7 @@ import {
   formatProductLine,
   ivaBreakdown,
   splitItemsBySeat,
+  printSplitReceipts,
   packRaster,
   isValidIPv4,
   sanitizeIp,
@@ -1084,5 +1085,48 @@ describe("Bluetooth printers paired to another tablet", () => {
       error: "Cocina: impresora desactivada — actívala en Impresoras → Dispositivos",
     }]);
     expect(connect).not.toHaveBeenCalled();
+  });
+});
+
+describe("recibo :: propina", () => {
+  const withTip = { ...baseReceipt, items: [{ name: "Platillo", quantity: 2, price: 116 }], subtotal: 232, tip: 20, total: 252 };
+
+  it("se imprime, va dentro del TOTAL y no causa IVA", () => {
+    const out = buildCustomerReceipt(withTip);
+    expect(amountAfter(out, "Propina:")).toBe(20);
+    expect(amountAfter(out, "TOTAL:")).toBe(252);
+    expect(amountAfter(out, "Subtotal:")).toBe(200);
+    expect(amountAfter(out, "IVA (16% incl.):")).toBe(32);
+  });
+
+  it("por comensal reparte propina y descuento en vez de repetirlos enteros", async () => {
+    send.mockClear();
+    const printer = { id: "p1", name: "Caja", type: "CASHIER", connectionType: "NETWORK", ip: "192.168.1.50", port: 9100, isActive: true } as unknown as PrinterRecord;
+    const res = await printSplitReceipts([printer], { ...withTip, discount: 32, total: 220 }, 2);
+    expect(res.tickets).toBe(2);
+    const totals = send.mock.calls
+      .map(([arg]: any[]) => Buffer.from(arg.data, arg.encoding === "base64" ? "base64" : "latin1").toString("latin1"))
+      .filter((txt: string) => txt.includes("TOTAL:"))
+      .map((txt: string) => amountAfter(txt, "TOTAL:"));
+    expect(totals).toEqual([110, 110]);
+  });
+});
+
+describe("recibo :: cuenta dividida por asiento", () => {
+  it("cada asiento recibe lo suyo, su método y el monto que pagó", async () => {
+    send.mockClear();
+    const printer = { id: "p1", name: "Caja", type: "CASHIER", connectionType: "NETWORK", ip: "192.168.1.50", port: 9100, isActive: true } as unknown as PrinterRecord;
+    const items = [{ name: "Taco", quantity: 1, price: 100, seatNumber: 1 }, { name: "Pizza", quantity: 1, price: 200, seatNumber: 3 }];
+    await printSplitReceipts([printer], { ...baseReceipt, items, subtotal: 300, total: 270, discount: 30 }, 2,
+      { seats: [1, 3], amounts: [90, 180], methods: ["CASH", "CARD"] });
+    const tickets = send.mock.calls
+      .map(([arg]: any[]) => Buffer.from(arg.data, arg.encoding === "base64" ? "base64" : "latin1").toString("latin1"))
+      .filter((txt: string) => txt.includes("TOTAL:"));
+    expect(tickets).toHaveLength(2);
+    expect(amountAfter(tickets[0]!, "TOTAL:")).toBe(90);
+    expect(tickets[0]).toMatch(/Taco/i);
+    expect(amountAfter(tickets[1]!, "TOTAL:")).toBe(180);
+    expect(tickets[1]).toMatch(/Pizza/i);
+    expect(tickets[1]).toMatch(/Asiento 3/i);
   });
 });

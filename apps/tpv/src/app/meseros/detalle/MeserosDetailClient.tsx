@@ -1,4 +1,5 @@
 "use client";
+import { bill } from "@/lib/format";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronLeft, Plus, Banknote, Bell, Split, Move, PlusCircle, Brush, ReceiptText } from "lucide-react";
 import Button from "@/components/ui/Button";
@@ -65,7 +66,7 @@ const STATUS_TONE: Record<
 > = {
   AVAILABLE: { ring: "border-white/10",         soft: "bg-white/5",                text: "text-white/70",   dot: "bg-zinc-500" },
   OCCUPIED:  { ring: "border-[var(--brand)]",     soft: "bg-[var(--brand-soft)]",           text: "text-[var(--brand)]",  dot: "bg-[var(--brand)]" },
-  DIRTY:     { ring: "border-red-500/40",       soft: "bg-red-500/10",             text: "text-red-400",    dot: "bg-red-500" },
+  DIRTY:     { ring: "border-danger",       soft: "bg-danger-soft",             text: "text-danger",    dot: "bg-red-500" },
 };
 
 function formatTime(iso: string) {
@@ -267,18 +268,18 @@ export default function WaiterTableDetailPage({ params }: { params: { id: string
   return (
     <div
       className="h-full flex flex-col bg-[var(--bg)] text-white"
-      style={{ fontFamily: "'Outfit', system-ui, sans-serif" }}
     >
       {/* HEADER */}
       <div className="p-4 border-b border-white/5 bg-white/5 backdrop-blur-md flex items-center gap-4 shrink-0">
         <button
           onClick={() => router.back()}
+          aria-label="Volver"
           className="w-12 h-12 min-h-[48px] rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center text-white/70 active:scale-95 transition-transform shrink-0"
         >
           <ChevronLeft size={20} />
         </button>
         <div className="flex flex-col min-w-0">
-          <span className="text-[10px] font-semibold tracking-[0.14em] text-white/40 uppercase">
+          <span className="text-[12px] font-semibold text-tx-sec">
             {table?.zone
               ? `${table.zone.icon ? table.zone.icon + " " : ""}${table.zone.name}`
               : "Detalle de mesa"}
@@ -296,7 +297,7 @@ export default function WaiterTableDetailPage({ params }: { params: { id: string
             <div className="h-48 rounded-3xl bg-white/5 animate-pulse" />
           </>
         ) : errorMsg ? (
-          <div className="p-6 rounded-3xl bg-red-500/10 border border-red-500/40 text-red-400 text-[13px] font-bold">
+          <div className="p-6 rounded-3xl bg-danger-soft border border-danger text-danger text-[13px] font-bold">
             {errorMsg}
           </div>
         ) : table ? (
@@ -311,7 +312,7 @@ export default function WaiterTableDetailPage({ params }: { params: { id: string
                 {table.name.replace(/^Mesa\s+/i, "").slice(0, 3).toUpperCase()}
               </div>
               <div className="flex-1 space-y-1 min-w-0">
-                <div className={`font-semibold uppercase tracking-widest text-xs ${tone.text}`}>
+                <div className={`font-semibold text-xs ${tone.text}`}>
                   {STATUS_COPY[table.status]}
                 </div>
                 {order ? (
@@ -335,16 +336,16 @@ export default function WaiterTableDetailPage({ params }: { params: { id: string
             {order && (
               <div className="p-5 sm:p-6 rounded-3xl bg-white/5 border border-white/10 backdrop-blur-md space-y-5">
                 <div className="flex justify-between items-end gap-3">
-                  <span className="text-[10px] font-semibold tracking-[0.14em] text-white/40 uppercase">
+                  <span className="text-[12px] font-semibold text-tx-sec">
                     Cuenta acumulada
                   </span>
                   <div className="tabular-nums text-2xl sm:text-3xl font-black">
-                    ${order.total.toFixed(0)}
+                    {bill(order.total)}
                   </div>
                 </div>
 
                 {order.items.length === 0 ? (
-                  <p className="text-[12px] text-white/40 font-bold uppercase tracking-widest text-center py-4">
+                  <p className="text-[12px] text-tx-sec font-bold text-center py-4">
                     Sin items en la comanda
                   </p>
                 ) : (
@@ -353,7 +354,7 @@ export default function WaiterTableDetailPage({ params }: { params: { id: string
                       <div key={group.label ?? `g-${gi}`} className="space-y-3">
                         {group.label && (
                           <div className="flex items-center gap-2">
-                            <span className="text-[10px] font-semibold tracking-[0.14em] text-[var(--brand)] uppercase shrink-0">
+                            <span className="text-[12px] font-semibold text-[var(--brand)] shrink-0">
                               {group.label}
                             </span>
                             <span className="h-px flex-1 bg-white/10" />
@@ -369,7 +370,7 @@ export default function WaiterTableDetailPage({ params }: { params: { id: string
                               {item.name}
                             </span>
                             <span className="tabular-nums text-white shrink-0">
-                              ${item.subtotal.toFixed(0)}
+                              {bill(item.subtotal)}
                             </span>
                           </div>
                         ))}
@@ -385,7 +386,7 @@ export default function WaiterTableDetailPage({ params }: { params: { id: string
               <Button
                 variant="soft"
                 onClick={handleRequestBill}
-                className={`flex-col min-h-[64px] h-20 gap-2 rounded-2xl group ${
+                className={`flex-col !h-20 gap-1.5 rounded-2xl group ${
                   billRequested
                     ? "bg-[var(--success-soft)] border-[var(--success)] text-[var(--success)]"
                     : "bg-white/5 border-white/10 text-white"
@@ -397,7 +398,7 @@ export default function WaiterTableDetailPage({ params }: { params: { id: string
                 ) : (
                   <Banknote size={20} className="group-active:scale-110 transition-transform" />
                 )}
-                <span className="text-[11px] font-semibold uppercase tracking-tighter">
+                <span className="text-[12px] font-semibold tracking-tighter">
                   {billLoading ? "Enviando…" : billRequested ? "Cuenta solicitada" : "Pedir cuenta"}
                 </span>
               </Button>
@@ -405,7 +406,7 @@ export default function WaiterTableDetailPage({ params }: { params: { id: string
                 variant="soft"
                 onClick={handleCallTpv}
                 disabled={calling || called}
-                className={`flex-col min-h-[64px] h-20 gap-2 rounded-2xl group ${
+                className={`flex-col !h-20 gap-1.5 rounded-2xl group ${
                   called
                     ? "bg-[var(--success-soft)] border-[var(--success)] text-[var(--success)]"
                     : "bg-white/5 border-white/10 text-white"
@@ -415,29 +416,29 @@ export default function WaiterTableDetailPage({ params }: { params: { id: string
                   size={20}
                   className={called ? "" : "group-active:scale-110 transition-transform"}
                 />
-                <span className="text-[11px] font-semibold uppercase tracking-tighter">
+                <span className="text-[12px] font-semibold tracking-tighter">
                   {calling ? "Llamando…" : called ? "Caja avisada" : "Llamar TPV"}
                 </span>
               </Button>
               <Button
                 variant="soft"
                 onClick={() => order && setShowSplit(true)}
-                className="flex-col min-h-[64px] h-20 gap-2 rounded-2xl group bg-white/5 border-white/10 text-white"
+                className="flex-col !h-20 gap-1.5 rounded-2xl group bg-white/5 border-white/10 text-white"
                 disabled={!order}
               >
                 <Split size={20} className="group-active:scale-110 transition-transform" />
-                <span className="text-[11px] font-semibold uppercase tracking-tighter">
+                <span className="text-[12px] font-semibold tracking-tighter">
                   Dividir cuenta
                 </span>
               </Button>
               <Button
                 variant="soft"
                 onClick={() => order && setShowMove(true)}
-                className="flex-col min-h-[64px] h-20 gap-2 rounded-2xl group bg-white/5 border-white/10 text-white"
+                className="flex-col !h-20 gap-1.5 rounded-2xl group bg-white/5 border-white/10 text-white"
                 disabled={!order}
               >
                 <Move size={20} className="group-active:scale-110 transition-transform" />
-                <span className="text-[11px] font-semibold uppercase tracking-tighter">
+                <span className="text-[12px] font-semibold tracking-tighter">
                   Cambiar mesa
                 </span>
               </Button>
@@ -454,7 +455,7 @@ export default function WaiterTableDetailPage({ params }: { params: { id: string
               type="button"
               onClick={handleClearTable}
               disabled={clearing}
-              className="w-full min-h-[64px] h-16 rounded-3xl bg-[var(--success)] text-[var(--brand-fg)] font-black uppercase tracking-[0.1em] text-sm gap-3 shadow-[0_10px_30px_var(--brand-glow)] active:scale-95 transition-transform flex items-center justify-center disabled:opacity-50"
+              className="w-full min-h-[64px] h-16 rounded-3xl bg-[var(--success)] text-[var(--brand-fg)] font-black text-sm gap-3 active:scale-95 transition-transform flex items-center justify-center disabled:opacity-50"
             >
               <Brush size={20} strokeWidth={2.5} />
               {clearing ? "Marcando…" : "Marcar mesa limpia"}
@@ -463,7 +464,7 @@ export default function WaiterTableDetailPage({ params }: { params: { id: string
             <button
               type="button"
               onClick={handleAddProducts}
-              className="w-full min-h-[64px] h-16 rounded-3xl bg-[var(--brand)] text-[var(--brand-fg)] font-black uppercase tracking-[0.1em] text-sm gap-3 shadow-[0_10px_30px_var(--brand-glow)] active:scale-95 transition-transform flex items-center justify-center"
+              className="w-full min-h-[64px] h-16 rounded-3xl bg-[var(--brand)] text-[var(--brand-fg)] font-black text-sm gap-3 active:scale-95 transition-transform flex items-center justify-center"
             >
               {order ? (
                 <>

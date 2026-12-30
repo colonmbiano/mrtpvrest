@@ -30,6 +30,7 @@ import {
   comboKitchenDetail,
   type TicketItem,
 } from "@/lib/printer-tcp";
+import { orderTotalWithTip } from "@/lib/order-tip";
 import { comboPartsFromOrderItem } from "@/lib/modifiers";
 import {
   readPaidTicketsCache,
@@ -37,11 +38,13 @@ import {
   type PaidTicketLite,
 } from "@/lib/paid-tickets-cache";
 import { useAuthStore } from "@/store/authStore";
-import { requestControlText } from "@/lib/request-control-text";
+import { requestControlText, confirmDialog } from "@/lib/dialogs";
 import api from "@/lib/api";
 import { getLocalOrders, loadOpenOrders, loadOrder, mergeLocalPaidOrders, waitForOfflineHydration } from "@/lib/order-repository";
 import { ONLINE_SOURCES, chargeBlockedLabel, isMarketplaceOrder, itemsLocked, kitchenPrintReady, needsAcceptance } from "@/lib/webOrders";
 import { toast } from "sonner";
+import { money } from "@/lib/format";
+import { payMethodLabel } from "@/components/pos/accounts/account";
 
 /**
  * Flujo Comer Aquí (DINE_IN):
@@ -532,7 +535,7 @@ export default function OrderTypePage() {
         promoDiscount: Number(full.promoDiscount ?? 0),
         tax: Number(full.tax ?? 0),
         tip: Number(full.tip ?? 0),
-        total: Number(full.total ?? subtotalCalc),
+        total: orderTotalWithTip({ ...full, subtotal: full.subtotal ?? subtotalCalc, total: full.total ?? subtotalCalc }),
         paymentMethod: full.paymentMethod || null,
         paid,
       });
@@ -600,7 +603,7 @@ export default function OrderTypePage() {
   const handleRejectWebOrder = useCallback(
     async (id: string) => {
       const fromMarketplace = isMarketplaceOrder(openOrders.find((o: any) => String(o.id) === id));
-      if (fromMarketplace && !confirm("¿Rechazar este pedido del marketplace? Se avisará al cliente.")) return;
+      if (fromMarketplace && !(await confirmDialog({ title: "¿Rechazar este pedido?", message: "Se avisará al cliente del marketplace.", confirmLabel: "Rechazar", danger: true }))) return;
       const reason = (await requestControlText("Motivo del rechazo (mínimo 5 caracteres):"))?.trim();
       if (!reason || reason.length < 5) return;
       setRejectingWebId(id);
@@ -667,15 +670,7 @@ export default function OrderTypePage() {
           writePaidTicketsCache(next);
           return next;
         });
-        const label =
-          method === "CASH"
-            ? "Efectivo"
-            : method === "TRANSFER"
-              ? "Transferencia"
-              : method === "CARD"
-                ? "Tarjeta"
-                : method;
-        toast.success(`Método corregido a ${label}`);
+        toast.success(`Método corregido a ${payMethodLabel(method)}`);
         if (data?.cashAdjusted === "locked") {
           toast.warning(
             "El corte del repartidor ya estaba cerrado; la caja no se ajustó automáticamente.",
@@ -706,7 +701,7 @@ export default function OrderTypePage() {
         });
         const type = data?.refund?.type;
         const amt = data?.refund?.amount;
-        const amtLabel = amt != null ? `: $${Number(amt).toFixed(2)}` : "";
+        const amtLabel = amt != null ? `: ${money(amt)}` : "";
         // Reembolso TOTAL ⇒ ya no es una venta cobrada, sale de la lista.
         // Parcial ⇒ se conserva (sigue cobrada por el saldo restante).
         setPaidOrders((prev) => {
@@ -763,6 +758,35 @@ export default function OrderTypePage() {
     },
     [fetchOpenOrders],
   );
+
+  // Volver a mandar a cocina las comandas de varias cuentas, sin abrirlas. Se
+  // marcan como reimpresión para que cocina no prepare doble.
+  const handleSendOrdersToKitchen = async (ordersToSend: { id: string }[]) => {
+    const t = toast.loading(`Enviando ${ordersToSend.length} a cocina…`);
+    let sent = 0;
+    for (const { id } of ordersToSend) {
+      try {
+        const full = await loadOrder(id);
+        const items = orderItemsToTicketItems(full.items || []);
+        if (items.length === 0) continue;
+        const res = await printKitchenTickets(printers, {
+          orderNumber: full.orderNumber || String(full.id).slice(-6).toUpperCase(),
+          orderType: full.orderType || null,
+          tableNumber: full.table?.name || full.tableNumber || null,
+          customerName: full.customerName || full.user?.name || null,
+          items,
+          isReprint: true,
+          config: kitchenConfig ?? undefined,
+        });
+        if (res.ok > 0) sent += 1;
+      } catch {
+        // Cuenta como fallida en el resumen.
+      }
+    }
+    const failed = ordersToSend.length - sent;
+    if (failed === 0) toast.success(`${sent} ${sent === 1 ? "comanda enviada" : "comandas enviadas"} a cocina`, { id: t });
+    else toast.warning(`${sent} de ${ordersToSend.length} comandas enviadas; revisa la impresora de cocina`, { id: t });
+  };
 
   // Asignar repartidor: PUT /api/delivery/assign por cada pedido seleccionado.
   const handleAssignDriverToOrders = useCallback(
@@ -956,15 +980,22 @@ export default function OrderTypePage() {
         onOpenAccount={handleOpenAccount}
         onReprintAccount={handleReprintAccount}
         onChargeAccount={handleChargeAccount}
-        onReprintPaid={reprintReceiptById}
         hideMoney={hideMoney}
         mode={ordersMode}
         onModeChange={setOrdersMode}
         paidLoading={paidLoading}
-        canCorrectPaymentMethod={canCorrectPayment && ordersMode === "paid"}
-        onCorrectPaymentMethod={handleCorrectPaymentMethod}
-        canRefund={canCorrectPayment && ordersMode === "paid"}
-        onRefund={handleRefund}
+        openCount={openAccounts.length}
+        selection={{
+          onMerge: canMergeOpenOrders ? handleMergeOpenOrders : undefined,
+          onAssignDriver: canMergeOpenOrders ? handleAssignDriverToOrders : undefined,
+          onSendToKitchen: handleSendOrdersToKitchen,
+          drivers: deliveryDrivers,
+        }}
+        paidActions={{
+          onReprint: reprintReceiptById,
+          onCorrectMethod: canCorrectPayment ? handleCorrectPaymentMethod : undefined,
+          onRefund: canCorrectPayment ? handleRefund : undefined,
+        }}
         openAccounts={ordersMode === "paid" ? paidAccounts : openAccounts}
         onShiftClose={goShiftClose}
         onExpenses={goExpenses}
@@ -975,11 +1006,6 @@ export default function OrderTypePage() {
         onDrivers={() => setShowDrivers(true)}
         onNotifs={() => setShowNotifs(true)}
         onConfigMenu={goGeneral}
-        onSwitchEmployee={handleLogout}
-        canMerge={canMergeOpenOrders && !hideMoney}
-        onMergeOrders={handleMergeOpenOrders}
-        onAssignDriver={canMergeOpenOrders ? handleAssignDriverToOrders : undefined}
-        drivers={deliveryDrivers}
         logoUrl={ticketConfig?.logoUrl || null}
         webOrdersCount={pendingWebCount}
         unreadNotifs={unreadCount}
@@ -1024,8 +1050,7 @@ export default function OrderTypePage() {
 
       <DriversPanel
         isOpen={showDrivers}
-        onClose={() => setShowDrivers(false)}
-        accent="#E0A22A"
+        onClose={() => setShowDrivers(false)}
         currentRole={currentEmployee?.role}
       />
 

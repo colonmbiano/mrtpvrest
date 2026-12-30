@@ -1,4 +1,5 @@
 "use client";
+import { bill } from "@/lib/format";
 import React, { useEffect, useMemo, useState } from "react";
 import { ChevronRight, Clock, AlertTriangle, CheckCircle2, Loader2 } from "lucide-react";
 import Chip from "@/components/ui/Chip";
@@ -69,16 +70,16 @@ export default function WaiterMyTablesPage() {
 
       <div className="flex-1 overflow-y-auto p-6 space-y-4 pb-20 scrollbar-hide">
         {loading && (
-          <div className="h-64 flex flex-col items-center justify-center gap-3 text-tx-mut">
+          <div className="h-64 flex flex-col items-center justify-center gap-3 text-tx-sec">
             <Loader2 size={28} className="animate-spin" />
-            <p className="text-xs font-bold uppercase tracking-widest">Cargando mesas…</p>
+            <p className="text-xs font-bold">Cargando mesas…</p>
           </div>
         )}
 
         {!loading && error && (
           <div className="h-64 flex flex-col items-center justify-center gap-3 text-warning">
             <AlertTriangle size={28} />
-            <p className="text-xs font-bold uppercase tracking-widest">{error}</p>
+            <p className="text-xs font-bold">{error}</p>
           </div>
         )}
 
@@ -108,15 +109,15 @@ export default function WaiterMyTablesPage() {
 
                 <div className="flex items-center justify-between">
                   <div className="space-y-0.5">
-                    <div className="text-[11px] font-bold text-tx-dis uppercase tracking-wider">
+                    <div className="text-[12px] font-bold text-tx-dis">
                       {order.customerName || "Sin nombre"} · DESDE {fmtTime(order.createdAt || "")}
                     </div>
                     <div className="flex items-center gap-4">
-                      <div className="flex items-center gap-1.5 text-tx-mut">
+                      <div className="flex items-center gap-1.5 text-tx-sec">
                         <Clock size={12} />
-                        <span className="mono tnum text-[11px] font-bold">{elapsed}m</span>
+                        <span className="mono tnum text-[12px] font-bold">{elapsed}m</span>
                       </div>
-                      <div className="text-[10px] font-semibold uppercase tracking-tighter text-tx-mut">
+                      <div className="text-[12px] font-semibold tracking-tighter text-tx-sec">
                         {order._count?.items ?? 0} ítems
                       </div>
                     </div>
@@ -124,7 +125,7 @@ export default function WaiterMyTablesPage() {
 
                   <div className="text-right">
                     <div className="mono tnum text-[18px] font-black tracking-tight">
-                      ${order.total.toFixed(0)}
+                      {bill(order.total)}
                     </div>
                   </div>
                 </div>
@@ -142,7 +143,7 @@ export default function WaiterMyTablesPage() {
             <div className="w-16 h-16 rounded-full border-2 border-dashed border-tx-pri flex items-center justify-center">
               <CheckCircle2 size={32} />
             </div>
-            <p className="text-xs font-semibold uppercase tracking-widest">No hay mesas activas</p>
+            <p className="text-xs font-semibold">No hay mesas activas</p>
           </div>
         )}
       </div>

@@ -12,8 +12,7 @@
  *   · Acento             → var(--brand) / var(--brand-glow) (respeta la paleta:
  *                          Miel / Cian / Lima de /admin/apariencia)
  *   · Tipografía         → Outfit (font-sans del TPV)
- *   · Glow ámbar         → halo top-right que recolorea con la paleta
- *   · Encabezado         → BackButton + eyebrow "Configuración" + título + sub
+ *   · Encabezado         → BackButton + título + subtítulo
  *
  * Antes cada pantalla hardcodeaba #0a0a0c/#0C0C0E/#ffb84d y un eyebrow distinto
  * (white/40, zinc-500, amber-500/80). Ahora todo sale de tokens → consistente
@@ -41,16 +40,10 @@ export function AdminScreen({
 }) {
   return (
     <div
-      className="relative min-h-full w-full overflow-hidden font-sans p-6 md:p-10"
+      className="relative min-h-full w-full overflow-hidden font-sans p-4 md:p-6"
       style={{ background: "var(--bg)", color: "var(--text-primary)" }}
       onClick={onClick}
     >
-      {/* Glow de acento — usa var(--brand-glow) para recolorear con la paleta. */}
-      <div
-        aria-hidden
-        className="pointer-events-none absolute -top-40 -right-40 h-[600px] w-[600px] rounded-full opacity-40 blur-[120px]"
-        style={{ background: "radial-gradient(circle, var(--brand-glow) 0%, transparent 70%)" }}
-      />
       <div className={`relative z-10 mx-auto ${maxWidth} ${className}`}>{children}</div>
     </div>
   );
@@ -58,14 +51,12 @@ export function AdminScreen({
 
 // ── Encabezado de pantalla ──────────────────────────────────────────────────
 export function AdminHeader({
-  eyebrow = "Configuración",
   title,
   subtitle,
   icon: Icon,
   action,
   back = true,
 }: {
-  eyebrow?: string;
   title: React.ReactNode;
   subtitle?: React.ReactNode;
   /** Icono opcional a la izquierda del título (recolorea con la marca). */
@@ -75,25 +66,19 @@ export function AdminHeader({
   back?: boolean;
 }) {
   return (
-    <div className="mb-8 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
+    <div className="mb-5 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
       <div className="flex min-w-0 items-start gap-4">
         {back && <BackButton ariaLabel="Volver al panel admin" />}
         <div className="min-w-0 space-y-1.5">
-          <span
-            className="block text-[10px] font-semibold uppercase tracking-[0.25em]"
-            style={{ color: "var(--brand)" }}
-          >
-            {eyebrow}
-          </span>
           <h1
-            className="flex items-center gap-3 text-3xl font-black leading-none tracking-tight md:text-4xl"
+            className="flex items-center gap-3 font-display text-[28px] font-bold leading-tight"
             style={{ color: "var(--text-primary)" }}
           >
             {Icon && <Icon size={28} style={{ color: "var(--brand)" }} />}
             {title}
           </h1>
           {subtitle && (
-            <p className="text-sm font-medium" style={{ color: "var(--text-secondary)" }}>
+            <p className="text-[15px]" style={{ color: "var(--text-secondary)" }}>
               {subtitle}
             </p>
           )}
@@ -118,7 +103,7 @@ export function AdminTabs<T extends string>({
 }) {
   return (
     <div
-      className={`mb-8 inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-2xl border p-1 scrollbar-hide ${className}`}
+      className={`mb-5 inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border p-1 scrollbar-hide ${className}`}
       style={{ background: "var(--surface-1)", borderColor: "var(--border)" }}
     >
       {tabs.map((t) => {
@@ -128,10 +113,10 @@ export function AdminTabs<T extends string>({
             key={t.key}
             type="button"
             onClick={() => onChange(t.key)}
-            className="inline-flex shrink-0 items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold tracking-tight transition-all active:scale-95"
+            className="inline-flex shrink-0 items-center gap-2 rounded-md px-5 h-[44px] text-[15px] font-semibold"
             style={
               active
-                ? { background: "var(--brand)", color: "var(--brand-fg)" }
+                ? { background: "var(--text-primary)", color: "var(--bg)" }
                 : { color: "var(--text-secondary)", background: "transparent" }
             }
           >
@@ -157,7 +142,7 @@ export function AdminCard({
 }) {
   return (
     <div
-      className={`rounded-3xl border ${glass ? "bg-white/5 backdrop-blur-md" : ""} ${className}`}
+      className={`rounded-lg border ${glass ? "bg-white/5 backdrop-blur-md" : ""} ${className}`}
       style={{
         borderColor: "var(--border)",
         ...(glass ? {} : { background: "var(--surface-1)" }),

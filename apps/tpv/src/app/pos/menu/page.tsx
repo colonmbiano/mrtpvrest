@@ -16,7 +16,7 @@ import {
 import { useUIStore } from "@/store/useUIStore";
 import { useActiveOrderStore } from "@/store/activeOrderStore";
 import { toast } from "sonner";
-import { CATALOG_REFRESH_EVENT, fuzzyFilter, sameCategory, getCategoryIdOrName } from "@/lib/catalog-helpers";
+import { CATALOG_REFRESH_EVENT, searchProducts, sameCategory, getCategoryIdOrName, type ProductMatch } from "@/lib/catalog-helpers";
 import { CategoryGrid } from "@/components/pos/CategoryGrid";
 import { CategoryBar, DrilldownHeader } from "@/components/pos/CategoryBar";
 import { ProductGrid, ProductSkeleton, EmptyState } from "@/components/pos/ProductGrid";
@@ -105,6 +105,8 @@ export default function CatalogPage() {
     s.editingIndex == null ? null : s.getActiveTicket().items[s.editingIndex] ?? null,
   );
   const searchQuery = useUIStore((s) => s.searchQuery);
+  // La búsqueda no debe seguir puesta al abrir otra cuenta.
+  useEffect(() => () => useUIStore.getState().setSearchQuery(""), []);
   const density = useCatalogPrefs((s) => s.density);
   const viewMode = useCatalogPrefs((s) => s.viewMode);
 
@@ -245,20 +247,20 @@ export default function CatalogPage() {
     [sellableProducts],
   );
 
-  const filteredProducts = useMemo(() => {
+  const matches = useMemo<ProductMatch[]>(() => {
     const query = searchQuery.trim();
-    if (query) return fuzzyFilter(sellableProducts, query);
+    if (query) return searchProducts(sellableProducts, query);
     if (activeCat === "favorites") {
-      return sellableProducts.filter((p) => p.isFavorite || p.isPopular);
+      return sellableProducts.filter((p) => p.isFavorite || p.isPopular).map((product) => ({ product }));
     }
-    if (activeCat === "all") return sellableProducts;
+    if (activeCat === "all") return sellableProducts.map((product) => ({ product }));
 
     const selected = visibleCategories.find((cat) => cat.id === activeCat);
     return sellableProducts.filter((product) => {
       if (product.categoryId && product.categoryId === activeCat) return true;
       if (!selected) return false;
       return sameCategory(product.category || "", selected.name);
-    });
+    }).map((product) => ({ product }));
   }, [activeCat, sellableProducts, searchQuery, visibleCategories]);
 
   const addPlainProduct = (product: Product) => {
@@ -496,11 +498,11 @@ export default function CatalogPage() {
               setActiveCat(id);
             }}
           />
-        ) : filteredProducts.length === 0 ? (
+        ) : matches.length === 0 ? (
           <EmptyState query={searchQuery} />
         ) : (
           <ProductGrid
-            products={filteredProducts}
+            matches={matches}
             onPick={handleProductClick}
             onLongPress={setOptionsProduct}
             density={density}

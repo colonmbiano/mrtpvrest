@@ -1,5 +1,6 @@
 "use client";
 
+import { confirmDialog } from "@/lib/dialogs";
 import { useEffect, useState } from "react";
 import api from "@/lib/api";
 import { Plus, Trash2 } from "lucide-react";
@@ -117,7 +118,7 @@ export default function ModifierGroupsEditor({ itemId }: { itemId: string }) {
   }
 
   async function deleteGroup(id: string) {
-    if (!confirm("Eliminar este grupo y todos sus modificadores?")) return;
+    if (!(await confirmDialog({ title: "¿Eliminar este grupo?", message: "También se eliminan todas sus opciones.", confirmLabel: "Eliminar", danger: true }))) return;
     await api.delete(`/api/menu/modifier-groups/${id}`);
     await fetchGroups();
   }
@@ -152,19 +153,19 @@ export default function ModifierGroupsEditor({ itemId }: { itemId: string }) {
   }
 
   async function deleteModifier(modifierId: string) {
-    if (!confirm("Eliminar este modificador?")) return;
+    if (!(await confirmDialog({ title: "¿Eliminar esta opción?", confirmLabel: "Eliminar", danger: true }))) return;
     await api.delete(`/api/menu/modifiers/${modifierId}`);
     await fetchGroups();
   }
 
   if (loading) {
-    return <p className="text-xs text-zinc-500">Cargando modificadores...</p>;
+    return <p className="text-xs text-tx-sec">Cargando modificadores...</p>;
   }
 
   return (
     <div className="flex flex-col gap-3">
       {groups.length === 0 && !showGroupForm && (
-        <p className="text-xs text-zinc-500">
+        <p className="text-xs text-tx-sec">
           Sin modificadores. Agrega grupos como Tipo de leche, Sin azucar o Termino.
         </p>
       )}
@@ -176,7 +177,7 @@ export default function ModifierGroupsEditor({ itemId }: { itemId: string }) {
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="text-sm font-semibold text-white">{group.name}</p>
-                <p className="text-[11px] font-bold text-zinc-500">
+                <p className="text-[12px] font-bold text-tx-sec">
                   {group.multiSelect ? "Multiple" : "Unica"}
                   {group.required ? " · obligatorio" : " · opcional"}
                   {group.maxSelection > 0 ? ` · max ${group.maxSelection}` : ""}
@@ -184,10 +185,10 @@ export default function ModifierGroupsEditor({ itemId }: { itemId: string }) {
                 </p>
               </div>
               <div className="flex gap-2">
-                <button type="button" onClick={() => openEditGroup(group)} className="rounded-xl border border-white/10 px-3 py-2 text-[10px] font-semibold uppercase text-zinc-400">
+                <button type="button" onClick={() => openEditGroup(group)} className="rounded-xl border border-white/10 px-3 py-2 text-[12px] font-semibold text-tx-sec">
                   Editar
                 </button>
-                <button type="button" onClick={() => deleteGroup(group.id)} className="rounded-xl border border-red-500/20 bg-red-500/10 px-3 py-2 text-[10px] font-semibold uppercase text-red-400">
+                <button type="button" onClick={() => deleteGroup(group.id)} className="rounded-xl border border-danger bg-danger-soft px-3 py-2 text-[12px] font-semibold text-danger">
                   Borrar
                 </button>
               </div>
@@ -214,7 +215,7 @@ export default function ModifierGroupsEditor({ itemId }: { itemId: string }) {
                     }}
                     className="rounded-lg border border-white/10 bg-white/5 px-2 py-2 text-right text-xs text-white outline-none"
                   />
-                  <label className="flex items-center gap-1 text-[10px] font-semibold uppercase text-zinc-500">
+                  <label className="flex items-center gap-1 text-[12px] font-semibold text-tx-sec">
                     <input
                       type="checkbox"
                       checked={modifier.isDefault}
@@ -222,7 +223,7 @@ export default function ModifierGroupsEditor({ itemId }: { itemId: string }) {
                     />
                     Default
                   </label>
-                  <button type="button" onClick={() => deleteModifier(modifier.id)} className="flex h-9 w-9 items-center justify-center rounded-lg text-red-400">
+                  <button type="button" onClick={() => deleteModifier(modifier.id)} className="flex h-9 w-9 items-center justify-center rounded-lg text-danger">
                     <Trash2 size={14} />
                   </button>
                 </div>
@@ -267,7 +268,7 @@ export default function ModifierGroupsEditor({ itemId }: { itemId: string }) {
             className="w-full rounded-xl border border-white/10 bg-[var(--bg)] px-3 py-3 text-sm font-bold text-white outline-none"
             required
           />
-          <div className="mt-3 grid grid-cols-2 gap-3 text-xs font-bold text-zinc-400">
+          <div className="mt-3 grid grid-cols-2 gap-3 text-xs font-bold text-tx-sec">
             <label className="flex items-center gap-2">
               <input type="checkbox" checked={groupForm.required} onChange={(e) => setGroupForm((prev) => ({ ...prev, required: e.target.checked }))} />
               Obligatorio
@@ -283,7 +284,7 @@ export default function ModifierGroupsEditor({ itemId }: { itemId: string }) {
               ["Max", "maxSelection"],
               ["Gratis", "freeModifiersLimit"],
             ] as const).map(([label, key]) => (
-              <label key={key} className="text-[10px] font-semibold uppercase text-zinc-500">
+              <label key={key} className="text-[12px] font-semibold text-tx-sec">
                 {label}
                 <input
                   type="number"
@@ -296,16 +297,16 @@ export default function ModifierGroupsEditor({ itemId }: { itemId: string }) {
             ))}
           </div>
           <div className="mt-4 flex gap-3">
-            <button type="button" onClick={() => setShowGroupForm(false)} className="flex-1 rounded-xl border border-white/10 py-3 text-xs font-semibold uppercase text-zinc-400">
+            <button type="button" onClick={() => setShowGroupForm(false)} className="flex-1 rounded-xl border border-white/10 py-3 text-xs font-semibold text-tx-sec">
               Cancelar
             </button>
-            <button type="submit" disabled={savingGroup} className="flex-1 rounded-xl bg-iris-500 py-3 text-xs font-black uppercase text-iris-fg disabled:opacity-40">
+            <button type="submit" disabled={savingGroup} className="flex-1 rounded-xl bg-iris-500 py-3 text-xs font-black text-iris-fg disabled:opacity-40">
               {editingGroupId ? "Actualizar" : "Crear"}
             </button>
           </div>
         </form>
       ) : (
-        <button type="button" onClick={openNewGroup} className="rounded-2xl border border-dashed border-iris-glow py-3 text-xs font-semibold uppercase tracking-[0.14em] text-iris-500">
+        <button type="button" onClick={openNewGroup} className="rounded-2xl border border-dashed border-iris-glow py-3 text-xs font-semibold text-iris-500">
           + Nuevo grupo de modificadores
         </button>
       )}

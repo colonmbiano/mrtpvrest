@@ -133,7 +133,7 @@ export default function LockedPage() {
 
       <div className="fixed left-[max(0.75rem,env(safe-area-inset-left))] top-[max(0.75rem,env(safe-area-inset-top))] z-20 hidden items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-3 py-2 backdrop-blur-md sm:flex">
         <MapPin size={15} className="text-[var(--brand)]" strokeWidth={2.5} />
-        <span className="max-w-[220px] truncate text-[11px] font-black uppercase tracking-[0.18em] text-white/55">
+        <span className="max-w-[220px] truncate text-[12px] font-black text-tx-sec">
           {locationName}
         </span>
       </div>
@@ -149,14 +149,14 @@ export default function LockedPage() {
               : "0 0 8px rgba(248,113,113,0.55)",
           }}
         />
-        <span className="shrink-0 text-[10px] font-black uppercase tracking-[0.2em] text-white/35">
+        <span className="shrink-0 text-[12px] font-black text-tx-sec">
           {isOnline ? "Online" : "Offline"}
         </span>
-        <span className="text-white/20">|</span>
-        <span className="shrink-0 text-[10px] font-black uppercase tracking-[0.2em] text-[var(--brand)]">
+        <span className="text-tx-sec">|</span>
+        <span className="shrink-0 text-[12px] font-black text-[var(--brand)]">
           {terminalKind}
         </span>
-        <span className="min-w-0 truncate text-[11px] font-black text-white">
+        <span className="min-w-0 truncate text-[12px] font-black text-white">
           {terminalName}
         </span>
       </div>
@@ -215,7 +215,7 @@ export default function LockedPage() {
                     borderTopColor: "var(--brand)",
                   }}
                 />
-                <p className="mt-2 text-xs font-black uppercase tracking-[0.18em] text-[var(--text-muted)]">
+                <p className="mt-2 text-xs font-black text-tx-sec">
                   Validando PIN
                 </p>
               </div>
@@ -225,7 +225,7 @@ export default function LockedPage() {
       </main>
       </div>
 
-      <VersionTag className="fixed bottom-[max(0.6rem,env(safe-area-inset-bottom))] right-[max(0.85rem,env(safe-area-inset-right))] z-20 text-[10px] font-black uppercase tracking-[0.22em] text-white/25" />
+      <VersionTag className="fixed bottom-[max(0.6rem,env(safe-area-inset-bottom))] right-[max(0.85rem,env(safe-area-inset-right))] z-20 text-[12px] font-black text-tx-sec" />
     </div>
   );
 }

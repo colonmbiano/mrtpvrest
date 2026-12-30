@@ -120,7 +120,7 @@ export default function WebUsbPrinterCard() {
           <div className="min-w-0">
             <h3 className="text-lg font-black text-white tracking-tight flex items-center gap-2">
               Impresora local (Chrome)
-              <span className="text-[9px] font-bold uppercase tracking-widest px-2 py-1 rounded-lg bg-white/5 text-zinc-400">
+              <span className="text-[12px] font-bold px-2 py-1 rounded-lg bg-white/5 text-tx-sec">
                 WebUSB
               </span>
             </h3>
@@ -129,7 +129,7 @@ export default function WebUsbPrinterCard() {
                 <PrinterIcon size={13} /> {pairedName}
               </p>
             ) : (
-              <p className="text-xs font-medium text-zinc-500">
+              <p className="text-xs font-medium text-tx-sec">
                 Impresora térmica USB de esta PC — imprime tickets y abre el cajón sin instalar nada.
               </p>
             )}
@@ -140,21 +140,21 @@ export default function WebUsbPrinterCard() {
           <button
             onClick={handlePair}
             disabled={busy !== null}
-            className="h-11 px-4 bg-iris-500 text-iris-fg rounded-xl text-xs font-black uppercase tracking-widest transition-all hover:scale-105 active:scale-95 disabled:opacity-50 flex items-center gap-2"
+            className="h-[44px] px-4 bg-iris-500 text-iris-fg rounded-xl text-xs font-black transition-all hover:scale-105 active:scale-95 disabled:opacity-50 flex items-center gap-2"
           >
             <Link2 size={15} /> {busy === "pair" ? "Abriendo…" : pairedName ? "Cambiar" : "Vincular"}
           </button>
           <button
             onClick={handleTest}
             disabled={busy !== null || !pairedName}
-            className="h-11 px-4 bg-white/5 hover:bg-white/10 text-zinc-300 rounded-xl text-xs font-semibold uppercase tracking-widest transition-all disabled:opacity-40 flex items-center gap-2"
+            className="h-[44px] px-4 bg-white/5 hover:bg-white/10 text-zinc-300 rounded-xl text-xs font-semibold transition-all disabled:opacity-40 flex items-center gap-2"
           >
             <PrinterIcon size={15} /> {busy === "test" ? "Enviando…" : "Prueba"}
           </button>
           <button
             onClick={handleDrawer}
             disabled={busy !== null || !pairedName}
-            className="h-11 px-4 bg-white/5 hover:bg-white/10 text-zinc-300 rounded-xl text-xs font-semibold uppercase tracking-widest transition-all disabled:opacity-40 flex items-center gap-2"
+            className="h-[44px] px-4 bg-white/5 hover:bg-white/10 text-zinc-300 rounded-xl text-xs font-semibold transition-all disabled:opacity-40 flex items-center gap-2"
           >
             <Inbox size={15} /> {busy === "drawer" ? "Abriendo…" : "Cajón"}
           </button>
@@ -162,7 +162,7 @@ export default function WebUsbPrinterCard() {
             <button
               onClick={handleUnpair}
               disabled={busy !== null}
-              className="h-11 px-3 bg-red-500/5 hover:bg-red-500/10 text-red-500/60 hover:text-red-500 rounded-xl transition-all disabled:opacity-40 flex items-center justify-center"
+              className="h-11 px-3 bg-danger-soft hover:bg-danger-soft text-red-500/60 hover:text-red-500 rounded-xl transition-all disabled:opacity-40 flex items-center justify-center"
               title="Desvincular"
             >
               <Unlink size={16} />

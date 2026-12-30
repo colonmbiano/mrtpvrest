@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/lib/dialogs";
 import { useState } from "react";
 import { CloudOff, RefreshCcw, CloudUpload, X, Clock, AlertTriangle, Trash2 } from "lucide-react";
 import useOfflineStore, { type OfflineTransaction } from "@/store/useOfflineStore";
@@ -68,7 +69,7 @@ export default function OfflineIndicator() {
   }
 
   const base =
-    "flex items-center gap-2 px-3.5 py-2 rounded-full border backdrop-blur-md shadow-lg text-[10px] font-black uppercase tracking-[0.2em] active:scale-95 transition-transform";
+    "flex items-center gap-2 px-3.5 py-2 rounded-full border backdrop-blur-md shadow-lg text-[12px] font-black active:scale-95 transition-transform";
 
   const chip = !isOnline || serverUnavailable ? (
     <button
@@ -76,13 +77,13 @@ export default function OfflineIndicator() {
       onClick={() =>
         (unsyncedCount > 0 || failedCount > 0) && setDrawerOpen(true)
       }
-      className={`${base} bg-red-500/15 border-red-500/40 text-red-400 animate-pulse`}
+      className={`${base} bg-danger-soft border-danger text-danger animate-pulse`}
       aria-label={isOnline ? "Servidor no disponible" : "Estado offline"}
     >
       <CloudOff size={14} strokeWidth={2.5} />
       <span>{isOnline ? "Servidor caído · modo local" : "Sin conexión · modo local"}</span>
       {unsyncedCount > 0 && (
-        <span className="tabular-nums text-red-300/80">· {unsyncedCount}</span>
+        <span className="tabular-nums text-danger">· {unsyncedCount}</span>
       )}
     </button>
   ) : needsOnlineAuth ? (
@@ -246,7 +247,7 @@ function PendingDrawer({
         <header className="flex items-center justify-between mb-4">
           <div>
             <h2 className="text-base font-black text-white">Cola offline</h2>
-            <p className="text-[11px] text-white/40 mt-0.5">
+            <p className="text-[12px] text-tx-sec mt-0.5">
               {unsynced.length} pendiente{unsynced.length === 1 ? "" : "s"}
               {failed.length > 0 && (
                 <span className="text-[var(--danger)]">
@@ -273,7 +274,7 @@ function PendingDrawer({
         </header>
 
         {unsynced.length === 0 && failed.length === 0 ? (
-          <p className="text-sm text-white/40 text-center py-8">Sin pendientes.</p>
+          <p className="text-sm text-tx-sec text-center py-8">Sin pendientes.</p>
         ) : (
           <ul className="flex flex-col divide-y divide-white/5 mb-4">
             {unsynced.map((tx) => {
@@ -284,18 +285,18 @@ function PendingDrawer({
                   <div className="flex-1 min-w-0">
                     <div className="text-sm font-bold text-white">
                       {typeLabel[tx.type] || tx.type}
-                      <span className="text-[11px] text-white/40 ml-2 font-normal">
+                      <span className="text-[12px] text-tx-sec ml-2 font-normal">
                         {fmtAgo(tx.timestamp)}
                       </span>
                     </div>
                     {path && (
-                      <div className="text-[11px] text-white/40 truncate font-mono">{path}</div>
+                      <div className="text-[12px] text-tx-sec truncate font-mono">{path}</div>
                     )}
                   </div>
                   <button
-                    onClick={() => {
+                    onClick={async () => {
                       if (!discardTransaction(tx.id)) {
-                        if (window.confirm("Esta operación está vinculada a una cuenta local. ¿Deseas descartarla para desbloquear la cola?")) {
+                        if (await confirmDialog({ title: "¿Descartar esta operación?", message: "Pertenece a una cuenta que aún no llega al servidor. Si la descartas, se pierde.", confirmLabel: "Descartar", danger: true })) {
                           discardTransaction(tx.id, true);
                           toast.success("Operación descartada");
                         }
@@ -303,7 +304,7 @@ function PendingDrawer({
                         toast.success("Operación descartada");
                       }
                     }}
-                    className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold text-white/40 hover:text-[var(--danger)] hover:bg-white/5 active:scale-95"
+                    className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[12px] font-bold text-tx-sec hover:text-[var(--danger)] hover:bg-white/5 active:scale-95"
                     aria-label={`Descartar ${typeLabel[tx.type] || tx.type}`}
                   >
                     <Trash2 size={12} strokeWidth={2} />
@@ -317,10 +318,10 @@ function PendingDrawer({
 
         {failed.length > 0 && (
           <section className="mb-4">
-            <h3 className="text-[10px] font-black uppercase tracking-[0.2em] text-[var(--danger)] mb-1">
+            <h3 className="text-[12px] font-black text-[var(--danger)] mb-1">
               Rechazadas por el servidor
             </h3>
-            <p className="text-[11px] text-white/40 mb-2">
+            <p className="text-[12px] text-tx-sec mb-2">
               Ya no se reintentan. Verifica el ticket antes de descartar.
             </p>
             <ul className="flex flex-col divide-y divide-white/5">
@@ -335,23 +336,23 @@ function PendingDrawer({
                     <div className="flex-1 min-w-0">
                       <div className="text-sm font-bold text-white">
                         {typeLabel[tx.type] || tx.type}
-                        <span className="text-[11px] text-white/40 ml-2 font-normal">
+                        <span className="text-[12px] text-tx-sec ml-2 font-normal">
                           {fmtAgo(tx.timestamp)}
                         </span>
                       </div>
-                      <div className="text-[11px] text-[var(--danger)] break-words">
+                      <div className="text-[12px] text-[var(--danger)] break-words">
                         {tx.failed?.status} · {tx.failed?.error}
                       </div>
                       {path && (
-                        <div className="text-[11px] text-white/40 truncate font-mono">
+                        <div className="text-[12px] text-tx-sec truncate font-mono">
                           {path}
                         </div>
                       )}
                     </div>
                     <button
-                      onClick={() => {
+                      onClick={async () => {
                         if (!discardTransaction(tx.id)) {
-                          if (window.confirm("Esta operación pertenece a una cuenta local. ¿Deseas descartarla forzosamente?")) {
+                          if (await confirmDialog({ title: "¿Descartar esta operación?", message: "Pertenece a una cuenta que aún no llega al servidor. Si la descartas, se pierde.", confirmLabel: "Descartar", danger: true })) {
                             discardTransaction(tx.id, true);
                             toast.success("Operación descartada");
                           }
@@ -359,7 +360,7 @@ function PendingDrawer({
                           toast.success("Operación descartada");
                         }
                       }}
-                      className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold text-[var(--danger)] bg-[var(--danger-soft)] border border-[var(--danger)]/40 active:scale-95"
+                      className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] font-bold text-[var(--danger)] bg-[var(--danger-soft)] border border-[var(--danger)]/40 active:scale-95"
                       aria-label={`Descartar ${typeLabel[tx.type] || tx.type}`}
                     >
                       <Trash2 size={12} strokeWidth={2.5} />

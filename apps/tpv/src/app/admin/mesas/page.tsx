@@ -19,15 +19,14 @@
  *     responde al instante y solo refetch tras crear en lote.
  */
 
+import { confirmDialog } from "@/lib/dialogs";
 import React, { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import api from "@/lib/api";
-import {
-  Plus, Edit3, Trash2, Users, MapPin, Grid3x3,
-  CircleCheck, CircleAlert, CirclePause, RotateCcw,
-  Layers, X, Check, ChevronDown,
-} from "lucide-react";
+import { Check, ChevronDown, Edit3, MapPin, Trash2 } from "lucide-react";
 import { AdminScreen, AdminHeader } from "@/components/admin/AdminScreen";
+import BaseModal from "@/components/ui/BaseModal";
+import { TouchButton } from "@/components/ui/TouchButton";
 import { readTablesCache, writeTablesCache } from "@/lib/tables-cache";
 
 type TableStatus = "AVAILABLE" | "OCCUPIED" | "DIRTY";
@@ -66,6 +65,8 @@ interface ZoneForm {
   icon: string;
 }
 
+const SUBMIT = "h-[60px] flex-1 rounded-md bg-[var(--brand)] px-4 text-[16px] font-bold text-[var(--brand-fg)] active:bg-[var(--brand-active)] disabled:bg-surf-3 disabled:text-tx-sec";
+
 const EMPTY_FORM: FormState = { name: "", capacity: 4, zoneId: null, bulk: false, quantity: 4, startAt: 1 };
 const EMPTY_ZONE: ZoneForm = { name: "", icon: "" };
 
@@ -76,11 +77,7 @@ const ALL_ZONES = "__all__";
 // Presets de icono para las zonas — emoji simple, lo que guarda el schema.
 const ZONE_ICONS = ["🪑", "🌴", "🛋️", "🍺", "🌿", "☀️", "🏠", "🚪", "🎉", "⭐", "🍽️", "💺", "🪟", "🔥", "🌙", "🏖️"];
 
-const STATUS_META: Record<TableStatus, { label: string; color: string; bg: string; Icon: typeof CircleCheck }> = {
-  AVAILABLE: { label: "Disponible", color: "#88D66C", bg: "rgba(136,214,108,0.10)", Icon: CircleCheck },
-  OCCUPIED:  { label: "Ocupada",    color: "#FF8B6E", bg: "rgba(255,92,51,0.10)",  Icon: CircleAlert },
-  DIRTY:     { label: "Por limpiar", color: "var(--warning)", bg: "var(--warning-soft)", Icon: CirclePause },
-};
+const STATUS_LABEL: Record<TableStatus, string> = { AVAILABLE: "Libre", OCCUPIED: "Ocupada", DIRTY: "Por limpiar" };
 
 export default function MesasAdminPage() {
   const [tables, setTables]   = useState<TableRow[]>([]);
@@ -286,7 +283,7 @@ export default function MesasAdminPage() {
   // ── Mesa: borrar / liberar / asignar zona (optimista) ──────────────────────
 
   async function handleDelete(t: TableRow) {
-    if (!confirm(`¿Eliminar "${t.name}"?\n\nLas órdenes pasadas se conservan; la mesa solo desaparece del TPV.`)) return;
+    if (!(await confirmDialog({ title: `¿Eliminar ${t.name}?`, message: "Las cuentas pasadas se conservan; la mesa solo deja de verse en el TPV.", confirmLabel: "Eliminar", danger: true }))) return;
     setBusyId(t.id);
     const snapshot = tables;
     setTables(prev => prev.filter(x => x.id !== t.id)); // optimista
@@ -382,10 +379,7 @@ export default function MesasAdminPage() {
 
   async function handleDeleteZone(z: Zone) {
     const n = countByZone[z.id] ?? 0;
-    if (!confirm(
-      `¿Eliminar la zona "${z.name}"?` +
-      (n ? `\n\nSus ${n} mesa${n !== 1 ? "s" : ""} quedarán "Sin zona" (no se borran).` : ""),
-    )) return;
+    if (!(await confirmDialog({ title: `¿Eliminar la zona ${z.name}?`, message: n ? `${n === 1 ? "Su mesa queda" : `Sus ${n} mesas quedan`} sin zona; no se borran.` : undefined, confirmLabel: "Eliminar", danger: true }))) return;
     const snapZones = zones, snapTables = tables;
     // optimista: quita la zona y deja sus mesas sin zona.
     setZones(prev => prev.filter(x => x.id !== z.id));
@@ -406,101 +400,49 @@ export default function MesasAdminPage() {
   return (
     <AdminScreen onClick={() => setZonePickerId(null)}>
       <AdminHeader
-        icon={Grid3x3}
-        title="Mesas y Zonas"
-        subtitle="Crea zonas, da de alta tus mesas (una o varias) y controla su estado."
+        title="Mesas y zonas"
+        subtitle={`${stats.total} mesas · ${stats.available} libres · ${stats.occupied} ocupadas${stats.dirty ? ` · ${stats.dirty} por limpiar` : ""}`}
         action={
-          <div className="flex items-center gap-3">
-            <button
-              onClick={openNewZone}
-              className="flex items-center gap-2 bg-white/5 hover:bg-white/10 text-zinc-200 px-5 py-3 rounded-2xl font-semibold uppercase tracking-widest text-xs active:scale-95 transition-all border border-white/10"
-            >
-              <Layers size={16} /> Nueva Zona
-            </button>
-            <button
-              onClick={openNew}
-              className="flex items-center gap-2 px-6 py-3 rounded-2xl font-black uppercase tracking-widest text-xs hover:scale-105 active:scale-95"
-              style={{ background: "var(--brand)", color: "var(--brand-fg)", boxShadow: "0 10px 30px var(--brand-glow)" }}
-            >
-              <Plus size={18} /> Nueva Mesa
-            </button>
+          <div className="flex items-center gap-2">
+            <TouchButton size="lg" onClick={openNewZone} className="px-5">Nueva zona</TouchButton>
+            <TouchButton size="lg" tone="primary" onClick={openNew} className="px-5">Nueva mesa</TouchButton>
           </div>
         }
       />
 
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
-        <StatTile label="Total"       value={stats.total}     color="zinc"    icon={<Grid3x3 size={20} />} />
-        <StatTile label="Disponibles" value={stats.available} color="emerald" icon={<CircleCheck size={20} />} />
-        <StatTile label="Ocupadas"    value={stats.occupied}  color="rose"    icon={<CircleAlert size={20} />} />
-        <StatTile label="Por limpiar" value={stats.dirty}     color="amber"   icon={<CirclePause size={20} />} />
-      </div>
-
-      {/* ── Barra de zonas (filtro + gestión) ── */}
-      <div className="flex items-center gap-2 mb-8 overflow-x-auto pb-2 -mx-1 px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        <ZoneChip
-          active={activeZone === ALL_ZONES}
-          onClick={() => setActiveZone(ALL_ZONES)}
-          label="Todas"
-          count={tables.length}
-          icon={<Grid3x3 size={13} />}
-        />
+      {/* Filtro por zona */}
+      <div role="group" aria-label="Zona" className="mb-4 flex items-center gap-2 overflow-x-auto pb-1">
+        <TouchButton selected={activeZone === ALL_ZONES} onClick={() => setActiveZone(ALL_ZONES)} className="shrink-0 px-4">Todas</TouchButton>
         {sortedZones.map((z) => (
-          <ZoneChip
-            key={z.id}
-            active={activeZone === z.id}
-            onClick={() => setActiveZone(z.id)}
-            onEdit={() => openEditZone(z)}
-            label={z.name}
-            count={countByZone[z.id] ?? 0}
-            emoji={z.icon || "📍"}
-          />
+          <TouchButton key={z.id} selected={activeZone === z.id} onClick={() => setActiveZone(z.id)} className="shrink-0 px-4">
+            {z.icon ? `${z.icon} ` : ""}{z.name} ({countByZone[z.id] ?? 0})
+          </TouchButton>
         ))}
-        <ZoneChip
-          active={activeZone === NO_ZONE}
-          onClick={() => setActiveZone(NO_ZONE)}
-          label="Sin zona"
-          count={countByZone[NO_ZONE] ?? 0}
-          icon={<MapPin size={13} />}
-          muted
-        />
-        <button
-          onClick={openNewZone}
-          className="shrink-0 flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-iris-soft text-iris-500 hover:bg-iris-soft font-semibold uppercase tracking-wider text-[11px] active:scale-95 transition-all border border-iris-glow"
-        >
-          <Plus size={14} /> Zona
-        </button>
+        {(countByZone[NO_ZONE] ?? 0) > 0 && sortedZones.length > 0 && (
+          <TouchButton selected={activeZone === NO_ZONE} onClick={() => setActiveZone(NO_ZONE)} className="shrink-0 px-4">Sin zona ({countByZone[NO_ZONE]})</TouchButton>
+        )}
+        {zones.some((z) => z.id === activeZone) && (
+          <TouchButton onClick={() => { const z = zones.find((x) => x.id === activeZone); if (z) openEditZone(z); }} className="flex shrink-0 items-center gap-2 px-4">
+            <Edit3 size={16} aria-hidden /> Editar zona
+          </TouchButton>
+        )}
       </div>
 
       {loading ? (
-        <div className="flex flex-col items-center justify-center py-20 gap-4">
-          <div className="w-12 h-12 border-4 border-[var(--brand-soft)] border-t-[var(--brand)] rounded-full animate-spin" />
-          <span className="text-zinc-500 font-bold uppercase tracking-widest text-[10px]">Cargando mesas…</span>
-        </div>
+        <p role="status" className="py-10 text-center text-[15px] text-tx-sec">Cargando mesas…</p>
       ) : tables.length === 0 ? (
         <EmptyState onCreate={openNew} />
       ) : visibleTables.length === 0 ? (
-        <div className="bg-[var(--surface-1)] rounded-[2rem] p-14 border border-white/5 text-center">
-          <p className="text-zinc-400 font-bold mb-1">Esta zona no tiene mesas todavía.</p>
-          <p className="text-zinc-600 text-sm mb-6">Crea una mesa aquí o mueve una existente desde su chip de zona.</p>
-          <button
-            onClick={openNew}
-            className="inline-flex items-center gap-2 bg-iris-500 text-iris-fg px-5 py-2.5 rounded-xl font-black uppercase tracking-widest text-xs hover:scale-105 active:scale-95"
-          >
-            <Plus size={16} /> Nueva mesa aquí
-          </button>
+        <div className="rounded-lg border border-bd bg-surf-1 p-6 text-[15px]">
+          <p className="mb-3">Esta zona todavía no tiene mesas.</p>
+          <TouchButton onClick={openNew} className="px-5">Agregar mesa aquí</TouchButton>
         </div>
       ) : groups ? (
         // Vista "Todas": secciones por zona.
-        <div className="space-y-10">
+        <div className="space-y-6">
           {groups.map((g) => (
             <section key={g.key}>
-              <div className="flex items-center gap-3 mb-4">
-                {g.icon
-                  ? <span className="text-base leading-none">{g.icon}</span>
-                  : <MapPin size={16} className="text-iris-500" />}
-                <h2 className="text-sm font-semibold uppercase tracking-[0.14em] text-zinc-300">{g.label}</h2>
-                <span className="text-[10px] font-bold text-zinc-500">{g.list.length} mesa{g.list.length !== 1 ? "s" : ""}</span>
-              </div>
+              <h2 className="mb-2 text-[16px] font-semibold">{g.icon ? `${g.icon} ` : ""}{g.label}</h2>
               <TableGrid
                 list={g.list} zones={sortedZones} busyId={busyId}
                 zonePickerId={zonePickerId} setZonePickerId={setZonePickerId}
@@ -520,46 +462,30 @@ export default function MesasAdminPage() {
 
       {/* ── Modal mesa ── */}
       {isFormOpen && (
-        <div className="fixed inset-0 z-[150] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-          <form
-            onSubmit={handleSave}
-            className="w-full max-w-lg bg-[var(--bg)] p-8 rounded-[2rem] border border-white/10 shadow-2xl space-y-6 max-h-[90dvh] overflow-y-auto"
-          >
-            <div className="flex items-start justify-between">
-              <div>
-                <h2 className="text-2xl font-black text-white tracking-tight mb-1">
-                  {editingId ? "Editar Mesa" : form.bulk ? "Crear varias mesas" : "Nueva Mesa"}
-                </h2>
-                <p className="text-xs text-zinc-500 font-bold uppercase tracking-widest">Configuración</p>
-              </div>
-              <button type="button" onClick={closeForm} className="w-9 h-9 rounded-xl bg-white/5 hover:bg-white/10 text-zinc-400 flex items-center justify-center">
-                <X size={18} />
-              </button>
-            </div>
-
+        <BaseModal
+          open
+          top
+          busy={saving}
+          onClose={closeForm}
+          title={editingId ? "Editar mesa" : form.bulk ? "Crear varias mesas" : "Nueva mesa"}
+          footer={
+            <button type="submit" form="table-form" disabled={saving} className={SUBMIT}>
+              {saving ? "Guardando…" : editingId ? "Guardar cambios" : form.bulk ? `Crear ${Math.max(1, Math.min(50, form.quantity || 1))} mesas` : "Crear mesa"}
+            </button>
+          }
+        >
+          <form id="table-form" onSubmit={handleSave} className="flex flex-col gap-4">
             {/* Toggle alta en lote (solo al crear) */}
             {!editingId && (
-              <div className="flex gap-2 p-1 bg-[var(--surface-1)] rounded-2xl border border-white/5">
-                <button
-                  type="button"
-                  onClick={() => setForm({ ...form, bulk: false })}
-                  className={`flex-1 h-11 rounded-xl font-semibold uppercase tracking-wider text-[11px] transition-all ${!form.bulk ? "bg-iris-500 text-iris-fg" : "text-zinc-400 hover:text-white"}`}
-                >
-                  Una mesa
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setForm({ ...form, bulk: true })}
-                  className={`flex-1 h-11 rounded-xl font-semibold uppercase tracking-wider text-[11px] transition-all ${form.bulk ? "bg-iris-500 text-iris-fg" : "text-zinc-400 hover:text-white"}`}
-                >
-                  Crear varias
-                </button>
+              <div role="group" aria-label="Cuántas" className="grid grid-cols-2 gap-2">
+                <TouchButton selected={!form.bulk} onClick={() => setForm({ ...form, bulk: false })}>Una mesa</TouchButton>
+                <TouchButton selected={form.bulk} onClick={() => setForm({ ...form, bulk: true })}>Varias</TouchButton>
               </div>
             )}
 
             <div className="space-y-4">
               <div className="space-y-1.5">
-                <label className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider ml-1">
+                <label className="block text-[14px] text-tx-sec">
                   {form.bulk ? "Prefijo" : "Nombre"}
                 </label>
                 <input
@@ -568,7 +494,7 @@ export default function MesasAdminPage() {
                   value={form.name}
                   onChange={(e) => setForm({ ...form, name: e.target.value })}
                   placeholder={form.bulk ? "Ej. Mesa, Barra, Terraza" : "Ej. Mesa 1, Barra A, Terraza 3"}
-                  className="w-full h-14 bg-[var(--surface-1)] border border-white/5 rounded-2xl px-5 text-white font-bold focus:outline-none focus:border-[var(--brand)]"
+                  className="w-full h-[52px] rounded-md border border-bd-strong bg-surf-2 px-5 text-[16px] text-tx-pri focus:outline-none focus:border-[var(--brand)]"
                 />
               </div>
 
@@ -587,15 +513,15 @@ export default function MesasAdminPage() {
               )}
 
               {form.bulk && form.name.trim() && (
-                <div className="text-xs text-zinc-400 font-bold bg-iris-soft border border-iris-glow rounded-xl px-4 py-3">
+                <div className="text-xs text-tx-sec font-bold bg-iris-soft border border-iris-glow rounded-xl px-4 py-3">
                   Creará:{" "}
                   <span className="text-iris-500">
                     {form.name.trim()} {form.startAt}
                     {form.quantity > 1 && <>, {form.name.trim()} {form.startAt + 1}</>}
-                    {form.quantity > 2 && <span className="text-zinc-500"> … </span>}
+                    {form.quantity > 2 && <span className="text-tx-sec"> … </span>}
                     {form.quantity > 2 && <>{form.name.trim()} {form.startAt + form.quantity - 1}</>}
                   </span>
-                  <span className="text-zinc-500"> · {Math.max(1, Math.min(50, form.quantity || 1))} mesas</span>
+                  <span className="text-tx-sec"> · {Math.max(1, Math.min(50, form.quantity || 1))} mesas</span>
                 </div>
               )}
 
@@ -605,88 +531,67 @@ export default function MesasAdminPage() {
                   onChange={(v) => setForm({ ...form, capacity: v })}
                 />
                 <div className="space-y-1.5">
-                  <label className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider ml-1">Zona</label>
+                  <label className="block text-[14px] text-tx-sec">Zona</label>
                   <div className="relative">
                     <select
                       value={form.zoneId ?? ""}
                       onChange={(e) => setForm({ ...form, zoneId: e.target.value || null })}
-                      className="w-full h-14 bg-[var(--surface-1)] border border-white/5 rounded-2xl pl-5 pr-10 text-white font-bold focus:outline-none focus:border-[var(--brand)] appearance-none"
+                      className="w-full h-[52px] rounded-md border border-bd-strong bg-surf-2 pl-5 pr-10 text-[16px] text-tx-pri focus:outline-none focus:border-[var(--brand)] appearance-none"
                     >
                       <option value="">Sin zona</option>
                       {sortedZones.map((z) => (
                         <option key={z.id} value={z.id}>{z.icon ? `${z.icon} ` : ""}{z.name}</option>
                       ))}
                     </select>
-                    <ChevronDown size={16} className="absolute right-4 top-1/2 -translate-y-1/2 text-zinc-500 pointer-events-none" />
+                    <ChevronDown size={16} className="absolute right-4 top-1/2 -translate-y-1/2 text-tx-sec pointer-events-none" />
                   </div>
                 </div>
               </div>
             </div>
 
-            <div className="flex gap-3 pt-2">
-              <button
-                type="button"
-                onClick={closeForm}
-                disabled={saving}
-                className="flex-1 h-14 rounded-2xl bg-zinc-900 text-zinc-400 font-bold hover:text-white disabled:opacity-40"
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                disabled={saving}
-                className="flex-[2] h-14 rounded-2xl bg-iris-500 text-iris-fg font-black uppercase tracking-widest text-xs active:scale-95 transition-transform disabled:opacity-60 disabled:cursor-wait flex items-center justify-center gap-2"
-              >
-                {saving ? (
-                  <>
-                    <span className="w-4 h-4 border-2 border-[var(--brand-fg)] border-t-[var(--brand-fg)] rounded-full animate-spin" />
-                    Guardando…
-                  </>
-                ) : editingId ? "Guardar cambios" : form.bulk ? `Crear ${Math.max(1, Math.min(50, form.quantity || 1))} mesas` : "Crear mesa"}
-              </button>
-            </div>
           </form>
-        </div>
+        </BaseModal>
       )}
 
       {/* ── Modal zona ── */}
       {isZoneFormOpen && (
-        <div className="fixed inset-0 z-[160] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-          <form
-            onSubmit={handleSaveZone}
-            className="w-full max-w-md bg-[var(--bg)] p-8 rounded-[2rem] border border-white/10 shadow-2xl space-y-6"
-          >
-            <div className="flex items-start justify-between">
-              <div>
-                <h2 className="text-2xl font-black text-white tracking-tight mb-1">
-                  {zoneForm.id ? "Editar Zona" : "Nueva Zona"}
-                </h2>
-                <p className="text-xs text-zinc-500 font-bold uppercase tracking-widest">Áreas del salón</p>
-              </div>
-              <button type="button" onClick={() => setIsZoneFormOpen(false)} className="w-9 h-9 rounded-xl bg-white/5 hover:bg-white/10 text-zinc-400 flex items-center justify-center">
-                <X size={18} />
+        <BaseModal
+          open
+          top
+          busy={savingZone}
+          onClose={() => setIsZoneFormOpen(false)}
+          title={zoneForm.id ? "Editar zona" : "Nueva zona"}
+          footer={
+            <>
+              {zoneForm.id && (
+                <TouchButton size="lg" tone="danger" onClick={() => { const z = zones.find(zz => zz.id === zoneForm.id); if (z) { setIsZoneFormOpen(false); handleDeleteZone(z); } }} className="px-5">Eliminar</TouchButton>
+              )}
+              <button type="submit" form="zone-form" disabled={savingZone} className={SUBMIT}>
+                {savingZone ? "Guardando…" : zoneForm.id ? "Guardar zona" : "Crear zona"}
               </button>
-            </div>
-
+            </>
+          }
+        >
+          <form id="zone-form" onSubmit={handleSaveZone} className="flex flex-col gap-4">
             <div className="space-y-1.5">
-              <label className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider ml-1">Nombre de la zona</label>
+              <label className="block text-[14px] text-tx-sec">Nombre de la zona</label>
               <input
                 required
                 autoFocus
                 value={zoneForm.name}
                 onChange={(e) => setZoneForm({ ...zoneForm, name: e.target.value })}
                 placeholder="Ej. Terraza, Barra, Patio, Salón VIP"
-                className="w-full h-14 bg-[var(--surface-1)] border border-white/5 rounded-2xl px-5 text-white font-bold focus:outline-none focus:border-[var(--brand)]"
+                className="w-full h-[52px] rounded-md border border-bd-strong bg-surf-2 px-5 text-[16px] text-tx-pri focus:outline-none focus:border-[var(--brand)]"
               />
             </div>
 
             <div className="space-y-2">
-              <label className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider ml-1">Icono (opcional)</label>
-              <div className="grid grid-cols-8 gap-2">
+              <label className="block text-[14px] text-tx-sec">Icono (opcional)</label>
+              <div className="grid grid-cols-6 gap-2 sm:grid-cols-9">
                 <button
                   type="button"
                   onClick={() => setZoneForm({ ...zoneForm, icon: "" })}
-                  className={`h-11 rounded-xl flex items-center justify-center text-xs font-bold transition-all ${!zoneForm.icon ? "bg-iris-500 text-iris-fg" : "bg-[var(--surface-1)] border border-white/5 text-zinc-500 hover:border-white/20"}`}
+                  className={`h-11 rounded-xl flex items-center justify-center text-xs font-bold transition-all ${!zoneForm.icon ? "bg-iris-500 text-iris-fg" : "bg-[var(--surface-1)] border border-white/5 text-tx-sec hover:border-white/20"}`}
                   title="Sin icono"
                 >
                   <MapPin size={16} />
@@ -704,40 +609,8 @@ export default function MesasAdminPage() {
               </div>
             </div>
 
-            <div className="flex gap-3 pt-2">
-              {zoneForm.id && (
-                <button
-                  type="button"
-                  onClick={() => { const z = zones.find(zz => zz.id === zoneForm.id); if (z) { setIsZoneFormOpen(false); handleDeleteZone(z); } }}
-                  className="h-14 px-5 rounded-2xl bg-red-500/10 hover:bg-red-500/20 text-red-400 font-bold flex items-center justify-center"
-                  title="Eliminar zona"
-                >
-                  <Trash2 size={18} />
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setIsZoneFormOpen(false)}
-                disabled={savingZone}
-                className="flex-1 h-14 rounded-2xl bg-zinc-900 text-zinc-400 font-bold hover:text-white disabled:opacity-40"
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                disabled={savingZone}
-                className="flex-[2] h-14 rounded-2xl bg-iris-500 text-iris-fg font-black uppercase tracking-widest text-xs active:scale-95 transition-transform disabled:opacity-60 flex items-center justify-center gap-2"
-              >
-                {savingZone ? (
-                  <>
-                    <span className="w-4 h-4 border-2 border-[var(--brand-fg)] border-t-[var(--brand-fg)] rounded-full animate-spin" />
-                    Guardando…
-                  </>
-                ) : zoneForm.id ? "Guardar zona" : "Crear zona"}
-              </button>
-            </div>
           </form>
-        </div>
+        </BaseModal>
       )}
     </AdminScreen>
   );
@@ -760,156 +633,66 @@ function TableGrid({
   onAssign: (t: TableRow, zoneId: string | null) => void;
 }) {
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
       {list.map((t) => {
-        const meta = STATUS_META[t.status] ?? STATUS_META.AVAILABLE;
-        const StatusIcon = meta.Icon;
-        const zoneName = t.zone?.name ?? null;
-        const zoneIcon = t.zone?.icon ?? null;
         const pickerOpen = zonePickerId === t.id;
         return (
-          <div
-            key={t.id}
-            className="relative bg-[var(--surface-1)] p-6 rounded-[2rem] border border-white/5 hover:border-iris-glow transition-all"
-          >
-            <div className="flex justify-between items-start mb-5">
-              <div
-                className="w-14 h-14 rounded-2xl flex items-center justify-center"
-                style={{ background: meta.bg, color: meta.color, border: `1px solid ${meta.color}33` }}
-              >
-                <StatusIcon size={24} />
-              </div>
-              <span
-                className="text-[10px] font-semibold uppercase tracking-widest px-3 py-1.5 rounded-xl"
-                style={{ background: meta.bg, color: meta.color }}
-              >
-                {meta.label}
+          <article key={t.id} className="relative rounded-lg border border-bd bg-surf-1 p-3">
+            <div className="flex items-baseline justify-between gap-2">
+              <h3 className="min-w-0 truncate text-[17px] font-semibold">{t.name}</h3>
+              <span className={`shrink-0 rounded-md px-2 py-0.5 text-[13px] font-semibold ${t.status === "AVAILABLE" ? "text-tx-sec" : "border border-[var(--warning)] bg-warning-soft"}`}>
+                {STATUS_LABEL[t.status] ?? STATUS_LABEL.AVAILABLE}
               </span>
             </div>
-
-            <h3 className="text-2xl font-black text-white tracking-tight mb-2">{t.name}</h3>
-
-            <div className="flex items-center gap-2 mb-5">
-              <span className="inline-flex items-center gap-1 text-xs text-zinc-400 font-bold">
-                <Users size={12} /> {t.capacity ?? 4} pers.
-              </span>
-              {/* Chip de zona — tap para reasignar inline */}
-              <div className="relative">
-                <button
-                  onClick={(e) => { e.stopPropagation(); setZonePickerId(pickerOpen ? null : t.id); }}
-                  className="inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-zinc-300 active:scale-95 transition-all"
-                >
-                  {zoneIcon ? <span className="leading-none">{zoneIcon}</span> : <MapPin size={11} className="text-zinc-500" />}
-                  {zoneName ?? "Sin zona"}
-                  <ChevronDown size={11} className="text-zinc-500" />
-                </button>
-                {pickerOpen && (
-                  <div
-                    onClick={(e) => e.stopPropagation()}
-                    className="absolute left-0 top-full mt-2 z-30 w-48 max-h-60 overflow-y-auto bg-[var(--surface-1)] border border-white/10 rounded-2xl shadow-2xl p-1.5"
-                  >
-                    <ZonePickerItem
-                      label="Sin zona" active={!(t.zoneId ?? t.zone?.id)}
-                      onClick={() => onAssign(t, null)} icon={<MapPin size={13} className="text-zinc-500" />}
-                    />
-                    {zones.map((z) => (
-                      <ZonePickerItem
-                        key={z.id} label={z.name} emoji={z.icon || "📍"}
-                        active={(t.zoneId ?? t.zone?.id) === z.id}
-                        onClick={() => onAssign(t, z.id)}
-                      />
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
+            <p className="mb-3 text-[14px] text-tx-sec">{t.capacity ?? 4} personas</p>
 
             <div className="flex gap-2">
-              <button
-                onClick={() => onEdit(t)}
-                disabled={busyId === t.id}
-                className="flex-1 h-11 rounded-2xl bg-white/5 hover:bg-white/10 text-zinc-300 font-bold text-xs uppercase tracking-widest active:scale-95 transition-all flex items-center justify-center gap-2 disabled:opacity-40"
-              >
-                <Edit3 size={14} /> Editar
-              </button>
+              <TouchButton disabled={busyId === t.id} onClick={() => onEdit(t)} className="flex-1">Editar</TouchButton>
               {t.status !== "AVAILABLE" && (
-                <button
-                  onClick={() => onRelease(t)}
-                  disabled={busyId === t.id}
-                  title="Marcar como disponible"
-                  className="h-11 px-4 rounded-2xl bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 font-bold text-xs uppercase tracking-widest active:scale-95 transition-all flex items-center justify-center gap-2 disabled:opacity-40"
-                >
-                  <RotateCcw size={14} /> Liberar
-                </button>
+                <TouchButton disabled={busyId === t.id} onClick={() => onRelease(t)} className="flex-1">Liberar</TouchButton>
               )}
-              <button
-                onClick={() => onDelete(t)}
-                disabled={busyId === t.id}
-                className="h-11 w-11 rounded-2xl bg-red-500/10 hover:bg-red-500/20 text-red-400 active:scale-95 transition-all flex items-center justify-center disabled:opacity-40"
-                aria-label="Eliminar mesa"
-              >
-                <Trash2 size={14} />
-              </button>
+              {zones.length > 0 && (
+                <div className="relative flex-1">
+                  <TouchButton
+                    aria-expanded={pickerOpen}
+                    onClick={(e) => { e.stopPropagation(); setZonePickerId(pickerOpen ? null : t.id); }}
+                    className="flex w-full items-center justify-center gap-1"
+                  >
+                    <span className="truncate">{t.zone?.name ?? "Sin zona"}</span> <ChevronDown size={16} aria-hidden />
+                  </TouchButton>
+                  {pickerOpen && (
+                    <div onClick={(e) => e.stopPropagation()} className="absolute right-0 top-full z-30 mt-1 max-h-60 w-48 overflow-y-auto rounded-md border border-bd-strong bg-surf-1 p-1.5 shadow-lg">
+                      <ZonePickerItem label="Sin zona" active={!(t.zoneId ?? t.zone?.id)} onClick={() => onAssign(t, null)} />
+                      {zones.map((z) => (
+                        <ZonePickerItem key={z.id} label={z.name} emoji={z.icon || undefined} active={(t.zoneId ?? t.zone?.id) === z.id} onClick={() => onAssign(t, z.id)} />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+              <TouchButton disabled={busyId === t.id} onClick={() => onDelete(t)} aria-label={`Eliminar ${t.name}`} className="flex w-[48px] shrink-0 items-center justify-center">
+                <Trash2 size={18} aria-hidden />
+              </TouchButton>
             </div>
-          </div>
+          </article>
         );
       })}
     </div>
   );
 }
 
-function ZonePickerItem({ label, emoji, icon, active, onClick }: {
-  label: string; emoji?: string; icon?: React.ReactNode; active: boolean; onClick: () => void;
+function ZonePickerItem({ label, emoji, active, onClick }: {
+  label: string; emoji?: string; active: boolean; onClick: () => void;
 }) {
   return (
     <button
       onClick={onClick}
-      className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-bold text-left transition-all ${active ? "bg-iris-soft text-iris-500" : "text-zinc-300 hover:bg-white/5"}`}
+      className="flex h-[44px] w-full items-center gap-2 rounded-md px-3 text-left text-[15px] font-semibold active:bg-surf-hover"
     >
-      {emoji ? <span className="text-base leading-none">{emoji}</span> : icon}
+      {emoji && <span aria-hidden>{emoji}</span>}
       <span className="flex-1 truncate">{label}</span>
-      {active && <Check size={14} className="text-iris-500 shrink-0" />}
+      {active && <Check size={18} className="shrink-0" aria-label="Actual" />}
     </button>
-  );
-}
-
-// ── Chip de zona (filtro) ─────────────────────────────────────────────────────
-
-function ZoneChip({ active, onClick, onEdit, label, count, emoji, icon, muted }: {
-  active: boolean;
-  onClick: () => void;
-  onEdit?: () => void;
-  label: string;
-  count: number;
-  emoji?: string;
-  icon?: React.ReactNode;
-  muted?: boolean;
-}) {
-  return (
-    <div
-      onClick={onClick}
-      className={`group shrink-0 flex items-center gap-2 h-9 pl-3.5 pr-2.5 rounded-full font-semibold uppercase tracking-wider text-[11px] cursor-pointer transition-all active:scale-95 border ${
-        active
-          ? "bg-iris-500 text-iris-fg border-iris-500"
-          : muted
-            ? "bg-white/[0.03] text-zinc-500 border-white/5 hover:text-zinc-300 hover:border-white/15"
-            : "bg-white/5 text-zinc-300 border-white/5 hover:border-white/20"
-      }`}
-    >
-      {emoji ? <span className="text-sm leading-none not-italic normal-case">{emoji}</span> : icon}
-      <span>{label}</span>
-      <span className={`min-w-[18px] text-center px-1.5 py-0.5 rounded-full text-[10px] ${active ? "bg-black/15" : "bg-white/10"}`}>{count}</span>
-      {onEdit && (
-        <span
-          role="button"
-          onClick={(e) => { e.stopPropagation(); onEdit(); }}
-          className={`-mr-0.5 ml-0.5 w-5 h-5 rounded-full flex items-center justify-center transition-all ${active ? "hover:bg-black/15 text-[var(--brand-fg)]" : "opacity-0 group-hover:opacity-100 hover:bg-white/10 text-zinc-400"}`}
-          title={`Editar zona ${label}`}
-        >
-          <Edit3 size={11} />
-        </span>
-      )}
-    </div>
   );
 }
 
@@ -921,12 +704,13 @@ function NumberStepper({ label, value, min, max, onChange }: {
   const clamp = (v: number) => Math.max(min, Math.min(max, v));
   return (
     <div className="space-y-1.5">
-      <label className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider ml-1">{label}</label>
+      <label className="block text-[14px] text-tx-sec">{label}</label>
       <div className="flex items-center gap-2">
         <button
           type="button"
           onClick={() => onChange(clamp(value - 1))}
-          className="w-12 h-14 rounded-2xl bg-white/5 border border-white/10 text-white font-semibold active:scale-95"
+          className="h-[52px] w-[48px] shrink-0 rounded-md border border-bd-strong bg-surf-2 text-[20px] font-semibold text-tx-pri active:bg-surf-hover"
+          aria-label={`Menos: ${label}`}
         >−</button>
         <input
           type="number"
@@ -934,59 +718,25 @@ function NumberStepper({ label, value, min, max, onChange }: {
           max={max}
           value={value}
           onChange={(e) => onChange(clamp(parseInt(e.target.value, 10) || min))}
-          className="flex-1 w-full h-14 bg-[var(--surface-1)] border border-white/5 rounded-2xl px-3 text-white font-black text-center text-lg focus:outline-none focus:border-[var(--brand)]"
+          className="flex-1 w-full h-[52px] rounded-md border border-bd-strong bg-surf-2 px-3 text-center text-[17px] font-semibold text-tx-pri focus:outline-none focus:border-[var(--brand)]"
         />
         <button
           type="button"
           onClick={() => onChange(clamp(value + 1))}
-          className="w-12 h-14 rounded-2xl bg-white/5 border border-white/10 text-white font-semibold active:scale-95"
+          className="h-[52px] w-[48px] shrink-0 rounded-md border border-bd-strong bg-surf-2 text-[20px] font-semibold text-tx-pri active:bg-surf-hover"
+          aria-label={`Más: ${label}`}
         >+</button>
       </div>
     </div>
   );
 }
 
-// ── Empty state ───────────────────────────────────────────────────────────────
-
 function EmptyState({ onCreate }: { onCreate: () => void }) {
   return (
-    <div className="bg-[var(--surface-1)] rounded-[2.5rem] p-20 border border-white/5 text-center">
-      <div className="w-20 h-20 bg-zinc-900 rounded-3xl flex items-center justify-center mx-auto mb-6 text-zinc-700">
-        <Grid3x3 size={40} />
-      </div>
-      <h3 className="text-xl font-black text-white mb-2">Sin mesas configuradas</h3>
-      <p className="text-zinc-500 max-w-xs mx-auto text-sm font-medium mb-6">
-        Empieza creando tus mesas. Con &ldquo;Crear varias&rdquo; das de alta toda la sala (Mesa 1…Mesa 12) en un solo paso.
-      </p>
-      <button
-        onClick={onCreate}
-        className="inline-flex items-center gap-2 bg-iris-500 text-iris-fg px-6 py-3 rounded-2xl font-black uppercase tracking-widest text-xs hover:scale-105 active:scale-95"
-      >
-        <Plus size={18} /> Crear mesas
-      </button>
-    </div>
-  );
-}
-
-// ── Stat tile ─────────────────────────────────────────────────────────────────
-
-const STAT_PALETTE: Record<string, { text: string; bg: string }> = {
-  zinc:    { text: "text-zinc-300",    bg: "bg-zinc-500/10 text-zinc-400" },
-  emerald: { text: "text-emerald-400", bg: "bg-emerald-500/10 text-emerald-400" },
-  rose:    { text: "text-rose-400",    bg: "bg-rose-500/10 text-rose-400" },
-  amber:   { text: "text-[var(--warning)]",   bg: "bg-[var(--warning-soft)] text-[var(--warning)]" },
-};
-
-function StatTile({ label, value, color, icon }: { label: string; value: number; color: string; icon: React.ReactNode }) {
-  const fallback = STAT_PALETTE.zinc!;
-  const palette  = STAT_PALETTE[color] ?? fallback;
-  return (
-    <div className="bg-[var(--surface-1)] p-5 rounded-3xl border border-white/5">
-      <div className={`w-10 h-10 rounded-xl flex items-center justify-center mb-3 ${palette.bg}`}>
-        {icon}
-      </div>
-      <p className={`text-3xl font-black tracking-tight ${palette.text}`}>{value}</p>
-      <p className="text-[10px] font-semibold uppercase tracking-widest text-zinc-500 mt-1">{label}</p>
+    <div className="rounded-lg border border-bd bg-surf-1 p-6">
+      <h2 className="text-[17px] font-semibold">Todavía no hay mesas</h2>
+      <p className="mb-4 mt-1 text-[15px] text-tx-sec">Con “Varias” creas todas las del salón de una vez: Mesa 1, Mesa 2, Mesa 3…</p>
+      <TouchButton onClick={onCreate} className="px-5">Crear mesas</TouchButton>
     </div>
   );
 }

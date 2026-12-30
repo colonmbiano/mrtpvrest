@@ -1,6 +1,8 @@
 "use client";
+import { bill, money } from "@/lib/format";
+import { toast } from "sonner";
 import { useEffect, useState } from "react";
-import { requestControlText } from "@/lib/request-control-text";
+import { requestControlText, confirmDialog } from "@/lib/dialogs";
 import api from "@/lib/api";
 import { apiOrQueue } from "@/lib/offline";
 
@@ -61,7 +63,6 @@ type Props = {
   driver: { id: string; name: string } | null;
   onClose: () => void;
   onRefresh: () => void;
-  accent: string;
   // Quién puede ejecutar el corte (cerrar la caja del repartidor). El backend
   // exige rol ADMIN/OWNER/MANAGER; sin esto el botón daría 403.
   canCut?: boolean;
@@ -74,7 +75,7 @@ const PAYMENT_LABELS: Record<string, string> = {
   OTHER: "Otro",
 };
 
-export default function DriverMovementsModal({ driver, onClose, onRefresh, accent, canCut }: Props) {
+export default function DriverMovementsModal({ driver, onClose, onRefresh, canCut }: Props) {
   const [tab, setTab] = useState<"movimientos" | "pedidos">("movimientos");
   const [movements, setMovements] = useState<Movement[]>([]);
   const [summary, setSummary] = useState<CashSummary | null>(null);
@@ -188,7 +189,7 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
       setMpOpen(true);
     } catch (e: unknown) {
       const err = e as { response?: { data?: { error?: string } } };
-      alert(err?.response?.data?.error || "No se pudo consultar Mercado Pago.");
+      toast.error(err?.response?.data?.error || "No se pudo consultar Mercado Pago.");
     } finally {
       setMpLoading(false);
     }
@@ -204,14 +205,11 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
       await fetchOrders();
       if (mpOpen) await fetchMpMovements();
       const count = Number(data?.verifiedCount || 0);
-      alert(
-        count > 0
-          ? `✓ Se verificaron automáticamente ${count} pedido(s) contra tu cuenta de Mercado Pago.`
-          : "No se encontraron coincidencias nuevas en Mercado Pago para las transferencias pendientes."
-      );
+      if (count > 0) toast.success(`${count} ${count === 1 ? "transferencia verificada" : "transferencias verificadas"} con Mercado Pago`);
+      else toast.info("Mercado Pago no tiene pagos nuevos que coincidan con las transferencias pendientes");
     } catch (e: unknown) {
       const err = e as { response?: { data?: { error?: string } } };
-      alert(err?.response?.data?.error || "No se pudo auto-verificar con Mercado Pago.");
+      toast.error(err?.response?.data?.error || "No se pudo auto-verificar con Mercado Pago.");
     } finally {
       setMpAutoVerifying(false);
     }
@@ -229,7 +227,7 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
       await fetchMpMovements();
     } catch (e: unknown) {
       const err = e as { response?: { data?: { error?: string } } };
-      alert(err?.response?.data?.error || "No se pudo aplicar la referencia de Mercado Pago.");
+      toast.error(err?.response?.data?.error || "No se pudo aplicar la referencia de Mercado Pago.");
     } finally {
       setVerifyingIds((p) => { const n = new Set(p); n.delete(orderId); return n; });
     }
@@ -265,7 +263,7 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
       setOrders((prev) =>
         prev.map((x) => (x.id === o.id ? { ...x, transferVerified: !next } : x)),
       );
-      alert("No se pudo actualizar la verificación. Intenta de nuevo.");
+      toast.error("No se pudo actualizar la verificación. Intenta de nuevo.");
     } finally {
       setVerifyingIds((p) => { const n = new Set(p); n.delete(o.id); return n; });
     }
@@ -292,8 +290,8 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
 
   async function handleAddMovement(e: React.FormEvent) {
     e.preventDefault();
-    if (!driver || !(Number(amount) > 0)) { alert("Monto inválido"); return; }
-    if (!category) { alert("Selecciona una categoría"); return; }
+    if (!driver || !(Number(amount) > 0)) { toast.error("Monto inválido"); return; }
+    if (!category) { toast.error("Selecciona una categoría"); return; }
 
     try {
       setAdding(true);
@@ -312,7 +310,7 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
       onRefresh();
     } catch (err: unknown) {
       const e2 = err as { response?: { data?: { error?: string } } };
-      alert(e2?.response?.data?.error || "Error al registrar movimiento");
+      toast.error(e2?.response?.data?.error || "Error al registrar movimiento");
     } finally {
       setAdding(false);
     }
@@ -338,7 +336,7 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
       onRefresh();
     } catch (err: unknown) {
       const e2 = err as { response?: { data?: { error?: string } } };
-      alert(e2?.response?.data?.error || "No se pudo asignar el fondo");
+      toast.error(e2?.response?.data?.error || "No se pudo asignar el fondo");
     } finally {
       setAssigningFloat(false);
     }
@@ -371,14 +369,15 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
       fetchOrders();
       onRefresh();
       if (data?.cashAdjusted === "locked") {
-        alert(
+        toast.warning(
           "Método corregido. Aviso: el corte de este repartidor ya estaba cerrado, " +
             "así que la caja no se ajustó automáticamente. Ajústalo a mano si aplica.",
+          { duration: 12000 },
         );
       }
     } catch (e: unknown) {
       const err = e as { response?: { data?: { error?: string } } };
-      alert(err?.response?.data?.error || "No se pudo corregir el método de pago");
+      toast.error(err?.response?.data?.error || "No se pudo corregir el método de pago");
     } finally {
       setSavingMethod(false);
     }
@@ -404,7 +403,7 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
     const items = invLines
       .filter((l) => l.ingredientId && Number(l.qty) > 0)
       .map((l) => ({ ingredientId: l.ingredientId, qty: Number(l.qty) }));
-    if (items.length === 0) { alert("Agrega al menos un insumo con cantidad"); return; }
+    if (items.length === 0) { toast.error("Agrega al menos un insumo con cantidad"); return; }
     setInvSaving(true);
     // Offline-first: si no hay red, se encola y sincroniza luego (idempotente).
     const res = await apiOrQueue("adjustment", "POST", "/api/driver-cash/inventory-in", { movementId: mId, items });
@@ -413,7 +412,7 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
       setInvDone((prev) => new Set(prev).add(mId));
       setInvFor(null);
     } else {
-      alert(res.error || "No se pudo inventariar");
+      toast.error(res.error || "No se pudo inventariar");
     }
   }
 
@@ -424,27 +423,27 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
     if (!driver || !movements.length) return;
     const bal = summary?.balance ?? 0;
     if (countedCash.trim() === "" || !Number.isFinite(Number(countedCash)) || Number(countedCash) < 0) {
-      alert("Captura el efectivo que realmente recibiste."); return;
+      toast.error("Captura el efectivo que realmente recibiste."); return;
     }
     if (Math.abs(Number(countedCash) - bal) >= 0.01 && differenceReason.trim().length < 5) {
-      alert("Escribe el motivo de la diferencia."); return;
+      toast.error("Escribe el motivo de la diferencia."); return;
     }
-    if (!window.confirm(
-      `¿Cerrar el corte de ${driver.name}?\n\n` +
-      `Esperado: $${bal.toFixed(2)}\nRecibido: $${Number(countedCash).toFixed(2)}\n` +
-      `Movimientos: ${movements.length}\n\n` +
-      `Se aprueban todos los movimientos pendientes. No se puede deshacer.`
-    )) return;
+    if (!(await confirmDialog({
+      title: `¿Cerrar el corte de ${driver.name}?`,
+      message: `Esperado: ${money(bal)}\nRecibido: ${money(countedCash)}\nMovimientos: ${movements.length}\n\nSe aprueban todos los movimientos pendientes. No se puede deshacer.`,
+      confirmLabel: "Cerrar corte",
+    }))) return;
     try {
       setCutting(true);
       const { data } = await api.post(`/api/driver-cash/${driver.id}/cut`, { countedCash: Number(countedCash), differenceReason: differenceReason.trim() });
       await fetchMovements();
       onRefresh();
       setCountedCash(""); setDifferenceReason("");
-      alert(data.alreadyClosed ? "Ese corte ya estaba recibido; no se creó otro." : `Corte registrado. Recibido: $${Number(data.countedCash).toFixed(2)} · Diferencia: $${Number(data.cashDifference).toFixed(2)}`);
+      if (data.alreadyClosed) toast.info("Ese corte ya estaba recibido; no se creó otro.");
+      else toast.success(`Corte registrado. Recibido: ${money(data.countedCash)} · Diferencia: ${money(data.cashDifference)}`, { duration: 12000 });
     } catch (e: unknown) {
       const err = e as { response?: { data?: { error?: string } } };
-      alert(err?.response?.data?.error || "No se pudo realizar el corte");
+      toast.error(err?.response?.data?.error || "No se pudo realizar el corte");
     } finally {
       setCutting(false);
     }
@@ -462,7 +461,7 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
     try {
       await api.post(`/api/driver-cash/${driver.id}/movements/${movementId}/receipt`, form);
       await fetchMovements(); onRefresh();
-    } catch (e: unknown) { alert((e as { response?: { data?: { error?: string } } }).response?.data?.error || "No se pudo guardar el comprobante."); }
+    } catch (e: unknown) { toast.error((e as { response?: { data?: { error?: string } } }).response?.data?.error || "No se pudo guardar el comprobante."); }
   }
 
   if (!driver) return null;
@@ -476,7 +475,7 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
         <div className="p-6 border-b border-[var(--border)] flex justify-between items-center bg-[var(--bg)]">
           <div>
             <h2 className="text-xl font-black text-white">💰 Caja del Repartidor</h2>
-            <p className="text-xs font-bold" style={{ color: accent }}>{driver.name}</p>
+            <p className="text-xs font-bold" style={{ color: "var(--warning)" }}>{driver.name}</p>
           </div>
           <button onClick={onClose} className="text-[var(--text-secondary)] hover:text-white text-2xl">✕</button>
         </div>
@@ -490,14 +489,14 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
             <button
               key={t.key}
               onClick={() => setTab(t.key)}
-              className="relative py-3 px-4 text-xs font-semibold uppercase tracking-widest transition-colors"
+              className="relative py-3 px-4 text-xs font-semibold transition-colors"
               style={{ color: tab === t.key ? "var(--text-primary)" : "var(--text-secondary)" }}
             >
               {t.label}
               {tab === t.key && (
                 <span
                   className="absolute left-0 right-0 -bottom-px h-0.5 rounded-full"
-                  style={{ background: accent }}
+                  style={{ background: "var(--warning)" }}
                 />
               )}
             </button>
@@ -508,10 +507,10 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
         <div className="flex-1 overflow-y-auto p-6 space-y-8">
           {/* Formulario */}
           <form onSubmit={handleAddMovement} className="space-y-4 bg-[var(--surf2)] p-4 rounded-2xl border border-[var(--border)]">
-            <h3 className="text-xs font-semibold uppercase tracking-widest text-white/40">Registrar Nuevo</h3>
+            <h3 className="text-xs font-semibold text-tx-sec">Registrar Nuevo</h3>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
-                <label className="text-[10px] font-bold text-[var(--text-secondary)] uppercase ml-1">Tipo</label>
+                <label className="text-[12px] font-bold text-[var(--text-secondary)] ml-1">Tipo</label>
                 <select
                   value={type}
                   onChange={(e) => setType(e.target.value as "EXPENSE" | "RETURN")}
@@ -522,7 +521,7 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
                 </select>
               </div>
               <div className="space-y-1">
-                <label className="text-[10px] font-bold text-[var(--text-secondary)] uppercase ml-1">Categoría</label>
+                <label className="text-[12px] font-bold text-[var(--text-secondary)] ml-1">Categoría</label>
                 <select
                   value={category}
                   onChange={(e) => setCategory(e.target.value)}
@@ -536,7 +535,7 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
 
             <div className="grid grid-cols-3 gap-3">
               <div className="col-span-1 space-y-1">
-                <label className="text-[10px] font-bold text-[var(--text-secondary)] uppercase ml-1">Monto ($)</label>
+                <label className="text-[12px] font-bold text-[var(--text-secondary)] ml-1">Monto ($)</label>
                 <input
                   type="number"
                   value={amount}
@@ -547,7 +546,7 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
                 />
               </div>
               <div className="col-span-2 space-y-1">
-                <label className="text-[10px] font-bold text-[var(--text-secondary)] uppercase ml-1">Descripción / Incidencia</label>
+                <label className="text-[12px] font-bold text-[var(--text-secondary)] ml-1">Descripción / Incidencia</label>
                 <input
                   type="text"
                   value={description}
@@ -569,7 +568,7 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
                 />
                 <span className="min-w-0">
                   <span className="block text-sm font-bold text-white">Pendiente de pago (a crédito)</span>
-                  <span className="block text-[10px] text-white/40">No baja el corte del repartidor ni la caja. Queda como cuenta por pagar.</span>
+                  <span className="block text-[12px] text-tx-sec">No baja el corte del repartidor ni la caja. Queda como cuenta por pagar.</span>
                 </span>
               </label>
             )}
@@ -577,8 +576,8 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
             <button
               type="submit"
               disabled={adding}
-              className="w-full py-3 rounded-xl font-black text-sm uppercase tracking-widest transition-transform active:scale-95 disabled:opacity-50"
-              style={{ background: accent, color: "var(--brand-fg)" }}
+              className="w-full py-3 rounded-xl font-black text-sm transition-transform active:scale-95 disabled:opacity-50"
+              style={{ background: "var(--brand)", color: "var(--brand-fg)" }}
             >
               {adding ? "Registrando..." : "Guardar Movimiento"}
             </button>
@@ -587,10 +586,10 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
           {/* Única asignación de fondos, tanto para cambio como para compras. */}
           {canCut && (
             <form onSubmit={handleAssignFloat} className="space-y-4 bg-[var(--surf2)] p-4 rounded-2xl border border-[var(--border)]">
-              <h3 className="text-xs font-semibold uppercase tracking-widest text-white/40">Asignar fondos</h3>
+              <h3 className="text-xs font-semibold text-tx-sec">Asignar fondos</h3>
 
               <div className="space-y-1">
-                <label htmlFor="driver-fund-purpose" className="text-[10px] font-bold text-[var(--text-secondary)] uppercase ml-1">Uso del fondo</label>
+                <label htmlFor="driver-fund-purpose" className="text-[12px] font-bold text-[var(--text-secondary)] ml-1">Uso del fondo</label>
                 <select id="driver-fund-purpose" value={floatPurpose}
                   onChange={(e) => setFloatPurpose(e.target.value as "CAMBIO" | "COMPRAS")}
                   disabled={assigningFloat}
@@ -601,7 +600,7 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
               </div>
 
               <div className="space-y-1">
-                <label className="text-[10px] font-bold text-[var(--text-secondary)] uppercase ml-1">Origen del efectivo</label>
+                <label className="text-[12px] font-bold text-[var(--text-secondary)] ml-1">Origen del efectivo</label>
                 <div className="grid grid-cols-2 gap-2">
                   {([
                     { value: "CAJA", label: "🏪 Desde caja", hint: "Sale del cajón y regresa al corte; no altera el esperado" },
@@ -622,7 +621,7 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
                         }}
                       >
                         <div className="text-sm font-bold text-white">{opt.label}</div>
-                        <div className="text-[10px] text-[var(--text-secondary)]">{opt.hint}</div>
+                        <div className="text-[12px] text-[var(--text-secondary)]">{opt.hint}</div>
                       </button>
                     );
                   })}
@@ -631,7 +630,7 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
 
               <div className="grid grid-cols-3 gap-3">
                 <div className="col-span-1 space-y-1">
-                  <label htmlFor="driver-fund-amount" className="text-[10px] font-bold text-[var(--text-secondary)] uppercase ml-1">Monto ($)</label>
+                  <label htmlFor="driver-fund-amount" className="text-[12px] font-bold text-[var(--text-secondary)] ml-1">Monto ($)</label>
                   <input
                     id="driver-fund-amount"
                     type="number"
@@ -648,7 +647,7 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
                   />
                 </div>
                 <div className="col-span-2 space-y-1">
-                  <label htmlFor="driver-fund-description" className="text-[10px] font-bold text-[var(--text-secondary)] uppercase ml-1">Descripción (opcional)</label>
+                  <label htmlFor="driver-fund-description" className="text-[12px] font-bold text-[var(--text-secondary)] ml-1">Descripción (opcional)</label>
                   <input
                     id="driver-fund-description"
                     type="text"
@@ -662,7 +661,7 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
                 </div>
               </div>
 
-              <p className="text-[10px] text-[var(--text-secondary)] ml-1">
+              <p className="text-[12px] text-[var(--text-secondary)] ml-1">
                 {floatSource === "CAJA"
                   ? "Sale de la caja y se devuelve al liquidar, descontando las compras comprobadas. No es un ingreso nuevo."
                   : "Es dinero adicional de fuera del negocio. Se suma al efectivo esperado y se devuelve al liquidar, descontando las compras comprobadas."}
@@ -671,8 +670,8 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
               <button
                 type="submit"
                 disabled={assigningFloat || !Number.isFinite(Number(floatAmount)) || !(Number(floatAmount) > 0) || Number(floatAmount) > 50000}
-                className="w-full py-3 rounded-xl font-black text-sm uppercase tracking-widest transition-transform active:scale-95 disabled:opacity-50"
-                style={{ background: "var(--warning)", color: "var(--brand-fg)" }}
+                className="w-full py-3 rounded-xl font-black text-sm transition-transform active:scale-95 disabled:opacity-50"
+                style={{ background: "var(--brand)", color: "var(--brand-fg)" }}
               >
                 {assigningFloat ? "Asignando…" : "Asignar fondos"}
               </button>
@@ -686,18 +685,18 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
               <input id="driver-counted-cash" type="number" min="0" step="0.01" inputMode="decimal"
                 value={countedCash} onChange={(e) => setCountedCash(e.target.value)}
                 className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3 text-sm" />
-              {countedCash.trim() !== "" && <p className="text-sm">Diferencia: ${(Number(countedCash) - (summary?.balance || 0)).toFixed(2)}</p>}
+              {countedCash.trim() !== "" && <p className="text-sm">Diferencia: {money(Number(countedCash) - (summary?.balance || 0))}</p>}
               {countedCash.trim() !== "" && Math.abs(Number(countedCash) - (summary?.balance || 0)) >= 0.01 && <>
                 <label htmlFor="driver-difference-reason" className="block text-sm">Motivo de la diferencia</label>
                 <input id="driver-difference-reason" maxLength={500} value={differenceReason} onChange={(e) => setDifferenceReason(e.target.value)}
                   className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3 text-sm" />
               </>}
               <div className="rounded-2xl bg-[var(--surf2)] border border-[var(--border)] p-4">
-                <div className="text-[10px] font-bold uppercase tracking-widest text-white/40 mb-1">Balance a entregar</div>
-                <div className="text-2xl font-black text-white tabular-nums">${(summary?.balance ?? 0).toFixed(0)}</div>
-                <div className="text-[10px] text-[var(--text-secondary)] mt-1">
-                  Fondo ${(summary?.float ?? 0).toFixed(0)} + Cobrado ${(summary?.income ?? 0).toFixed(0)} − Gastos ${(summary?.expense ?? 0).toFixed(0)}
-                  {(summary?.returned ?? 0) > 0 ? ` − Devol. $${(summary?.returned ?? 0).toFixed(0)}` : ""}
+                <div className="text-[12px] font-bold text-tx-sec mb-1">Balance a entregar</div>
+                <div className="text-2xl font-black text-white tabular-nums">{bill(summary?.balance ?? 0)}</div>
+                <div className="text-[12px] text-[var(--text-secondary)] mt-1">
+                  Fondo {bill(summary?.float ?? 0)} + Cobrado {bill(summary?.income ?? 0)} − Gastos {bill(summary?.expense ?? 0)}
+                  {(summary?.returned ?? 0) > 0 ? ` − Devol. ${bill(summary?.returned ?? 0)}` : ""}
                 </div>
               </div>
               <button
@@ -705,8 +704,8 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
                 onClick={handleCut}
                 disabled={cutting || movements.length === 0 || countedCash.trim() === "" || !Number.isFinite(Number(countedCash)) || Number(countedCash) < 0
                   || (Math.abs(Number(countedCash) - (summary?.balance || 0)) >= 0.01 && differenceReason.trim().length < 5)}
-                className="w-full py-3.5 rounded-xl font-black text-sm uppercase tracking-widest transition-transform active:scale-95 disabled:opacity-40"
-                style={{ background: accent, color: "var(--brand-fg)" }}
+                className="w-full py-3.5 rounded-xl font-black text-sm transition-transform active:scale-95 disabled:opacity-40"
+                style={{ background: "var(--brand)", color: "var(--brand-fg)" }}
               >
                 {cutting ? "Cerrando corte…" : movements.length === 0 ? "Sin movimientos para cortar" : "Cerrar corte del repartidor"}
               </button>
@@ -715,7 +714,7 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
 
           {/* Lista de Movimientos */}
           <div className="space-y-3">
-            <h3 className="text-xs font-semibold uppercase tracking-widest text-white/40 ml-1">Pendiente de corte</h3>
+            <h3 className="text-xs font-semibold text-tx-sec ml-1">Pendiente de corte</h3>
             {loading ? (
               <p className="text-sm text-[var(--text-secondary)] animate-pulse">Cargando movimientos...</p>
             ) : movements.length === 0 ? (
@@ -734,10 +733,10 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
                       <div className="flex items-center gap-3 min-w-0">
                         <div
                           className={`w-8 h-8 rounded-lg flex items-center justify-center text-sm shrink-0 ${
-                            m.type === 'INCOME' ? 'bg-green-500/10 text-green-400' :
-                            m.type === 'EXPENSE' ? 'bg-red-500/10 text-red-400' :
+                            m.type === 'INCOME' ? 'bg-success-soft text-success' :
+                            m.type === 'EXPENSE' ? 'bg-danger-soft text-danger' :
                             m.type === 'FLOAT' ? '' :
-                            'bg-blue-500/10 text-blue-400'
+                            'bg-info-soft text-info'
                           }`}
                           style={m.type === 'FLOAT' ? { color: "var(--warning)", background: "color-mix(in srgb, var(--warning) 12%, transparent)" } : undefined}
                         >
@@ -761,7 +760,7 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
                               </span>
                             ) : (
                               // Pendiente: alerta ámbar.
-                              <span className="inline-flex items-center gap-1 rounded-md px-2 py-1 font-semibold text-amber-400 border border-amber-400/25 bg-amber-400/10">
+                              <span className="inline-flex items-center gap-1 rounded-md px-2 py-1 font-semibold text-warning border border-warning bg-warning-soft">
                                 ⚠ Comprobante pendiente
                               </span>
                             )}
@@ -771,39 +770,39 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
                                 <input aria-label={`Comprobante de ${m.description || m.category}`} type="file" accept="image/jpeg,image/png,image/webp" className="sr-only"
                                   onChange={(e) => { const photo = e.target.files?.[0]; if (photo) void saveReceipt(m.id, photo); e.target.value = ""; }} />
                               </label>
-                              {canCut && !m.photoUrl && m.receiptStatus !== "EXCEPTION" && <button type="button" className="font-semibold underline text-amber-400 hover:text-amber-300" onClick={() => void saveReceipt(m.id)}>Justificar excepción</button>}
+                              {canCut && !m.photoUrl && m.receiptStatus !== "EXCEPTION" && <button type="button" className="font-semibold underline text-warning hover:text-warning" onClick={() => void saveReceipt(m.id)}>Justificar excepción</button>}
                             </div>
                           </div>}
-                          <div className="text-[10px] text-[var(--text-secondary)]">{new Date(m.createdAt).toLocaleTimeString("es-MX", { timeZone: "America/Mexico_City", hour: "2-digit", minute: "2-digit" })}</div>
+                          <div className="text-[12px] text-[var(--text-secondary)]">{new Date(m.createdAt).toLocaleTimeString("es-MX", { timeZone: "America/Mexico_City", hour: "2-digit", minute: "2-digit" })}</div>
                         </div>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
                         {canInv && (done ? (
-                          <span className="text-[9px] font-semibold uppercase tracking-wider px-2 py-1 rounded-md bg-green-500/10 text-green-400 border border-green-500/20">✓ Inventariado</span>
+                          <span className="text-[12px] font-semibold px-2 py-1 rounded-md bg-success-soft text-success border border-success">✓ Inventariado</span>
                         ) : (
                           <button
                             type="button"
                             onClick={() => openInventory(m.id)}
-                            className="text-[9px] font-semibold uppercase tracking-wider px-2 py-1 rounded-md bg-white/5 text-white/70 border border-white/10 hover:text-white active:scale-95"
+                            className="text-[12px] font-semibold px-2 py-1 rounded-md bg-white/5 text-white/70 border border-white/10 hover:text-white active:scale-95"
                           >📦 Inventariar</button>
                         ))}
                         <div
                           className={`text-sm font-semibold ${
-                            m.type === 'INCOME' ? 'text-green-400' :
-                            m.type === 'EXPENSE' ? 'text-red-400' :
+                            m.type === 'INCOME' ? 'text-success' :
+                            m.type === 'EXPENSE' ? 'text-danger' :
                             m.type === 'FLOAT' ? '' :
-                            'text-blue-400'
+                            'text-info'
                           }`}
                           style={m.type === 'FLOAT' ? { color: "var(--warning)" } : undefined}
                         >
-                          {m.type === 'EXPENSE' ? '-' : ''}${m.amount.toFixed(0)}
+                          {m.type === 'EXPENSE' ? '-' : ''}{bill(m.amount)}
                         </div>
                       </div>
                     </div>
 
                     {invFor === m.id && !done && (
                       <div className="border-t border-[var(--border)] p-3 space-y-2 bg-[var(--bg)]">
-                        <div className="text-[9px] font-semibold uppercase tracking-widest text-white/40">¿Qué insumos entraron? (suma al inventario, no toca el dinero)</div>
+                        <div className="text-[12px] font-semibold text-tx-sec">¿Qué insumos entraron? (suma al inventario, no toca el dinero)</div>
                         {invLines.map((l, i) => (
                           <div key={i} className="flex gap-2">
                             <select
@@ -827,14 +826,14 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
                           <button
                             type="button"
                             onClick={() => setInvLines((prev) => [...prev, { ingredientId: "", qty: "" }])}
-                            className="text-[10px] font-bold px-3 py-2 rounded-lg border border-[var(--border)] text-white/60 hover:text-white"
+                            className="text-[12px] font-bold px-3 py-2 rounded-lg border border-[var(--border)] text-white/60 hover:text-white"
                           >+ línea</button>
                           <button
                             type="button"
                             onClick={() => submitInventory(m.id)}
                             disabled={invSaving}
-                            className="flex-1 py-2 rounded-lg font-black text-xs uppercase tracking-widest active:scale-95 disabled:opacity-50"
-                            style={{ background: accent, color: "var(--brand-fg)" }}
+                            className="flex-1 py-2 rounded-lg font-black text-xs active:scale-95 disabled:opacity-50"
+                            style={{ background: "var(--brand)", color: "var(--brand-fg)" }}
                           >{invSaving ? "Guardando…" : "Guardar en inventario"}</button>
                         </div>
                       </div>
@@ -858,20 +857,20 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
               {ordersSummary && ordersSummary.count > 0 && (
                 <div className="grid grid-cols-2 gap-3">
                   <div className="p-3 rounded-2xl bg-[var(--surf2)] border border-[var(--border)]">
-                    <div className="text-[10px] font-bold uppercase tracking-widest text-white/40 mb-1">Pedidos</div>
+                    <div className="text-[12px] font-bold text-tx-sec mb-1">Pedidos</div>
                     <div className="text-xl font-black text-white">{ordersSummary.count}</div>
                   </div>
                   <div className="p-3 rounded-2xl bg-[var(--surf2)] border border-[var(--border)]">
-                    <div className="text-[10px] font-bold uppercase tracking-widest text-white/40 mb-1">Total vendido</div>
-                    <div className="text-xl font-black text-white">${ordersSummary.total.toFixed(0)}</div>
+                    <div className="text-[12px] font-bold text-tx-sec mb-1">Total vendido</div>
+                    <div className="text-xl font-black text-white">{bill(ordersSummary.total)}</div>
                   </div>
                   {Object.entries(ordersSummary.byMethod).map(([method, amount]) => (
                     <div key={method} className="p-3 rounded-2xl bg-[var(--surf2)] border border-[var(--border)]">
-                      <div className="text-[10px] font-bold uppercase tracking-widest text-white/40 mb-1">
+                      <div className="text-[12px] font-bold text-tx-sec mb-1">
                         {PAYMENT_LABELS[method] || method}
                       </div>
                       <div className="text-base font-black" style={{ color: method === "CASH" ? "var(--success)" : "var(--text-primary)" }}>
-                        ${amount.toFixed(0)}
+                        {bill(amount)}
                       </div>
                     </div>
                   ))}
@@ -886,11 +885,11 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
                 >
                   <div className="flex items-center gap-2">
                     <span className="text-base">⚠️</span>
-                    <div className="text-[11px] font-bold leading-tight" style={{ color: "var(--warning)" }}>
+                    <div className="text-[12px] font-bold leading-tight" style={{ color: "var(--warning)" }}>
                       {ordersSummary.unverifiedTransferCount} transferencia
                       {ordersSummary.unverifiedTransferCount === 1 ? "" : "s"} sin verificar
-                      {" · "}${(ordersSummary.unverifiedTransferTotal || 0).toFixed(0)}
-                      <div className="text-[10px] font-medium opacity-70 mt-0.5">
+                      {" · "}{bill(ordersSummary.unverifiedTransferTotal || 0)}
+                      <div className="text-[12px] font-medium opacity-70 mt-0.5">
                         Confírmalas automático contra tu cuenta de Mercado Pago o palomea abajo.
                       </div>
                     </div>
@@ -901,7 +900,7 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
                         type="button"
                         onClick={() => void autoVerifyWithMp()}
                         disabled={mpAutoVerifying}
-                        className="text-[11px] font-bold px-3 py-1.5 rounded-xl border border-sky-400/40 bg-sky-500/20 text-sky-200 hover:bg-sky-500/30 active:scale-95 transition-transform disabled:opacity-50"
+                        className="text-[12px] font-bold px-3 py-1.5 rounded-xl border border-info bg-info-soft text-info hover:bg-info-soft active:scale-95 transition-transform disabled:opacity-50"
                       >
                         {mpAutoVerifying ? "Buscando en MP…" : "⚡ Auto-verificar con Mercado Pago"}
                       </button>
@@ -909,7 +908,7 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
                         type="button"
                         onClick={() => (mpOpen ? setMpOpen(false) : void fetchMpMovements())}
                         disabled={mpLoading}
-                        className="text-[11px] font-bold px-3 py-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg)] text-white/80 hover:text-white active:scale-95 transition-transform disabled:opacity-50"
+                        className="text-[12px] font-bold px-3 py-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg)] text-white/80 hover:text-white active:scale-95 transition-transform disabled:opacity-50"
                       >
                         {mpLoading ? "Cargando MP…" : mpOpen ? "Ocultar movimientos MP" : "💳 Ver SPEI / Point en Mercado Pago"}
                       </button>
@@ -924,7 +923,7 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
                     type="button"
                     onClick={() => (mpOpen ? setMpOpen(false) : void fetchMpMovements())}
                     disabled={mpLoading}
-                    className="text-[11px] font-bold px-3 py-1.5 rounded-xl border border-sky-400/30 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20 active:scale-95 transition-transform disabled:opacity-50"
+                    className="text-[12px] font-bold px-3 py-1.5 rounded-xl border border-info bg-info-soft text-info hover:bg-info-soft active:scale-95 transition-transform disabled:opacity-50"
                   >
                     {mpLoading ? "Consultando MP…" : mpOpen ? "Ocultar movimientos MP" : "💳 Ver SPEI / Point recibidos en Mercado Pago"}
                   </button>
@@ -932,16 +931,16 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
               )}
 
               {mpOpen && (
-                <div className="rounded-2xl bg-[var(--surf2)] border border-sky-500/30 p-4 space-y-2.5">
+                <div className="rounded-2xl bg-[var(--surf2)] border border-info p-4 space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <h3 className="text-xs font-bold uppercase tracking-widest text-sky-300">
+                    <h3 className="text-xs font-bold text-info">
                       💳 Últimos cobros en Mercado Pago (SPEI / Point)
                     </h3>
                     <button
                       type="button"
                       onClick={() => void fetchMpMovements()}
                       disabled={mpLoading}
-                      className="text-[10px] font-bold underline text-sky-300 disabled:opacity-50"
+                      className="text-[12px] font-bold underline text-info disabled:opacity-50"
                     >
                       {mpLoading ? "..." : "Actualizar"}
                     </button>
@@ -958,20 +957,20 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
                           <div className="min-w-0">
                             <div className="font-bold text-white flex items-center gap-1.5">
                               <span>{m.channel === "SPEI" ? "🏦 SPEI" : m.channel === "POINT" ? "💳 Point" : "🌐 Online"}</span>
-                              <span className="text-emerald-400">${m.amount.toFixed(2)}</span>
+                              <span className="text-success">{money(m.amount)}</span>
                               {m.dateApproved && (
-                                <span className="text-[10px] font-normal text-[var(--text-secondary)]">
+                                <span className="text-[12px] font-normal text-[var(--text-secondary)]">
                                   · {new Date(m.dateApproved).toLocaleTimeString("es-MX", { timeZone: "America/Mexico_City", hour: "2-digit", minute: "2-digit" })}
                                 </span>
                               )}
                             </div>
-                            <div className="text-[10px] font-mono text-[var(--text-secondary)] truncate">
+                            <div className="text-[12px] font-mono text-[var(--text-secondary)] truncate">
                               {m.referenceText}
                             </div>
                           </div>
                           <div className="shrink-0 text-right">
                             {m.alreadyVerifiedOrder ? (
-                              <span className="text-[10px] font-bold text-emerald-400">
+                              <span className="text-[12px] font-bold text-success">
                                 ✓ En #{m.alreadyVerifiedOrder.orderNumber}
                               </span>
                             ) : m.suggestedOrder ? (
@@ -979,12 +978,12 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
                                 type="button"
                                 onClick={() => void verifyOrderWithMpReference(m.suggestedOrder!.orderId, m.referenceText)}
                                 disabled={verifyingIds.has(m.suggestedOrder.orderId)}
-                                className="text-[10px] font-bold px-2.5 py-1 rounded-lg border border-emerald-400/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
+                                className="text-[12px] font-bold px-2.5 py-1 rounded-lg border border-success bg-success-soft text-success hover:bg-success-soft"
                               >
                                 Verificar #{m.suggestedOrder.orderNumber} ✓
                               </button>
                             ) : (
-                              <span className="text-[10px] text-[var(--text-secondary)]">Disponible</span>
+                              <span className="text-[12px] text-[var(--text-secondary)]">Disponible</span>
                             )}
                           </div>
                         </div>
@@ -999,8 +998,8 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
               {ordersSummary?.shippingByVariant && ordersSummary.shippingByVariant.length > 0 && (
                 <div className="rounded-2xl bg-[var(--surf2)] border border-[var(--border)] p-4 space-y-2">
                   <div className="flex items-center justify-between">
-                    <h3 className="text-xs font-semibold uppercase tracking-widest text-white/40">🛵 Envíos por variante</h3>
-                    <span className="text-sm font-black text-white tabular-nums">${(ordersSummary.shippingTotal ?? 0).toFixed(0)}</span>
+                    <h3 className="text-xs font-semibold text-tx-sec">🛵 Envíos por variante</h3>
+                    <span className="text-sm font-black text-white tabular-nums">{bill(ordersSummary.shippingTotal ?? 0)}</span>
                   </div>
                   <div className="space-y-1.5">
                     {ordersSummary.shippingByVariant.map((v) => (
@@ -1008,7 +1007,7 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
                         <span className="text-white/80 truncate capitalize">{v.variant}</span>
                         <span className="flex items-center gap-3 shrink-0">
                           <span className="text-[var(--text-secondary)] tabular-nums">×{v.count}</span>
-                          <span className="font-semibold text-white tabular-nums w-14 text-right">${v.amount.toFixed(0)}</span>
+                          <span className="font-semibold text-white tabular-nums w-14 text-right">{bill(v.amount)}</span>
                         </span>
                       </div>
                     ))}
@@ -1018,7 +1017,7 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
 
               {/* Lista de pedidos */}
               <div className="space-y-3">
-                <h3 className="text-xs font-semibold uppercase tracking-widest text-white/40 ml-1">Pedidos del turno (pendientes de corte)</h3>
+                <h3 className="text-xs font-semibold text-tx-sec ml-1">Pedidos del turno (pendientes de corte)</h3>
                 {orders.length === 0 ? (
                   <p className="text-sm text-[var(--text-secondary)] italic">No hay pedidos en el turno actual.</p>
                 ) : (
@@ -1033,14 +1032,14 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
                             <div className="text-xs font-semibold text-white truncate">
                               {o.customer || "Público General"}
                             </div>
-                            <div className="text-[10px] text-[var(--text-secondary)]">
+                            <div className="text-[12px] text-[var(--text-secondary)]">
                               {o.orderNumber} · {new Date(o.createdAt).toLocaleTimeString("es-MX", { timeZone: "America/Mexico_City", hour: "2-digit", minute: "2-digit" })}
                             </div>
                           </div>
                           <div className="text-right shrink-0">
-                            <div className="text-sm font-semibold text-white">${o.total.toFixed(0)}</div>
+                            <div className="text-sm font-semibold text-white">{bill(o.total)}</div>
                             <div
-                              className="text-[10px] font-bold"
+                              className="text-[12px] font-bold"
                               style={{ color: o.paymentMethod === "CASH" ? "var(--success)" : "var(--text-secondary)" }}
                             >
                               {PAYMENT_LABELS[o.paymentMethod || "OTHER"] || o.paymentMethod}
@@ -1048,13 +1047,13 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
                           </div>
                         </div>
                         {(o.deliveryAddress || o.customerPhone) && (
-                          <div className="mt-1.5 text-[10px] text-[var(--text-secondary)] truncate">
+                          <div className="mt-1.5 text-[12px] text-[var(--text-secondary)] truncate">
                             {[o.customerPhone, o.deliveryAddress].filter(Boolean).join(" · ")}
                           </div>
                         )}
                         {o.paymentMethod === "CASH" && !o.cashCollected && (
                           <div
-                            className="mt-1.5 inline-block text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border"
+                            className="mt-1.5 inline-block text-[12px] font-bold px-2 py-0.5 rounded-full border"
                             style={{ color: "var(--warning)", background: "color-mix(in srgb, var(--warning) 12%, transparent)", borderColor: "color-mix(in srgb, var(--warning) 25%, transparent)" }}
                           >
                             Efectivo sin liquidar
@@ -1066,14 +1065,14 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
                           <div className="mt-2 flex items-center justify-between gap-2">
                             {o.transferVerified ? (
                               <span
-                                className="inline-flex items-center gap-1 text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border"
+                                className="inline-flex items-center gap-1 text-[12px] font-bold px-2 py-0.5 rounded-full border"
                                 style={{ color: "var(--success)", background: "color-mix(in srgb, var(--success) 12%, transparent)", borderColor: "color-mix(in srgb, var(--success) 25%, transparent)" }}
                               >
                                 ✓ Transferencia verificada
                               </span>
                             ) : (
                               <span
-                                className="inline-flex items-center gap-1 text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border"
+                                className="inline-flex items-center gap-1 text-[12px] font-bold px-2 py-0.5 rounded-full border"
                                 style={{ color: "var(--warning)", background: "color-mix(in srgb, var(--warning) 12%, transparent)", borderColor: "color-mix(in srgb, var(--warning) 25%, transparent)" }}
                               >
                                 Transferencia sin verificar
@@ -1083,7 +1082,7 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
                               <button
                                 onClick={() => toggleTransferVerified(o)}
                                 disabled={verifyingIds.has(o.id)}
-                                className="shrink-0 text-[10px] font-bold px-2.5 py-1 rounded-lg border active:scale-95 transition-transform disabled:opacity-50"
+                                className="shrink-0 text-[12px] font-bold px-2.5 py-1 rounded-lg border active:scale-95 transition-transform disabled:opacity-50"
                                 style={
                                   o.transferVerified
                                     ? { borderColor: "var(--border)", color: "var(--text-secondary)" }
@@ -1106,7 +1105,7 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
                         <div className="mt-2 pt-2 border-t border-[var(--border)]">
                           {correctingFor === o.id ? (
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-secondary)] mr-0.5">
+                              <span className="text-[12px] font-bold text-[var(--text-secondary)] mr-0.5">
                                 Cobrado como:
                               </span>
                               {(["CASH", "TRANSFER", "CARD"] as const)
@@ -1117,8 +1116,8 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
                                     type="button"
                                     onClick={() => correctPaymentMethod(o, m)}
                                     disabled={savingMethod}
-                                    className="text-[11px] font-bold px-2.5 py-1.5 rounded-lg border active:scale-95 transition-transform disabled:opacity-50"
-                                    style={{ borderColor: accent, color: accent, background: `${accent}14` }}
+                                    className="text-[12px] font-bold px-2.5 py-1.5 rounded-lg border active:scale-95 transition-transform disabled:opacity-50"
+                                    style={{ borderColor: "var(--warning)", color: "var(--warning)", background: "var(--warning-soft)" }}
                                   >
                                     {PAYMENT_LABELS[m]}
                                   </button>
@@ -1127,7 +1126,7 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
                                 type="button"
                                 onClick={() => setCorrectingFor(null)}
                                 disabled={savingMethod}
-                                className="text-[11px] font-bold px-2.5 py-1.5 rounded-lg text-[var(--text-secondary)] hover:text-white disabled:opacity-50"
+                                className="text-[12px] font-bold px-2.5 py-1.5 rounded-lg text-[var(--text-secondary)] hover:text-white disabled:opacity-50"
                               >
                                 Cancelar
                               </button>
@@ -1136,7 +1135,7 @@ export default function DriverMovementsModal({ driver, onClose, onRefresh, accen
                             <button
                               type="button"
                               onClick={() => setCorrectingFor(o.id)}
-                              className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-secondary)] hover:text-white transition-colors"
+                              className="text-[12px] font-bold text-[var(--text-secondary)] hover:text-white transition-colors"
                             >
                               ✏️ Corregir método de pago
                             </button>

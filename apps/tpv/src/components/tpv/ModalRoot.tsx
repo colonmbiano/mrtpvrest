@@ -47,10 +47,11 @@ export default function ModalRoot({ children }: { children: ReactNode }) {
     <>
       {children}
       <Toaster
-        position="bottom-right"
+        // Abajo a la derecha tapaba el total y el botón de cobrar.
+        position="top-center"
         theme={mode}
         richColors
-        closeButton
+        // Sin botón de cerrar: en táctil medía 44 px y tapaba el catálogo. Se va solo o deslizando.
         toastOptions={{
           style: {
             background: "var(--surface-1)",
