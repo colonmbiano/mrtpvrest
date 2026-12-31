@@ -180,7 +180,13 @@ router.post('/mercadopago/auto-verify', authenticate, requireTenantAccess, requi
                 ...(openShift ? { shiftId: openShift.id } : {}),
               },
             });
-            await consumePaidOrder(tx, order.id, restaurantId);
+            // El SPEI ya está aprobado en Mercado Pago: es un pago externo
+            // confirmado, así que NO debe bloquearse por el gate de stock
+            // (blockOnInsufficientStock). Sin este flag, con el gate activo y
+            // stock corto, consumePaidOrder lanzaría, el catch de abajo se lo
+            // tragaría con un console.warn y el cobro quedaría sin conciliar en
+            // silencio. Mismo criterio que /orders/:id/mercadopago-sync.
+            await consumePaidOrder(tx, order.id, restaurantId, { confirmedExternalPayment: true });
             order = await tx.order.findFirst({
               where: { id: match.orderId, restaurantId },
               include: { payments: true },

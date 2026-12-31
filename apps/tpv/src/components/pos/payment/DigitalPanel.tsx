@@ -3,6 +3,7 @@ import React, { useState } from "react";
 import api from "@/lib/api";
 import { TouchButton } from "@/components/ui/TouchButton";
 import { money } from "@/lib/format";
+import { QRCodeSVG } from "qrcode.react";
 import type { TransferAccount } from "./types";
 
 const errorText = (e: unknown, fallback: string) =>
@@ -90,12 +91,11 @@ export function DigitalPanel({ method, orderId, amount, orderTotal, transferAcco
           {message && <p role="status" className="text-[15px] font-semibold">{message}</p>}
           {url && (
             <div className="flex items-center gap-4">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={`https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent(url)}`}
-                alt="Código QR del link de Mercado Pago"
-                width={144}
-                height={144}
+              <QRCodeSVG
+                value={url}
+                size={144}
+                level="M"
+                aria-label="Código QR del link de Mercado Pago"
                 className="shrink-0 rounded-md bg-white p-2"
               />
               <TouchButton
